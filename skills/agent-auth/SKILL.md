@@ -4,13 +4,17 @@ description: Use when operating agent-auth to check provider authentication stat
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-11-21 11:22
+  last_modified: 2026-11-29 09:54
   status: current
 ---
 
 Read [commands](references/commands.md) for every command, flag, type, default, and environment variable, [providers](references/providers.md) for provider-specific auth flows and JSON schemas, and [generated help queries](references/help.md) when querying help paths.
 
 Set `AGENT=1` for compact `key:value` lines, or add `--json` for versioned JSON envelopes (`schema_version: 1`) across every command and provider.
+
+## Install the skill
+
+Run `agent-auth skill install <dir>` to fetch the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/agent-auth`, and prints `installed: <path>` on success. Run `agent-auth help skill install` for argument help.
 
 ## Standard non-blocking sign-in loop
 

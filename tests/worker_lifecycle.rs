@@ -162,10 +162,16 @@ async fn worker_supports_status_list_pending_wait_ttl_expiry_and_stale_reap() {
         "awaiting_input"
     );
 
-    // Wait past TTL (2s) and confirm worker self-reaped socket & metadata
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-    assert!(!store::socket_path(&rt, &sid).exists());
-    assert!(!store::meta_path(&rt, &sid).exists());
+    // Expiry can wait for provider cancellation and shutdown before removing the files.
+    let socket = store::socket_path(&rt, &sid);
+    let metadata = store::meta_path(&rt, &sid);
+    tokio::time::timeout(std::time::Duration::from_secs(7), async {
+        while socket.exists() || metadata.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("expired worker should remove its socket and metadata");
 }
 
 #[test]
