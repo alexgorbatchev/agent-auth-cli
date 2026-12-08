@@ -356,7 +356,55 @@ async fn access_token_exchange_guards_and_error_paths() {
             .unwrap()
             .contains("connect-src 'self'")
     );
-    assert!(page.text().await.unwrap().contains("agent-auth dashboard"));
+    let html = page.text().await.unwrap();
+    assert!(html.contains("agent-auth dashboard"));
+
+    // Every font the page references is embedded, served without the access cookie, and allowed
+    // by the page's font-src.
+    let fonts: Vec<&str> = html
+        .split("url(\"/fonts/")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect();
+    assert_eq!(fonts.len(), 4, "{fonts:?}");
+    for name in fonts {
+        let resp = server
+            .http
+            .get(format!("{}/fonts/{name}", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{name}");
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "font/woff2");
+        assert!(
+            resp.headers()[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        assert!(resp.bytes().await.unwrap().starts_with(b"wOF2"), "{name}");
+    }
+    let license = server
+        .http
+        .get(format!("{}/fonts/LICENSE.txt", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(license.status(), StatusCode::OK);
+    assert!(
+        license
+            .text()
+            .await
+            .unwrap()
+            .contains("SIL Open Font License")
+    );
+    let missing = server
+        .http
+        .get(format!("{}/fonts/nope.woff2", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
     let (status, body) = server.get("/api/dashboard").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

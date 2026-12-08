@@ -33,10 +33,31 @@ use tokio::{net::TcpListener, sync::broadcast::error::RecvError};
 use url::Url;
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
+/// Maple Mono 7.9 (SIL Open Font License 1.1, see `ui/fonts/LICENSE.txt`), one file per weight.
+/// The version is part of each name so the immutable cache never serves a stale font.
+const FONTS: &[(&str, &[u8])] = &[
+    (
+        "maple-mono-7.9-400.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-400.woff2"),
+    ),
+    (
+        "maple-mono-7.9-500.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-500.woff2"),
+    ),
+    (
+        "maple-mono-7.9-600.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-600.woff2"),
+    ),
+    (
+        "maple-mono-7.9-700.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-700.woff2"),
+    ),
+];
+const FONT_LICENSE: &str = include_str!("ui/fonts/LICENSE.txt");
 const COOKIE_NAME: &str = "agent_auth_dashboard";
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
-    style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'self'; \
+    style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'; \
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Options for `agent-auth dashboard serve`.
@@ -139,6 +160,8 @@ impl BoundDashboard {
 fn router(app: AppState) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/fonts/LICENSE.txt", get(font_license))
+        .route("/fonts/{name}", get(font))
         .route("/api/access", post(access))
         .route("/api/dashboard", get(dashboard_report))
         .route("/api/events", get(events))
@@ -231,6 +254,31 @@ async fn index() -> impl IntoResponse {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Html(INDEX_HTML),
+    )
+}
+
+async fn font(Path(name): Path<String>) -> Response {
+    match FONTS.iter().find(|(file, _)| *file == name) {
+        Some((_, bytes)) => (
+            [
+                (header::CONTENT_TYPE, "font/woff2"),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn font_license() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        FONT_LICENSE,
     )
 }
 

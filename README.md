@@ -88,6 +88,7 @@ agent-auth dashboard url
 - The default listener is `127.0.0.1:7878`. To serve other machines, listen on another address and put the external address in `--public-url` so printed links and the allowed `Origin` match it. `--auth none` is accepted only on a loopback listener.
 - Only one dashboard runs per runtime directory. It checks every provider once at start, after a sign-in completes, and after a sign-out; it never polls providers on a timer.
 - Provider children run with the same no-browser sandbox as the CLI, and submitted codes are never logged or written to disk.
+- The page loads nothing from other sites. Its typeface, [Maple Mono](https://github.com/subframe7536/maple-font), is built into the binary and served from `/fonts/` under the [SIL Open Font License 1.1](src/dashboard/ui/fonts/LICENSE.txt).
 
 The HTTP API is documented in [the skill's command reference](skills/agent-auth/references/commands.md#dashboard-api).
 

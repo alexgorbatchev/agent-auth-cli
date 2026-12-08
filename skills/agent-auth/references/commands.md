@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-08 15:20
+last_modified: 2026-12-08 15:45
 status: current
 ---
 
@@ -77,7 +77,8 @@ status: current
 
 All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `ProviderStatusReport`, `SessionSnapshot`, and `ErrorDetail`. Errors return a non-2xx status with `{"schema_version":1,"error":{code,message,retryable,hint}}`.
 
-- `GET /`: the embedded single-file UI.
+- `GET /`: the embedded single-file UI. Its Content-Security-Policy allows only inline script and style, same-origin requests, and same-origin fonts.
+- `GET /fonts/<name>.woff2`: the embedded Maple Mono 7.9 weights the UI uses (`maple-mono-7.9-400` to `-700`), served without the access cookie and cached as immutable; `GET /fonts/LICENSE.txt` serves the font license. Unknown names return 404.
 - `POST /api/access` `{"token":"..."}`: exchanges the token for an `HttpOnly`, `SameSite=Strict` cookie (`204`); wrong token `401 dashboard_unauthorized`. With `--auth none` always `204`.
 - Every other `/api/*` request without a valid cookie: `401 dashboard_unauthorized`.
 - Every `POST` needs `Content-Type: application/json` and, when an `Origin` header is present, an origin equal to `http://<listen>` or the `--public-url` origin; otherwise `403 dashboard_forbidden_origin`.
