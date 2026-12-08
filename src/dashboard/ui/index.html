@@ -536,6 +536,12 @@ main { padding: 20px 0 48px; }
     keep: (id) => { uiFor(id).confirmLogout = false; renderCard(id); focusIn(id, "[data-focus=logout]"); },
     logout: (id) => run(id, "logout", async () => {
       uiFor(id).confirmLogout = false;
+      // A finished sign-in's "Signed in as …" panel would contradict the signed-out result.
+      const s = state.cards.get(id)?.session;
+      if (s && !ACTIVE.has(s.status)) {
+        await api("POST", `/api/sessions/${s.session_id}/dismiss`);
+        putCard({ ...state.cards.get(id), session: null });
+      }
       putCard(await api("POST", `/api/providers/${id}/logout`));
     }),
   };
