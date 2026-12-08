@@ -307,7 +307,16 @@ mod tests {
         assert_eq!(err.code(), "dashboard_already_running");
         assert!(err.hint().is_some());
         drop(lock);
-        let _relock = InstanceLock::acquire(rt).unwrap();
+        // Another test in this process may be between fork and exec, briefly holding a copy of
+        // the lock descriptor until exec closes it, so allow a short retry window.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let _relock = loop {
+            match InstanceLock::acquire(rt) {
+                Ok(relock) => break relock,
+                Err(err) if std::time::Instant::now() >= deadline => panic!("relock failed: {err}"),
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        };
 
         {
             let _guard = StateFileGuard::new(rt);

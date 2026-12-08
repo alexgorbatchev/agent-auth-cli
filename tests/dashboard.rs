@@ -80,6 +80,34 @@ struct Fixture {
     claude: PathBuf,
 }
 
+/// A failed assertion skips a test's own cleanup, so stop any worker still registered in this
+/// fixture's runtime directory before its temp directory goes away. Workers end their provider
+/// children on SIGTERM.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let Ok(entries) = fs::read_dir(&self.rt) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let is_meta = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.ends_with(".meta.json"));
+            let pid = is_meta
+                .then(|| fs::read_to_string(entry.path()).ok())
+                .flatten()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|meta| meta["worker_pid"].as_i64())
+                .and_then(|pid| libc::pid_t::try_from(pid).ok())
+                .filter(|pid| *pid > 1);
+            if let Some(pid) = pid {
+                // Safety: signals only the worker this fixture's runtime directory registered.
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
+        }
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         // Short system-temp paths keep Unix socket paths under the platform limit.
