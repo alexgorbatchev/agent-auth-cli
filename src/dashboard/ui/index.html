@@ -3,26 +3,865 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent-auth dashboard</title>
+<meta name="referrer" content="no-referrer">
+<title>agent-auth</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 2rem; }
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f1f3f6;
+  --border: #dde1e7;
+  --text: #16191d;
+  --muted: #5d6673;
+  --faint: #6b7480;
+  --bad-solid: #b4302b;
+  --accent: #2357d9;
+  --accent-text: #ffffff;
+  --accent-soft: #e8eefc;
+  --ok: #18794e;
+  --ok-soft: #e3f4ea;
+  --warn: #9a5b00;
+  --warn-soft: #fbf0dc;
+  --bad: #c2312c;
+  --bad-soft: #fbe7e6;
+  --focus: #2357d9;
+  --radius: 10px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1114;
+    --surface: #171a1f;
+    --surface-2: #1e2228;
+    --border: #2b3038;
+    --text: #e7eaee;
+    --muted: #9aa3af;
+    --faint: #848d99;
+    --accent: #6d97ff;
+    --accent-text: #0b1020;
+    --accent-soft: #1c2740;
+    --ok: #4cc38a;
+    --ok-soft: #14291f;
+    --warn: #e0a64a;
+    --warn-soft: #2d2414;
+    --bad: #f0716b;
+    --bad-soft: #321a1a;
+    --focus: #8aacff;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.wrap { max-width: 880px; margin: 0 auto; padding: 0 16px; }
+
+header.top {
+  position: sticky; top: 0; z-index: 2;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+}
+header.top .wrap { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.brand { display: flex; align-items: baseline; gap: 8px; margin-right: auto; min-width: 0; }
+.brand h1 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+.brand .sub { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conn { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.conn.live .dot { background: var(--ok); }
+.conn.retry .dot { background: var(--warn); }
+
+main { padding: 20px 0 48px; }
+.cards { display: grid; gap: 14px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); cursor: pointer; white-space: nowrap;
+  font-weight: 550; font-size: 13px; text-decoration: none; color: var(--text);
+}
+.btn:hover:not(:disabled) { background: var(--surface-2); }
+.btn:disabled, .btn.primary:disabled, .btn.danger:disabled { cursor: not-allowed; background: var(--surface-2); border-color: var(--border); color: var(--faint); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.btn.danger { color: var(--bad); }
+.btn.danger.solid { background: var(--bad-solid); border-color: var(--bad-solid); color: #fff; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.btn.small { height: 26px; padding: 0 8px; font-size: 12px; }
+
+.spin {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin 0.8s linear infinite; flex: none;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden;
+}
+.card-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 0; }
+.mark {
+  width: 36px; height: 36px; border-radius: 9px; flex: none;
+  display: grid; place-items: center; font-weight: 700; font-size: 15px;
+  background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+}
+.title { min-width: 0; margin-right: auto; }
+.title h2 { font-size: 15px; font-weight: 650; margin: 0; }
+.title h2, .title .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title .meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  height: 24px; padding: 0 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+  background: var(--surface-2); color: var(--muted);
+}
+.badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.bad { background: var(--bad-soft); color: var(--bad); }
+.badge.busy { background: var(--accent-soft); color: var(--accent); }
+
+.facts {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 20px; margin: 12px 16px 0; padding: 0;
+}
+.facts div { min-width: 0; }
+.facts dt { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.facts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note { margin: 12px 16px 0; color: var(--muted); }
+.note.bad { color: var(--bad); }
+.note .hint { color: var(--muted); display: block; }
+
+.card-foot {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 12px 16px 14px; margin-top: 12px;
+}
+.card-foot .when { color: var(--faint); font-size: 12px; margin-right: auto; }
+.method {
+  height: 32px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); padding: 0 8px; font-size: 13px;
+}
+
+.panel {
+  margin: 12px 16px 0; padding: 14px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.panel.confirm { background: var(--surface); border-color: var(--bad); border-width: 1px 1px 1px 4px; }
+.panel.done { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+.panel.failed { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 30%, transparent); }
+.panel h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.panel p { margin: 0 0 10px; color: var(--muted); }
+.panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.panel .row + .row { margin-top: 10px; }
+.panel .expires { color: var(--faint); font-size: 12px; margin-left: auto; }
+.step { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
+.step + .step { margin-top: 12px; }
+.step .n {
+  width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+}
+.step .body { min-width: 0; }
+.step .label { font-weight: 600; margin-bottom: 6px; }
+.url { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.url b { color: var(--text); font-weight: 600; }
+.panel .actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-left: 30px; }
+.panel .actions .waiting { margin-right: auto; }
+.panel .actions .expires { margin-left: auto; }
+.panel .actions .waiting + .expires { margin-left: 0; }
+.panel code, .note code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.signin { display: inline-flex; gap: 8px; align-items: center; }
+.signin label { color: var(--muted); font-size: 12px; }
+.code {
+  font-family: var(--mono); font-size: 22px; font-weight: 650; letter-spacing: 0.08em;
+  padding: 4px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
+  user-select: all;
+}
+.paste { display: flex; gap: 8px; }
+.paste input {
+  flex: 1; min-width: 0; height: 32px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  font-family: var(--mono); font-size: 12px;
+}
+.paste input[aria-invalid="true"] { border-color: var(--bad); }
+.field-error { color: var(--bad); font-size: 12px; margin-top: 6px; }
+.waiting { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+
+.toasts { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: grid; gap: 8px; width: min(560px, calc(100% - 32px)); z-index: 3; }
+.toast {
+  background: var(--text); color: var(--bg); border-radius: 8px; padding: 10px 12px;
+  display: flex; gap: 10px; align-items: flex-start; box-shadow: 0 6px 24px rgb(0 0 0 / 0.2);
+}
+.toast span { flex: 1; }
+.toast button { background: none; border: 0; color: inherit; opacity: 0.7; cursor: pointer; padding: 0; }
+
+.gate { max-width: 440px; margin: 96px auto 0; }
+.gate .card { padding: 20px; }
+.gate h2 { margin: 0 0 6px; font-size: 17px; }
+.gate p { color: var(--muted); margin: 0 0 14px; }
+.gate code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.gate form { display: flex; gap: 8px; }
+.gate input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+
+.loading { color: var(--muted); display: flex; align-items: center; gap: 8px; padding: 24px 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 560px) {
+  header.top .wrap { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
+  .brand .sub { display: none; }
+  .card-foot .when { flex-basis: 100%; }
+  .card-foot .when:empty { display: none; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .code { font-size: 19px; }
+  .panel .actions { padding-left: 0; flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
-<h1>agent-auth dashboard</h1>
-<p>The dashboard API is running. The full interface replaces this placeholder page.</p>
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><h1>agent-auth</h1><span class="sub" id="sub"></span></div>
+    <span class="conn" id="conn" role="status" aria-live="polite"><span class="dot"></span><span id="conn-text">Connecting</span></span>
+    <button class="btn" id="check-all" type="button" disabled>Check all</button>
+  </div>
+</header>
+<main>
+  <div class="wrap">
+    <div id="root" class="cards" aria-live="polite"><div class="loading"><span class="spin"></span>Loading…</div></div>
+  </div>
+</main>
+<div class="toasts" id="toasts" aria-live="assertive"></div>
+<template id="gate-tpl">
+  <div class="gate">
+    <div class="card">
+      <h2>This dashboard needs an access link</h2>
+      <p>Ask the person who set up this dashboard to send you its access link, then open it or paste it here.</p>
+      <p>Setting it up yourself? <code>agent-auth dashboard url</code> prints the link.</p>
+      <form id="gate-form">
+        <label class="sr" for="gate-input">Access link</label>
+        <input id="gate-input" type="password" autocomplete="off" placeholder="Paste access link" required>
+        <button class="btn primary" type="submit">Open</button>
+      </form>
+      <div class="field-error" id="gate-error" hidden></div>
+    </div>
+  </div>
+</template>
 <script>
-  (async () => {
-    const match = location.hash.match(/token=([^&]+)/);
-    if (match) {
-      await fetch("/api/access", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: decodeURIComponent(match[1]) }),
-      });
-      history.replaceState(null, "", location.pathname + location.search);
+(() => {
+  "use strict";
+
+  const PROVIDERS = {
+    codex: { name: "Codex", mark: "Cx" },
+    claude: { name: "Claude Code", mark: "Cl" },
+    agy: { name: "Antigravity", mark: "Ag" },
+  };
+  const METHOD_LABELS = { device: "Device code", oauth: "Browser sign-in" };
+  const INPUT_LABELS = {
+    code: { label: "Copy the whole code the page shows after you approve, and paste it here", placeholder: "Code from the approval page" },
+    code_or_url: { label: "Paste the code, or the full address of the page you end up on", placeholder: "Code or page address" },
+    callback_url_optional: { label: "Only if the last page fails to load: paste its full address", placeholder: "Address of the page that failed" },
+  };
+  const ACTIVE = new Set(["starting", "awaiting_input", "exchanging"]);
+
+  const state = {
+    dashboard: null,
+    order: [],
+    cards: new Map(),
+    ui: new Map(),
+    stream: null,
+    retryMs: 1000,
+    gated: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const root = $("root");
+
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === false || v == null) continue;
+      if (k === "class") el.className = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (k === "text") el.textContent = v;
+      else el.setAttribute(k, v === true ? "" : v);
     }
-  })();
+    for (const c of children.flat()) {
+      if (c == null || c === false) continue;
+      el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+
+  function uiFor(id) {
+    if (!state.ui.has(id)) state.ui.set(id, { method: null, input: "", confirmLogout: false, busy: null, inputError: null });
+    return state.ui.get(id);
+  }
+
+  // ---------- API ----------
+
+  class ApiError extends Error {
+    constructor(status, detail, body) {
+      super(detail?.message || `Request failed (${status})`);
+      this.status = status;
+      this.detail = detail;
+      this.body = body;
+    }
+  }
+
+  async function api(method, path, body) {
+    const init = { method, credentials: "same-origin", headers: {} };
+    if (method !== "GET") {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body ?? {});
+    }
+    const res = await fetch(path, init);
+    if (res.status === 204) return null;
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (res.status === 401) { showGate(); throw new ApiError(401, data?.error, data); }
+    if (!res.ok) throw new ApiError(res.status, data?.error, data);
+    return data;
+  }
+
+  // ---------- access ----------
+
+  function tokenFrom(text) {
+    const s = (text || "").trim();
+    const m = s.match(/(?:^|[#&])token=([^&\s]+)/);
+    if (m) return decodeURIComponent(m[1]);
+    return /^[A-Za-z0-9_\-.~]{16,}$/.test(s) ? s : null;
+  }
+
+  async function exchange(token) {
+    await api("POST", "/api/access", { token });
+  }
+
+  function showGate(message) {
+    if (state.gated) return;
+    state.gated = true;
+    closeStream();
+    setConn("off", "Locked");
+    $("check-all").hidden = true;
+    $("conn").hidden = true;
+    root.replaceChildren(document.getElementById("gate-tpl").content.cloneNode(true));
+    const err = $("gate-error");
+    if (message) { err.textContent = message; err.hidden = false; }
+    $("gate-input").focus();
+    $("gate-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const token = tokenFrom($("gate-input").value);
+      if (!token) { err.textContent = "That doesn't look like an access link."; err.hidden = false; return; }
+      try {
+        state.gated = false;
+        await exchange(token);
+        await boot();
+      } catch (e) {
+        state.gated = false;
+        showGate(e.status === 401 ? "That link didn't work. It may be from an earlier run of the dashboard." : e.message);
+      }
+    });
+  }
+
+  // ---------- data ----------
+
+  function canonical(id) {
+    for (const [key, card] of state.cards) {
+      if (key === id || card.descriptor.aliases.includes(id)) return key;
+    }
+    return id;
+  }
+
+  function putCard(card) {
+    const id = card.descriptor.id;
+    if (!state.order.includes(id)) state.order.push(id);
+    const prev = state.cards.get(id);
+    state.cards.set(id, card);
+    const ui = uiFor(id);
+    const prevSession = prev?.session?.session_id;
+    if (card.session?.session_id !== prevSession) { ui.input = ""; ui.inputError = null; }
+    if (card.session?.status !== "awaiting_input") ui.busy = ui.busy === "submit" ? null : ui.busy;
+    if (card.session?.error && card.session.status === "awaiting_input" && ui.busy !== "submit") {
+      ui.inputError = card.session.error;
+    }
+    if (card.logout.state === "running" || card.logout.error) ui.confirmLogout = false;
+    renderCard(id);
+  }
+
+  async function loadDashboard() {
+    const data = await api("GET", "/api/dashboard");
+    state.dashboard = data.dashboard;
+    state.order = data.providers.map((p) => p.descriptor.id);
+    state.cards.clear();
+    root.replaceChildren();
+    for (const card of data.providers) putCard(card);
+    $("sub").textContent = `v${data.dashboard.version} · sign-in status for this machine`;
+    $("check-all").disabled = false;
+    $("check-all").hidden = false;
+    $("conn").hidden = false;
+    document.title = "agent-auth dashboard";
+  }
+
+  // ---------- live stream ----------
+
+  function setConn(kind, text) {
+    $("conn").className = `conn ${kind}`;
+    $("conn-text").textContent = text;
+  }
+
+  function closeStream() {
+    if (state.stream) { state.stream.close(); state.stream = null; }
+  }
+
+  function openStream() {
+    closeStream();
+    const es = new EventSource("/api/events");
+    state.stream = es;
+    let first = true;
+    es.addEventListener("open", async () => {
+      state.retryMs = 1000;
+      setConn("live", "Live");
+      // The caller loaded fresh state just before opening; refetch only after a reconnect.
+      if (first) { first = false; return; }
+      try { await loadDashboard(); } catch (e) { if (e.status !== 401) toast(e.message); }
+    });
+    es.addEventListener("provider", (ev) => {
+      try { putCard(JSON.parse(ev.data)); } catch { /* ignore malformed event */ }
+    });
+    es.addEventListener("error", () => {
+      if (state.gated) return;
+      setConn("retry", "Reconnecting");
+      if (es.readyState === EventSource.CLOSED) {
+        closeStream();
+        const wait = state.retryMs;
+        state.retryMs = Math.min(state.retryMs * 2, 30000);
+        setTimeout(async () => {
+          try { await loadDashboard(); openStream(); }
+          catch (e) { if (e.status !== 401) { setConn("retry", "Offline"); openStreamLater(); } }
+        }, wait);
+      }
+    });
+  }
+
+  function openStreamLater() {
+    const wait = state.retryMs;
+    state.retryMs = Math.min(state.retryMs * 2, 30000);
+    setTimeout(() => { if (!state.gated) openStream(); }, wait);
+  }
+
+  // ---------- actions ----------
+
+  async function run(id, busy, fn) {
+    const ui = uiFor(id);
+    ui.busy = busy;
+    renderCard(id);
+    try {
+      return await fn();
+    } catch (e) {
+      if (e.status !== 401) toast(`${displayName(id)}: ${e.message}${e.detail?.hint ? ` ${e.detail.hint}` : ""}`);
+      return null;
+    } finally {
+      if (ui.busy === busy) ui.busy = null;
+      renderCard(id);
+    }
+  }
+
+  const actions = {
+    check: (id) => run(id, "check", async () => putCard(await api("POST", `/api/providers/${id}/check`))),
+    checkAll: async () => {
+      const btn = $("check-all");
+      btn.disabled = true;
+      try {
+        const data = await api("POST", "/api/check");
+        for (const c of data.providers) putCard(c);
+      } catch (e) { if (e.status !== 401) toast(e.message); }
+      finally { btn.disabled = false; }
+    },
+    login: (id) => run(id, "login", async () => {
+      const card = state.cards.get(id);
+      const method = uiFor(id).method || card.descriptor.default_method;
+      try {
+        const snap = await api("POST", `/api/providers/${id}/login`, { method });
+        putCard({ ...state.cards.get(id), session: snap });
+      } catch (e) {
+        if (e.status === 409 && e.body?.session) { putCard({ ...state.cards.get(id), session: e.body.session }); return; }
+        throw e;
+      }
+    }),
+    submit: (id) => {
+      const ui = uiFor(id);
+      const card = state.cards.get(id);
+      const value = ui.input.trim();
+      if (!value) { ui.inputError = { message: "Paste the code or address first." }; renderCard(id); return; }
+      ui.inputError = null;
+      return run(id, "submit", async () => {
+        const snap = await api("POST", `/api/sessions/${card.session.session_id}/submit`, { input: value });
+        // Keep a rejected value visible so the error refers to something the user can see.
+        if (snap.status === "awaiting_input" && snap.error) ui.inputError = snap.error;
+        else ui.input = "";
+        putCard({ ...state.cards.get(id), session: snap });
+      });
+    },
+    cancel: (id) => run(id, "cancel", async () => {
+      const card = state.cards.get(id);
+      const snap = await api("POST", `/api/sessions/${card.session.session_id}/cancel`);
+      putCard({ ...state.cards.get(id), session: snap });
+    }),
+    dismiss: (id) => run(id, "dismiss", async () => {
+      const card = state.cards.get(id);
+      await api("POST", `/api/sessions/${card.session.session_id}/dismiss`);
+      putCard({ ...state.cards.get(id), session: null });
+    }),
+    askLogout: (id) => { uiFor(id).confirmLogout = true; renderCard(id); focusIn(id, "[data-focus=confirm]"); },
+    keep: (id) => { uiFor(id).confirmLogout = false; renderCard(id); focusIn(id, "[data-focus=logout]"); },
+    logout: (id) => run(id, "logout", async () => {
+      uiFor(id).confirmLogout = false;
+      putCard(await api("POST", `/api/providers/${id}/logout`));
+    }),
+  };
+
+  async function copy(text, btn) {
+    try {
+      await navigator.clipboard.writeText(text);
+      const old = btn.textContent;
+      btn.textContent = "Copied";
+      setTimeout(() => { btn.textContent = old; }, 1400);
+    } catch {
+      toast("Copy failed. Select the text and copy it manually.");
+    }
+  }
+
+  function focusIn(id, sel) {
+    requestAnimationFrame(() => document.querySelector(`#card-${id} ${sel}`)?.focus());
+  }
+
+  function toast(message) {
+    const el = h("div", { class: "toast", role: "alert" },
+      h("span", { text: message }),
+      h("button", { type: "button", "aria-label": "Dismiss", onclick: () => el.remove() }, "✕"));
+    $("toasts").append(el);
+    setTimeout(() => el.remove(), 8000);
+  }
+
+  // ---------- rendering ----------
+
+  function displayName(id) { return PROVIDERS[id]?.name || id; }
+
+  function ago(iso) {
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) return "";
+    const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (s < 45) return "just now";
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m} min ago`;
+    const hr = Math.round(m / 60);
+    if (hr < 48) return `${hr} h ago`;
+    return `${Math.round(hr / 24)} days ago`;
+  }
+
+  function remaining(iso) {
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) return "";
+    const s = Math.max(0, Math.round((t - Date.now()) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  function badgeFor(card) {
+    const d = card.descriptor;
+    const report = card.check.report;
+    if (!d.available) return h("span", { class: "badge" }, "Not installed");
+    if (card.session && ACTIVE.has(card.session.status)) return h("span", { class: "badge busy" }, h("span", { class: "spin" }), "Signing in");
+    if (card.check.state === "checking" && !report) return h("span", { class: "badge busy" }, h("span", { class: "spin" }), "Checking");
+    if (!report) return h("span", { class: "badge" }, "Not checked");
+    const map = {
+      authenticated: ["ok", "Signed in"],
+      unauthenticated: ["warn", "Signed out"],
+      error: ["bad", "Check failed"],
+    };
+    const [cls, label] = map[report.status] || ["", report.status];
+    return h("span", { class: `badge ${cls}` }, h("span", { class: "dot" }), label);
+  }
+
+  function factsFor(card) {
+    const acct = card.check.report?.status === "authenticated" ? card.check.report.account : null;
+    if (!acct) return null;
+    const rows = [
+      ["Account", acct.email],
+      ["Plan", acct.plan],
+      ["Workspace", acct.workspace],
+      ["Signed in with", acct.auth_method],
+    ].filter(([, v]) => v);
+    if (!rows.length) return null;
+    return h("dl", { class: "facts" }, rows.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v, title: v }))));
+  }
+
+  function checkErrorFor(card) {
+    const r = card.check.report;
+    if (r?.status !== "error" || !r.error) return null;
+    return h("p", { class: "note bad" }, r.error.message, r.error.hint ? h("span", { class: "hint", text: r.error.hint }) : null);
+  }
+
+  function sessionPanel(id, card) {
+    const s = card.session;
+    const ui = uiFor(id);
+    const expires = h("span", { class: "expires", "data-expires": s.expires_at }, `expires in ${remaining(s.expires_at)}`);
+    const cancelBtn = h("button", { class: "btn", type: "button", disabled: ui.busy === "cancel", onclick: () => actions.cancel(id) },
+      ui.busy === "cancel" ? h("span", { class: "spin" }) : null, "Cancel");
+    const methodLabel = METHOD_LABELS[s.method] || s.method;
+
+    if (s.status === "starting") {
+      return h("div", { class: "panel" },
+        h("h3", {}, h("span", { class: "spin" }), "Preparing the sign-in page…"),
+        h("div", { class: "actions" }, expires, cancelBtn));
+    }
+
+    if (s.status === "exchanging") {
+      return h("div", { class: "panel" },
+        h("h3", {}, h("span", { class: "spin" }), "Finishing sign-in…"),
+        h("p", { text: "This usually takes a few seconds." }),
+        h("div", { class: "actions" }, h("span", { class: "expires" }), cancelBtn));
+    }
+
+    if (s.status === "awaiting_input") {
+      const exp = s.expected_input || { kind: "none", required: false, prompt: "" };
+      const steps = [];
+      let n = 1;
+      let host = "";
+      try { host = new URL(s.auth_url).host; } catch { host = ""; }
+      const urlRow = h("div", { class: "row" },
+        h("a", { class: "btn primary", href: s.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Open sign-in page ↗"),
+        host ? h("span", { class: "url", title: s.auth_url }, "on ", h("b", { text: host })) : null,
+        h("button", { class: "btn small", type: "button", onclick: (ev) => copy(s.auth_url, ev.currentTarget) }, "Copy link"));
+      steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
+        h("div", { class: "body" }, h("div", { class: "label", text: "Open the sign-in page and approve access" }), urlRow)));
+
+      if (s.user_code) {
+        steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
+          h("div", { class: "body" }, h("div", { class: "label", text: "Enter this one-time code when asked" }),
+            h("div", { class: "row" },
+              h("span", { class: "code", text: s.user_code }),
+              h("button", { class: "btn small", type: "button", onclick: (ev) => copy(s.user_code, ev.currentTarget) }, "Copy code")))));
+      }
+
+      if (exp.kind !== "none") {
+        const labels = INPUT_LABELS[exp.kind] || { label: exp.prompt, placeholder: "" };
+        const inputId = `input-${id}`;
+        const errId = `input-err-${id}`;
+        const input = h("input", {
+          id: inputId, type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+          placeholder: labels.placeholder, value: ui.input, "aria-invalid": ui.inputError ? "true" : false,
+          "aria-describedby": ui.inputError ? errId : false, "data-focus": "input",
+          oninput: (ev) => { ui.input = ev.target.value; },
+          onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); actions.submit(id); } },
+        });
+        const submitBtn = h("button", { class: "btn primary", type: "button", disabled: ui.busy === "submit", onclick: () => actions.submit(id) },
+          ui.busy === "submit" ? h("span", { class: "spin" }) : null, "Submit");
+        steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
+          h("div", { class: "body" },
+            h("label", { class: "label", for: inputId, text: labels.label }),
+            h("div", { class: "paste" }, input, submitBtn),
+            ui.inputError ? h("div", { class: "field-error", id: errId, text: ui.inputError.message }) : null)));
+      }
+
+      const waiting = !exp.required
+        ? h("div", { class: "waiting" }, h("span", { class: "spin" }), "Waiting for you to approve in the browser…")
+        : null;
+
+      return h("div", { class: "panel" },
+        h("h3", { text: `Sign in to ${displayName(id)} · ${methodLabel}` }),
+        steps,
+        h("div", { class: "actions" }, waiting, expires, cancelBtn));
+    }
+
+    if (s.status === "authenticated") {
+      const who = s.account?.email ? ` as ${s.account.email}` : "";
+      return h("div", { class: "panel done" },
+        h("h3", { text: `Signed in${who}` }),
+        h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => actions.dismiss(id) }, "Dismiss")));
+    }
+
+    const titles = { failed: "Sign-in failed", expired: "Sign-in expired", cancelled: "Sign-in cancelled" };
+    return h("div", { class: s.status === "cancelled" ? "panel" : "panel failed" },
+      h("h3", { text: titles[s.status] || s.status }),
+      s.error ? h("p", {}, s.error.message, s.error.hint ? ` ${s.error.hint}` : "") : null,
+      h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", onclick: () => actions.dismiss(id) }, "Dismiss")));
+  }
+
+  function logoutPanel(id, card) {
+    const ui = uiFor(id);
+    if (card.logout.state === "running") {
+      return h("div", { class: "panel" }, h("h3", {}, h("span", { class: "spin" }), "Signing out…"));
+    }
+    if (card.logout.error) {
+      return h("div", { class: "panel failed" },
+        h("h3", { text: "Sign-out failed" }),
+        h("p", {}, card.logout.error.message, card.logout.error.hint ? ` ${card.logout.error.hint}` : ""));
+    }
+    if (!ui.confirmLogout) return null;
+    return h("div", { class: "panel confirm" },
+      h("h3", { text: `Sign out of ${displayName(id)}?` }),
+      h("p", { text: "Agents on this machine that use it will stop working until someone signs in again." }),
+      h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", "data-focus": "confirm", onclick: () => actions.keep(id) }, "Keep signed in"),
+        h("button", { class: "btn danger solid", type: "button", onclick: () => actions.logout(id) }, "Sign out")));
+  }
+
+  function footFor(id, card) {
+    const d = card.descriptor;
+    const ui = uiFor(id);
+    const report = card.check.report;
+    const checking = card.check.state === "checking";
+    const sessionActive = card.session && ACTIVE.has(card.session.status);
+    const loggingOut = card.logout.state === "running";
+    const busy = sessionActive || loggingOut || ui.busy === "login" || ui.busy === "logout";
+
+    const when = !d.available
+      ? `The ${displayName(id)} command-line tool (${d.binary}) isn't installed on this machine.`
+      : card.check.checked_at ? `Checked ${ago(card.check.checked_at)}` : "";
+    const parts = [h("span", { class: "when", "data-checked": card.check.checked_at || false, text: when })];
+
+    parts.push(h("button", {
+      class: "btn", type: "button", disabled: !d.available || checking || ui.busy === "check",
+      onclick: () => actions.check(id), "aria-label": `Check ${displayName(id)} status`,
+    }, checking ? h("span", { class: "spin" }) : null, "Check"));
+
+    if (ui.confirmLogout) return h("div", { class: "card-foot" }, parts);
+
+    const signedIn = report?.status === "authenticated";
+    if (signedIn) {
+      parts.push(h("button", {
+        class: "btn danger", type: "button", "data-focus": "logout",
+        disabled: !d.supports_logout || busy || ui.confirmLogout,
+        title: d.supports_logout ? false : "Sign out from inside the CLI instead",
+        onclick: () => actions.askLogout(id),
+      }, "Sign out"));
+    }
+
+    if (!sessionActive) {
+      const group = h("span", { class: "signin" });
+      if (d.supported_methods.length > 1) {
+        const methods = [d.default_method, ...d.supported_methods.filter((m) => m !== d.default_method)];
+        const selId = `method-${id}`;
+        const sel = h("select", {
+          class: "method", id: selId, disabled: !d.available || busy,
+          onchange: (ev) => { ui.method = ev.target.value; },
+        }, methods.map((m) => {
+          const o = h("option", { value: m, text: METHOD_LABELS[m] || m });
+          if ((ui.method || d.default_method) === m) o.selected = true;
+          return o;
+        }));
+        group.append(h("label", { for: selId, text: "Using" }), sel);
+      }
+      group.append(h("button", {
+        class: signedIn ? "btn" : "btn primary", type: "button", disabled: !d.available || busy,
+        onclick: () => actions.login(id),
+      }, ui.busy === "login" ? h("span", { class: "spin" }) : null, signedIn ? "Sign in again" : "Sign in"));
+      parts.push(group);
+    }
+    return h("div", { class: "card-foot" }, parts);
+  }
+
+  function renderCard(id) {
+    const card = state.cards.get(id);
+    if (!card || state.gated) return;
+    const d = card.descriptor;
+    const meta = PROVIDERS[id] || { name: id, mark: id.slice(0, 2) };
+
+    const active = document.activeElement;
+    const hadFocus = active && active.closest?.(`#card-${id}`) ? active.getAttribute("data-focus") : null;
+    const selection = hadFocus === "input" ? [active.selectionStart, active.selectionEnd] : null;
+
+    const aliases = d.aliases.length ? ` · alias ${d.aliases.join(", ")}` : "";
+    const unsupportedLogout = !d.supports_logout && card.check.report?.status === "authenticated"
+      ? h("p", { class: "note" }, "Sign-out isn't available here. To sign out, open ", h("code", { text: d.binary }), " on this machine and run ", h("code", { text: "/logout" }), ".")
+      : null;
+
+    const el = h("section", { class: "card", id: `card-${id}`, "aria-labelledby": `title-${id}` },
+      h("div", { class: "card-head" },
+        h("span", { class: "mark", "aria-hidden": "true", text: meta.mark }),
+        h("div", { class: "title" },
+          h("h2", { id: `title-${id}`, text: meta.name }),
+          h("div", { class: "meta", text: `${d.binary}${aliases}` })),
+        badgeFor(card)),
+      factsFor(card),
+      checkErrorFor(card),
+      unsupportedLogout,
+      card.session ? sessionPanel(id, card) : null,
+      logoutPanel(id, card),
+      footFor(id, card));
+
+    const existing = document.getElementById(`card-${id}`);
+    if (existing) existing.replaceWith(el);
+    else {
+      const idx = state.order.indexOf(id);
+      const next = state.order.slice(idx + 1).map((k) => document.getElementById(`card-${k}`)).find(Boolean);
+      root.insertBefore(el, next || null);
+    }
+
+    if (hadFocus) {
+      const target = el.querySelector(`[data-focus=${hadFocus}]`);
+      if (target) {
+        target.focus();
+        if (selection && target.setSelectionRange) target.setSelectionRange(...selection);
+      }
+    }
+  }
+
+  function tick() {
+    for (const el of document.querySelectorAll("[data-expires]")) {
+      el.textContent = `expires in ${remaining(el.getAttribute("data-expires"))}`;
+    }
+  }
+  function tickSlow() {
+    for (const el of document.querySelectorAll("[data-checked]")) {
+      el.textContent = `Checked ${ago(el.getAttribute("data-checked"))}`;
+    }
+  }
+
+  // ---------- boot ----------
+
+  async function boot() {
+    const fromHash = tokenFrom(location.hash);
+    if (fromHash) {
+      history.replaceState(null, "", location.pathname + location.search);
+      try { await exchange(fromHash); }
+      catch (e) {
+        if (e.status === 401) return;
+        showGate(e.message);
+        return;
+      }
+    }
+    try {
+      await loadDashboard();
+    } catch (e) {
+      if (e.status !== 401) {
+        root.replaceChildren(h("p", { class: "note bad", text: `Couldn't load the dashboard: ${e.message}` }));
+        openStreamLater();
+      }
+      return;
+    }
+    openStream();
+  }
+
+  $("check-all").addEventListener("click", () => actions.checkAll());
+  setInterval(tick, 1000);
+  setInterval(tickSlow, 30000);
+  boot();
+})();
 </script>
 </body>
 </html>
