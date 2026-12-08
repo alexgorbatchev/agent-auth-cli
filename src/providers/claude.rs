@@ -113,12 +113,11 @@ impl ClaudeActiveLogin {
                 "claude login requires a non-empty authorization code".into(),
             ));
         }
-        if looks_like_callback_url(trimmed) {
-            return Err(AuthError::InvalidInput(
-                "claude login does not accept an OAuth callback URL; paste the full `code#state` string shown on the authorization page"
-                    .into(),
-            ));
-        }
+        let code = if looks_like_callback_url(trimmed) {
+            code_from_callback_url(trimmed, expected_state(&self.challenge.auth_url).as_deref())?
+        } else {
+            trimmed.to_owned()
+        };
         let stdin = self
             .stdin
             .as_mut()
@@ -126,10 +125,59 @@ impl ClaudeActiveLogin {
                 provider: "claude".into(),
                 message: "claude login stdin is no longer open".into(),
             })?;
-        stdin.write_all(trimmed.as_bytes()).await?;
+        stdin.write_all(code.as_bytes()).await?;
         stdin.write_all(b"\n").await?;
         stdin.flush().await?;
         Ok(())
+    }
+}
+
+/// The OAuth `state` Claude Code put in this session's authorization URL.
+fn expected_state(auth_url: &str) -> Option<String> {
+    url::Url::parse(auth_url)
+        .ok()?
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .filter(|v| !v.is_empty())
+}
+
+/// Turns the address of the page Claude's sign-in lands on into the `code#state` string Claude
+/// Code reads. The landing page carries both values as query arguments and shows them joined by
+/// `#`. The state must match this session's authorization URL, so an address from another
+/// sign-in is refused. Errors never repeat the submitted address.
+pub(crate) fn code_from_callback_url(input: &str, expected_state: Option<&str>) -> Result<String> {
+    let lower = input.to_ascii_lowercase();
+    let parsed = if lower.starts_with("http://") || lower.starts_with("https://") {
+        url::Url::parse(input)
+    } else {
+        url::Url::parse(&format!("https://{input}"))
+    }
+    .map_err(|_| {
+        AuthError::InvalidInput(
+            "that address could not be read; paste the full `code#state` string shown on the authorization page".into(),
+        )
+    })?;
+    let param = |name: &str| {
+        parsed
+            .query_pairs()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let (Some(code), Some(state)) = (param("code"), param("state")) else {
+        return Err(AuthError::InvalidInput(
+            "that address has no authorization code in it; paste the full `code#state` string shown on the authorization page".into(),
+        ));
+    };
+    match expected_state {
+        Some(expected) if expected == state => Ok(format!("{code}#{state}")),
+        Some(_) => Err(AuthError::InvalidInput(
+            "that address belongs to a different sign-in; open this session's sign-in link, or paste the full `code#state` string shown on the authorization page".into(),
+        )),
+        None => Err(AuthError::InvalidInput(
+            "this sign-in can't confirm where that address came from; paste the full `code#state` string shown on the authorization page".into(),
+        )),
     }
 }
 
@@ -471,10 +519,10 @@ impl ProviderAdapter for ClaudeProvider {
             auth_url,
             user_code: None,
             expected_input: ExpectedInput {
-                kind: ExpectedInputKind::Code,
+                kind: ExpectedInputKind::CodeOrUrl,
                 required: true,
                 prompt:
-                    "Open the URL, sign in, and paste the full code#state string shown on the authorization page (not the callback URL)."
+                    "Open the URL, sign in, and paste the full code#state string shown on the authorization page, or the full address of that page."
                         .into(),
             },
             callback_origin: None,
@@ -768,5 +816,71 @@ mod tests {
         assert!(!looks_like_callback_url("good-code#s123"));
         assert!(!looks_like_callback_url("bad-code"));
         assert!(!looks_like_callback_url("AbC123_+/==#XyZ456_+/=="));
+    }
+
+    #[test]
+    fn landing_page_address_becomes_code_and_state() {
+        let url = "https://platform.claude.com/oauth/code/callback?code=abc%2Bdef&state=s123";
+        assert_eq!(
+            code_from_callback_url(url, Some("s123")).unwrap(),
+            "abc+def#s123"
+        );
+        assert_eq!(
+            code_from_callback_url(
+                "platform.claude.com/oauth/code/callback?state=s123&code=xyz",
+                Some("s123")
+            )
+            .unwrap(),
+            "xyz#s123"
+        );
+        assert_eq!(
+            expected_state("https://claude.com/cai/oauth/authorize?code=true&state=s123")
+                .as_deref(),
+            Some("s123")
+        );
+        assert_eq!(
+            expected_state("https://claude.com/cai/oauth/authorize?code=true"),
+            None
+        );
+        assert_eq!(expected_state("not a url"), None);
+    }
+
+    #[test]
+    fn landing_page_address_is_refused_without_leaking_it() {
+        let cases = [
+            (
+                "https://platform.claude.com/oauth/code/callback?code=secret-c&state=secret-s",
+                Some("s123"),
+                "different sign-in",
+            ),
+            (
+                "https://platform.claude.com/oauth/code/callback?code=secret-c&state=secret-s",
+                None,
+                "can't confirm",
+            ),
+            (
+                "https://platform.claude.com/oauth/code/callback?state=secret-s",
+                Some("secret-s"),
+                "no authorization code",
+            ),
+            (
+                "https://platform.claude.com/oauth/code/callback?code=secret-c&state=",
+                Some("s123"),
+                "no authorization code",
+            ),
+            (
+                "http://[bad/callback?code=secret-c",
+                Some("s123"),
+                "could not be read",
+            ),
+        ];
+        for (input, expected, needle) in cases {
+            let err = code_from_callback_url(input, expected).unwrap_err();
+            assert_eq!(err.code(), "invalid_input");
+            let msg = err.to_string();
+            assert!(msg.contains(needle), "{input}: {msg}");
+            assert!(msg.contains("code#state"), "{input}: {msg}");
+            assert!(!msg.contains("secret"), "{input}: {msg}");
+        }
     }
 }

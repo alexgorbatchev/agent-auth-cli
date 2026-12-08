@@ -576,7 +576,8 @@ async fn login_submit_cancel_dismiss_and_logout_stream_over_sse() {
     let (status, rejected) = server
         .post(
             &format!("/api/sessions/{sid}/submit"),
-            json!({ "input": "http://localhost:54545/callback?code=abc&state=s123" }),
+            // An address from another sign-in (state mismatch) is rejected without ending it.
+            json!({ "input": "http://localhost:54545/callback?code=abc&state=other" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);

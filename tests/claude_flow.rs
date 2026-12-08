@@ -139,7 +139,7 @@ async fn claude_oauth_suppresses_browser_submits_via_stdin_and_handles_invalid_c
     let started: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(started["provider"], "claude");
     assert_eq!(started["method"], "oauth");
-    assert_eq!(started["expected_input"]["kind"], "code");
+    assert_eq!(started["expected_input"]["kind"], "code_or_url");
     assert_eq!(started["expected_input"]["required"], true);
     assert_eq!(
         started["auth_url"],
@@ -161,8 +161,8 @@ async fn claude_oauth_suppresses_browser_submits_via_stdin_and_handles_invalid_c
     .unwrap_err();
     assert_eq!(err.code(), "invalid_input");
 
-    // Submitting a Claude OAuth callback URL is rejected before writing to stdin,
-    // keeps the session awaiting_input, and never leaks submitted credentials.
+    // A landing-page address from a different sign-in (state mismatch) is rejected before
+    // writing to stdin, keeps the session awaiting_input, and never leaks submitted credentials.
     let callback_url = "https://platform.claude.com/oauth/code/callback?code=secret-code-123&state=secret-state-456";
     let url_err = cli::execute(
         [
@@ -201,7 +201,7 @@ async fn claude_oauth_suppresses_browser_submits_via_stdin_and_handles_invalid_c
     assert_eq!(still_waiting["status"], "awaiting_input");
     assert!(!home.join(".claude-stdin.log").exists());
 
-    // Scheme-less callback URL via --input-stdin is also rejected cleanly
+    // A scheme-less address from another sign-in via --input-stdin is also rejected cleanly
     let mut bad_stdin =
         Cursor::new("platform.claude.com/oauth/code/callback?code=secret-2&state=st-2\n");
     let schemeless_err = cli::execute_with_io(
@@ -218,9 +218,11 @@ async fn claude_oauth_suppresses_browser_submits_via_stdin_and_handles_invalid_c
     assert!(!schemeless_msg.contains("secret-2"));
     assert!(!home.join(".claude-stdin.log").exists());
 
-    // Submit valid code#state via --input-stdin on the same session
+    // The landing-page address of this sign-in carries the code as query arguments; it is
+    // converted to the code#state string Claude Code reads.
     out.clear();
-    let mut stdin = Cursor::new("good-code#s123\n");
+    let mut stdin =
+        Cursor::new("https://platform.claude.com/oauth/code/callback?code=good-code&state=s123\n");
     cli::execute_with_io(
         [
             "agent-auth",

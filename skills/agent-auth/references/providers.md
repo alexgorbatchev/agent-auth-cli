@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-11-22 08:40
+last_modified: 2026-12-08 15:45
 status: current
 ---
 
@@ -18,7 +18,7 @@ status: current
 - **Default method:** `oauth` (`claude auth login`).
 - **Supported methods:** `oauth`.
 - **Browser policy:** Runs with a no-op `BROWSER` executable and `PATH` shims so no browser opens.
-- **`oauth` flow:** Captures the manual authorization URL (`expected_input.kind = "code"`, `required = true`). User pastes the full `<code>#<state>` string shown on the authorization page; agent submits it via `session submit <id> --input-stdin`. OAuth callback URLs are rejected before writing to stdin and leave the session in `awaiting_input` so a corrected `code#state` can be submitted.
+- **`oauth` flow:** Captures the manual authorization URL (`expected_input.kind = "code_or_url"`, `required = true`). User pastes either the full `<code>#<state>` string shown on the authorization page or the full address of that landing page; agent submits it via `session submit <id> --input-stdin`. A landing-page address is converted to `<code>#<state>` from its `code` and `state` query arguments before it reaches Claude Code's stdin. An address whose `state` differs from the session's authorization URL, or that lacks a `code` or `state`, is rejected with `invalid_input` without repeating the input, and the session stays in `awaiting_input` for a corrected submission.
 - **Status / usage / logout:** `claude auth status` (JSON), `provider usage` sends `get_usage` (`skip_behaviors: true`) over `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources ""`, and `claude auth logout`.
 
 ### `agy` (alias: `antigravity`)

@@ -20,7 +20,7 @@
 - `agent-auth provider login` spawns a short-lived detached worker process for that single session and creates a private `0600` Unix domain socket and metadata file in a `0700` per-user runtime directory (`$AGENT_AUTH_RUNTIME_DIR`, `$XDG_RUNTIME_DIR/agent-auth` on Linux, or `/tmp/agent-auth-<uid>`). No permanent system daemon is installed.
 - Credentials remain owned by each provider's native CLI and storage; `agent-auth` never writes authorization codes, callback URLs, or OAuth tokens to disk or logs.
 - For `codex`, `agent-auth` speaks JSON-RPC to `codex app-server --stdio` (`chatgptDeviceCode` by default, or `chatgpt` with `--method oauth`, strictly validating loopback `http://127.0.0.1:<port>/auth/callback` URLs before replaying them locally, and reading rate limits via `account/rateLimits/read`).
-- For `claude`, `agent-auth` runs `claude auth login` with a no-op `BROWSER` opener so no browser opens, captures the manual OAuth URL, and delivers the pasted code over stdin; `provider status` reads `claude auth status`, and `provider usage` queries `get_usage` (`skip_behaviors: true`) over Claude's `stream-json` control channel.
+- For `claude`, `agent-auth` runs `claude auth login` with a no-op `BROWSER` opener so no browser opens, captures the manual OAuth URL, and delivers the pasted code over stdin (a pasted landing-page address is turned into `code#state` from its query arguments after its `state` is checked against the session); `provider status` reads `claude auth status`, and `provider usage` queries `get_usage` (`skip_behaviors: true`) over Claude's `stream-json` control channel.
 - For `agy` (also accepted as `antigravity`), `agent-auth` runs `agy acp --login` with stdin held open until the code or callback URL is submitted; `provider status` probes `agy -p /usage --output-format json` inside a browser-blocked environment, aborts immediately if `agy` prompts for login, and returns parsed quota buckets when authenticated.
 - Every session enforces a hard TTL (default 900 seconds). When a session completes, is cancelled, or expires, the worker terminates its child process group and removes its socket, metadata, and temporary shims.
 - Standard output carries results and standard error carries diagnostics. Set `AGENT=1` (or `true`/`yes`) for compact `key:value` lines, or pass `--json` for versioned JSON envelopes (`schema_version: 1`). Home paths are folded to `~` when printed.
@@ -56,7 +56,7 @@ agent-auth provider login codex
 # After approving in your browser, wait for completion
 agent-auth session wait <id>
 
-# Start a Claude login and submit the code returned on the callback page
+# Start a Claude login and submit the code shown on the callback page, or that page's full address
 agent-auth provider login claude
 agent-auth session submit <id> --input '<code>#<state>'
 ```
