@@ -58,8 +58,10 @@ jobs:
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/agent-auth" "$stage/agent-auth"
           cp LICENSE "$stage/LICENSE"
+          # The dashboard embeds Maple Mono; its SIL Open Font License travels with the binary.
+          cp src/dashboard/ui/fonts/LICENSE.txt "$stage/LICENSE-MapleMono.txt"
           archive="agent-auth_${version}_${{ matrix.asset_os }}_${{ matrix.asset_arch }}.tar.gz"
-          tar -C "$stage" -czf "$archive" agent-auth LICENSE
+          tar -C "$stage" -czf "$archive" agent-auth LICENSE LICENSE-MapleMono.txt
           shasum -a 256 "$archive" > "${archive}.sha256" 2>/dev/null || sha256sum "$archive" > "${archive}.sha256"
       - uses: actions/upload-artifact@v4
         with:
