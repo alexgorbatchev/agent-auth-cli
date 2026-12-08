@@ -349,6 +349,9 @@ pub enum WorkerRequest {
         timeout_secs: u64,
     },
     Cancel,
+    /// Stream a snapshot on every state change until the session is terminal, without
+    /// triggering worker shutdown.
+    Watch,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -410,6 +410,17 @@ async fn handle_client(
                 write_response(&mut write_half, &WorkerResponse::Snapshot(Box::new(snap))).await;
             let _ = shutdown_tx.send(()).await;
         }
+        WorkerRequest::Watch => loop {
+            let snap = state_rx.borrow_and_update().clone();
+            let done = snap.status.is_terminal();
+            let resp = WorkerResponse::Snapshot(Box::new(snap));
+            if write_response(&mut write_half, &resp).await.is_err() || done {
+                return;
+            }
+            if state_rx.changed().await.is_err() {
+                return;
+            }
+        },
         WorkerRequest::Wait { timeout_secs } => {
             let snap = wait_for_terminal(&mut state_rx, Duration::from_secs(timeout_secs)).await;
             let done = snap.status.is_terminal();

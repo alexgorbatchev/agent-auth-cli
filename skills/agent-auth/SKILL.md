@@ -4,7 +4,7 @@ description: Use when operating agent-auth to check provider authentication stat
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-11-29 09:54
+  last_modified: 2026-12-08 15:20
   status: current
 ---
 
@@ -38,11 +38,21 @@ Run `agent-auth skill install <dir>` to fetch the configured skill and its compa
      ```
 5. Cancel an abandoned session cleanly with `AGENT=1 agent-auth session cancel <id> --json`.
 
+## Web dashboard
+
+Run `agent-auth dashboard serve` in the foreground (under launchd, systemd, or a container) to give people without terminal access a web page that shows sign-in status for every provider and runs sign-ins and sign-outs. Sign-ins started there are ordinary session workers, so `session list`, `session submit`, and `session cancel` see them, and CLI-started sessions appear on the page.
+
+- Share the access link printed at startup or by `AGENT=1 agent-auth dashboard url`; it carries the token in the URL fragment.
+- Check it with `AGENT=1 agent-auth dashboard status --json` (never prints the token).
+- Keep the default `--auth token`; `--auth none` is refused unless `--listen` is loopback. Pass `--token-file <path>` to keep the token across restarts and `--public-url <url>` behind a reverse proxy.
+
+See [commands](references/commands.md#dashboard-api) for flags, error codes, and the HTTP API.
+
 ## Exit codes
 
 - `0`: success (`awaiting_input` on `provider login`, `authenticated`, `cancelled`, status/list/logout ok)
-- `1`: operational, provider, session-missing/expired, or invalid-input failure
-- `2`: CLI argument parsing error
+- `1`: operational, provider, session-missing/expired, invalid-input, `dashboard_already_running`, or `dashboard_not_running` failure
+- `2`: CLI argument parsing error, including `--auth none` on a non-loopback listener
 - `3`: `session wait` timed out while the session is still active and pending (the current `SessionSnapshot` is printed to stdout)
 - `130`: cancelled by signal
 

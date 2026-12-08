@@ -1,4 +1,5 @@
 use crate::{
+    dashboard::api::{DashboardStatusReport, DashboardUrlReport},
     error::Result,
     protocol::{
         AccountInfo, ErrorDetail, ErrorEnvelope, ExtraUsageInfo, ProviderAuthState,
@@ -597,6 +598,71 @@ pub fn render_session_list(
             }
             write_folded(out, &format!("{table}\n"), home)
         }
+    }
+}
+
+pub fn render_dashboard_status(
+    out: &mut dyn Write,
+    report: &DashboardStatusReport,
+    format: OutputFormat,
+    home: Option<&Path>,
+) -> Result<()> {
+    let opt = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".into());
+    match format {
+        OutputFormat::Json => {
+            let line = serde_json::to_string(report)?;
+            write_folded(out, &format!("{line}\n"), home)
+        }
+        OutputFormat::Agent => {
+            let mut buf = format!("status:{}\n", report.status);
+            if report.status == "running" {
+                buf.push_str(&format!(
+                    "listen:{}\npublic_url:{}\nauth:{}\npid:{}\nstarted_at:{}\n",
+                    opt(&report.listen),
+                    opt(&report.public_url),
+                    report.auth.map_or("-", |a| a.as_str()),
+                    report.pid.unwrap_or_default(),
+                    opt(&report.started_at),
+                ));
+            }
+            if let Some(url) = &report.url {
+                buf.push_str(&format!("url:{url}\n"));
+            }
+            write_folded(out, &buf, home)
+        }
+        OutputFormat::Human => {
+            if report.status != "running" {
+                return write_folded(out, "[INFO] Dashboard is not running.\n", home);
+            }
+            let mut buf = format!(
+                "[OK] Dashboard running (pid {})\n  Listen:     {}\n  Public URL: {}\n  Auth:       {}\n  Started:    {}\n",
+                report.pid.unwrap_or_default(),
+                opt(&report.listen),
+                opt(&report.public_url),
+                report.auth.map_or("-", |a| a.as_str()),
+                opt(&report.started_at),
+            );
+            if let Some(url) = &report.url {
+                buf.push_str(&format!("  Open:       {url}\n"));
+            }
+            write_folded(out, &buf, home)
+        }
+    }
+}
+
+pub fn render_dashboard_url(
+    out: &mut dyn Write,
+    report: &DashboardUrlReport,
+    format: OutputFormat,
+    home: Option<&Path>,
+) -> Result<()> {
+    match format {
+        OutputFormat::Json => {
+            let line = serde_json::to_string(report)?;
+            write_folded(out, &format!("{line}\n"), home)
+        }
+        OutputFormat::Agent => write_folded(out, &format!("url:{}\n", report.url), home),
+        OutputFormat::Human => write_folded(out, &format!("{}\n", report.url), home),
     }
 }
 

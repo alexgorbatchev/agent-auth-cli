@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-auth dashboard</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; }
+</style>
+</head>
+<body>
+<h1>agent-auth dashboard</h1>
+<p>The dashboard API is running. The full interface replaces this placeholder page.</p>
+<script>
+  (async () => {
+    const match = location.hash.match(/token=([^&]+)/);
+    if (match) {
+      await fetch("/api/access", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: decodeURIComponent(match[1]) }),
+      });
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  })();
+</script>
+</body>
+</html>

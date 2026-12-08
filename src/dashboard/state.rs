@@ -1,0 +1,652 @@
+//! Dashboard state: provider cards, coalesced checks, logouts, and session tracking shared with the
+//! CLI through the runtime directory.
+
+use crate::{
+    dashboard::{
+        api::{ApiError, CheckInfo, CheckState, LogoutInfo, LogoutState, ProviderCard},
+        runtime::AuthMode,
+    },
+    error::{AuthError, Result},
+    protocol::{
+        AuthMethodChoice, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION, SessionSnapshot,
+        SessionState, WorkerRequest, WorkerResponse, now_rfc3339,
+    },
+    providers::{ProviderAdapter, ProviderContext, ProviderRegistry},
+    sandbox::Sandbox,
+    session::{
+        client, store,
+        worker::{self, StartSessionOptions},
+    },
+};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    str::FromStr,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
+use tokio::{
+    sync::{broadcast, watch},
+    task::JoinSet,
+};
+
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(15);
+const LOGIN_TTL_SECS: u64 = 900;
+const LOGIN_START_TIMEOUT_SECS: u64 = 20;
+const SCAN_INTERVAL: Duration = Duration::from_secs(1);
+const STATUS_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const JOB_DRAIN_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Settings shared by every status check, sign-in, and sign-out the dashboard runs.
+#[derive(Clone, Debug)]
+pub struct DashboardSettings {
+    pub auth: AuthMode,
+    pub runtime_dir: PathBuf,
+    pub worker_exe: PathBuf,
+    pub provider_home: Option<PathBuf>,
+    pub provider_bins: BTreeMap<String, PathBuf>,
+    pub fold_home: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct ProviderEntry {
+    checking: bool,
+    checked_at: Option<String>,
+    report: Option<ProviderStatusReport>,
+    /// Non-terminal sessions keyed by id, each with its worker's creation time.
+    live: BTreeMap<String, (String, SessionSnapshot)>,
+    last_terminal: Option<SessionSnapshot>,
+    logout_running: bool,
+    logout_error: Option<crate::protocol::ErrorDetail>,
+}
+
+impl ProviderEntry {
+    fn displayed_session(&self) -> Option<SessionSnapshot> {
+        self.live
+            .values()
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, snap)| snap.clone())
+            .or_else(|| self.last_terminal.clone())
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    providers: BTreeMap<String, ProviderEntry>,
+    seen_sessions: HashSet<String>,
+}
+
+pub struct Dashboard {
+    settings: DashboardSettings,
+    registry: ProviderRegistry,
+    sandbox: Arc<Sandbox>,
+    started_at: String,
+    inner: Mutex<Inner>,
+    events: broadcast::Sender<ProviderCard>,
+    login_locks: BTreeMap<String, tokio::sync::Mutex<()>>,
+    jobs: Mutex<JoinSet<()>>,
+    watchers: Mutex<JoinSet<()>>,
+    shutdown: watch::Sender<bool>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Dashboard {
+    pub fn new(settings: DashboardSettings) -> Result<Arc<Self>> {
+        store::ensure_runtime_dir(&settings.runtime_dir)?;
+        let sandbox = Arc::new(Sandbox::new_for_exe(
+            &settings.runtime_dir,
+            "dashboard",
+            &settings.worker_exe,
+        )?);
+        let registry = ProviderRegistry::new();
+        let mut inner = Inner::default();
+        let mut login_locks = BTreeMap::new();
+        for adapter in registry.all() {
+            inner
+                .providers
+                .insert(adapter.id().to_owned(), ProviderEntry::default());
+            login_locks.insert(adapter.id().to_owned(), tokio::sync::Mutex::new(()));
+        }
+        let (events, _) = broadcast::channel(256);
+        let (shutdown, _) = watch::channel(false);
+        Ok(Arc::new(Self {
+            settings,
+            registry,
+            sandbox,
+            started_at: now_rfc3339(),
+            inner: Mutex::new(inner),
+            events,
+            login_locks,
+            jobs: Mutex::new(JoinSet::new()),
+            watchers: Mutex::new(JoinSet::new()),
+            shutdown,
+        }))
+    }
+
+    pub fn auth(&self) -> AuthMode {
+        self.settings.auth
+    }
+
+    pub fn started_at(&self) -> &str {
+        &self.started_at
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<ProviderCard> {
+        self.events.subscribe()
+    }
+
+    pub fn shutdown_signal(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
+    fn home(&self) -> Option<&Path> {
+        self.settings.fold_home.as_deref()
+    }
+
+    fn adapter(&self, id: &str) -> std::result::Result<Arc<dyn ProviderAdapter>, ApiError> {
+        self.registry
+            .get(id)
+            .map_err(|err| ApiError::from_auth(&err, self.home()))
+    }
+
+    fn context(&self, adapter: &dyn ProviderAdapter) -> Result<ProviderContext> {
+        self.registry.build_context(
+            adapter,
+            self.settings
+                .provider_bins
+                .get(adapter.id())
+                .map(PathBuf::as_path),
+            self.settings.provider_home.clone(),
+            Arc::clone(&self.sandbox),
+        )
+    }
+
+    fn build_card(&self, inner: &Inner, id: &str) -> ProviderCard {
+        let descriptor = self
+            .registry
+            .descriptors(&self.settings.provider_bins)
+            .into_iter()
+            .find(|d| d.id == id)
+            .expect("cards exist only for registered providers");
+        let entry = inner
+            .providers
+            .get(id)
+            .expect("every registered provider has an entry");
+        ProviderCard {
+            schema_version: SCHEMA_VERSION,
+            descriptor,
+            check: CheckInfo {
+                state: if entry.checking {
+                    CheckState::Checking
+                } else {
+                    CheckState::Idle
+                },
+                checked_at: entry.checked_at.clone(),
+                report: entry.report.clone(),
+            },
+            session: entry.displayed_session(),
+            logout: LogoutInfo {
+                state: if entry.logout_running {
+                    LogoutState::Running
+                } else {
+                    LogoutState::Idle
+                },
+                error: entry.logout_error.clone(),
+            },
+        }
+    }
+
+    pub fn card(&self, id: &str) -> ProviderCard {
+        self.build_card(&lock(&self.inner), id)
+    }
+
+    pub fn cards(&self) -> Vec<ProviderCard> {
+        let inner = lock(&self.inner);
+        self.registry
+            .all()
+            .iter()
+            .map(|a| self.build_card(&inner, a.id()))
+            .collect()
+    }
+
+    fn emit(&self, card: &ProviderCard) {
+        let _ = self.events.send(card.clone());
+    }
+
+    /// Mutate one provider entry, then publish and return its card.
+    fn update<F: FnOnce(&mut ProviderEntry) -> R, R>(&self, id: &str, f: F) -> (ProviderCard, R) {
+        let mut inner = lock(&self.inner);
+        let entry = inner
+            .providers
+            .get_mut(id)
+            .expect("every registered provider has an entry");
+        let result = f(entry);
+        let card = self.build_card(&inner, id);
+        drop(inner);
+        self.emit(&card);
+        (card, result)
+    }
+
+    fn spawn_job<F>(&self, fut: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if *self.shutdown.borrow() {
+            return;
+        }
+        let mut jobs = lock(&self.jobs);
+        while jobs.try_join_next().is_some() {}
+        jobs.spawn(fut);
+    }
+
+    fn spawn_watcher<F>(&self, fut: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if *self.shutdown.borrow() {
+            return;
+        }
+        let mut watchers = lock(&self.watchers);
+        while watchers.try_join_next().is_some() {}
+        watchers.spawn(fut);
+    }
+
+    /// Start a status check, coalescing onto one already in flight.
+    pub fn check(self: &Arc<Self>, id: &str) -> std::result::Result<ProviderCard, ApiError> {
+        let adapter = self.adapter(id)?;
+        let id = adapter.id().to_owned();
+        let mut inner = lock(&self.inner);
+        let entry = inner
+            .providers
+            .get_mut(&id)
+            .expect("every registered provider has an entry");
+        if entry.checking {
+            return Ok(self.build_card(&inner, &id));
+        }
+        entry.checking = true;
+        let card = self.build_card(&inner, &id);
+        drop(inner);
+        self.emit(&card);
+
+        let this = Arc::clone(self);
+        self.spawn_job(async move {
+            let report = this.run_status(adapter.as_ref()).await;
+            this.update(adapter.id(), |entry| {
+                entry.checking = false;
+                entry.checked_at = Some(now_rfc3339());
+                entry.report = Some(report);
+            });
+        });
+        Ok(card)
+    }
+
+    pub fn check_all(self: &Arc<Self>) -> Vec<ProviderCard> {
+        let ids: Vec<String> = self
+            .registry
+            .all()
+            .iter()
+            .map(|a| a.id().to_owned())
+            .collect();
+        ids.iter()
+            .map(|id| self.check(id).expect("registered provider ids resolve"))
+            .collect()
+    }
+
+    async fn run_status(&self, adapter: &dyn ProviderAdapter) -> ProviderStatusReport {
+        let result = match self.context(adapter) {
+            Ok(ctx) => adapter.status(&ctx, CHECK_TIMEOUT).await,
+            Err(err) => Err(err),
+        };
+        result.unwrap_or_else(|err| ProviderStatusReport {
+            schema_version: SCHEMA_VERSION,
+            provider: adapter.id().to_owned(),
+            status: ProviderAuthState::Error,
+            account: None,
+            error: Some(err.to_detail(self.home())),
+        })
+    }
+
+    /// Start a provider logout; 409 `unsupported_operation` when the provider has none.
+    pub async fn logout(self: &Arc<Self>, id: &str) -> std::result::Result<ProviderCard, ApiError> {
+        let adapter = self.adapter(id)?;
+        if !adapter.supports_logout() {
+            // The adapter reports its own guidance without running the provider binary.
+            let ctx = ProviderContext {
+                binary: PathBuf::from(adapter.binary_name()),
+                home: None,
+                extra_env: BTreeMap::new(),
+                claude_console: false,
+                claude_sso: false,
+                claude_email: None,
+                sandbox: Arc::clone(&self.sandbox),
+            };
+            let fallback = AuthError::UnsupportedOperation {
+                provider: adapter.id().to_owned(),
+                operation: "logout".into(),
+                hint: format!("{} has no native logout command.", adapter.id()),
+            };
+            let err = adapter
+                .logout(&ctx, Duration::from_secs(1))
+                .await
+                .err()
+                .unwrap_or(fallback);
+            return Err(ApiError::from_auth(&err, self.home()));
+        }
+        let id = adapter.id().to_owned();
+        let (card, started) = self.update(&id, |entry| {
+            if entry.logout_running {
+                return false;
+            }
+            entry.logout_running = true;
+            entry.logout_error = None;
+            true
+        });
+        if started {
+            let this = Arc::clone(self);
+            self.spawn_job(async move {
+                let result = match this.context(adapter.as_ref()) {
+                    Ok(ctx) => adapter.logout(&ctx, LOGOUT_TIMEOUT).await,
+                    Err(err) => Err(err),
+                };
+                let error = result.err().map(|err| err.to_detail(this.home()));
+                this.update(adapter.id(), |entry| {
+                    entry.logout_running = false;
+                    entry.logout_error = error;
+                });
+                let _ = this.check(adapter.id());
+            });
+        }
+        Ok(card)
+    }
+
+    /// Start a detached session worker unless the provider already has an active session.
+    pub async fn login(
+        self: &Arc<Self>,
+        id: &str,
+        method: &str,
+    ) -> std::result::Result<SessionSnapshot, ApiError> {
+        let adapter = self.adapter(id)?;
+        let choice = AuthMethodChoice::from_str(method)
+            .map_err(|msg| ApiError::from_auth(&AuthError::InvalidInput(msg), self.home()))?;
+        let method = adapter
+            .resolve_method(choice)
+            .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        let id = adapter.id().to_owned();
+        let _guard = self
+            .login_locks
+            .get(&id)
+            .expect("every registered provider has a login lock")
+            .lock()
+            .await;
+
+        if let Some(active) = self.active_session(&id).await {
+            return Err(ApiError::session_active(active));
+        }
+
+        let opts = StartSessionOptions {
+            worker_exe: self.settings.worker_exe.clone(),
+            runtime_dir: self.settings.runtime_dir.clone(),
+            provider: id.clone(),
+            method,
+            ttl_secs: LOGIN_TTL_SECS,
+            start_timeout_secs: LOGIN_START_TIMEOUT_SECS,
+            provider_bin: self.settings.provider_bins.get(&id).cloned(),
+            home: self.settings.provider_home.clone(),
+            claude_console: false,
+            claude_sso: false,
+            claude_email: None,
+        };
+        let snapshot = worker::start_detached_session(&opts)
+            .await
+            .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        self.track_session(snapshot.clone(), now_rfc3339());
+        Ok(snapshot)
+    }
+
+    /// Find a non-terminal session for `provider` started by any client.
+    async fn active_session(self: &Arc<Self>, provider: &str) -> Option<SessionSnapshot> {
+        let sessions = store::list_active_sessions(&self.settings.runtime_dir)
+            .await
+            .unwrap_or_default();
+        let active = sessions
+            .into_iter()
+            .filter(|s| s.provider == provider && !s.status.is_terminal())
+            .max_by(|a, b| a.expires_at.cmp(&b.expires_at));
+        if let Some(snapshot) = active {
+            let created_at = store::read_meta(&self.settings.runtime_dir, &snapshot.session_id)
+                .map_or_else(now_rfc3339, |m| m.created_at);
+            self.track_session(snapshot.clone(), created_at);
+            return Some(snapshot);
+        }
+        let inner = lock(&self.inner);
+        inner.providers.get(provider).and_then(|entry| {
+            entry
+                .live
+                .values()
+                .map(|(_, snap)| snap.clone())
+                .find(|snap| !snap.status.is_terminal())
+        })
+    }
+
+    /// Deliver input to a session worker and return once the worker accepted or rejected it.
+    pub async fn submit(
+        self: &Arc<Self>,
+        session_id: &str,
+        input: String,
+    ) -> std::result::Result<SessionSnapshot, ApiError> {
+        let rt = &self.settings.runtime_dir;
+        let request = WorkerRequest::Submit {
+            input: Some(input),
+            timeout_secs: 0,
+        };
+        let response = client::send_request_raw(rt, session_id, request, Duration::from_secs(30))
+            .await
+            .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        let snapshot = match response {
+            WorkerResponse::Snapshot(snapshot) => *snapshot,
+            WorkerResponse::Error(detail) => {
+                let mut snapshot = client::query_status(rt, session_id)
+                    .await
+                    .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+                snapshot.error = Some(detail);
+                snapshot
+            }
+        };
+        self.apply_snapshot(snapshot.clone(), None);
+        Ok(snapshot)
+    }
+
+    pub async fn cancel(
+        self: &Arc<Self>,
+        session_id: &str,
+    ) -> std::result::Result<SessionSnapshot, ApiError> {
+        let snapshot = client::cancel_session(&self.settings.runtime_dir, session_id)
+            .await
+            .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        self.apply_snapshot(snapshot.clone(), None);
+        Ok(snapshot)
+    }
+
+    /// Clear a terminal snapshot from its provider card.
+    pub fn dismiss(&self, session_id: &str) -> std::result::Result<(), ApiError> {
+        let mut inner = lock(&self.inner);
+        let mut found = None;
+        for (id, entry) in inner.providers.iter_mut() {
+            if let Some((_, snap)) = entry.live.get(session_id) {
+                return Err(ApiError::session_active(snap.clone()));
+            }
+            if entry
+                .last_terminal
+                .as_ref()
+                .is_some_and(|s| s.session_id == session_id)
+            {
+                entry.last_terminal = None;
+                found = Some(id.clone());
+                break;
+            }
+        }
+        let Some(id) = found else {
+            let err = AuthError::SessionNotFound(session_id.to_owned());
+            return Err(ApiError::from_auth(&err, self.home()));
+        };
+        let card = self.build_card(&inner, &id);
+        drop(inner);
+        self.emit(&card);
+        Ok(())
+    }
+
+    /// Record a snapshot from any client and start watching its worker once.
+    fn track_session(self: &Arc<Self>, snapshot: SessionSnapshot, created_at: String) {
+        let id = snapshot.session_id.clone();
+        let provider = snapshot.provider.clone();
+        self.apply_snapshot(snapshot, Some(created_at.clone()));
+        self.watch_once(id, provider, created_at);
+    }
+
+    fn watch_once(self: &Arc<Self>, session_id: String, provider: String, created_at: String) {
+        if !lock(&self.inner).seen_sessions.insert(session_id.clone()) {
+            return;
+        }
+        let this = Arc::clone(self);
+        self.spawn_watcher(async move {
+            this.follow_session(&session_id, &provider, &created_at)
+                .await;
+        });
+    }
+
+    /// Stream state changes from a worker; poll its status when the stream ends early (for example
+    /// with a worker that predates the watch request).
+    async fn follow_session(self: &Arc<Self>, session_id: &str, provider: &str, created_at: &str) {
+        let rt = self.settings.runtime_dir.clone();
+        if let Ok(mut stream) = client::watch_session(&rt, session_id).await {
+            while let Ok(Some(snapshot)) = stream.next().await {
+                let done = snapshot.status.is_terminal();
+                self.apply_snapshot(snapshot, Some(created_at.to_owned()));
+                if done {
+                    return;
+                }
+            }
+        }
+        loop {
+            match client::query_status(&rt, session_id).await {
+                Ok(snapshot) => {
+                    let done = snapshot.status.is_terminal();
+                    self.apply_snapshot(snapshot, Some(created_at.to_owned()));
+                    if done {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    self.session_gone(provider, session_id);
+                    return;
+                }
+            }
+            tokio::time::sleep(STATUS_POLL_INTERVAL).await;
+        }
+    }
+
+    /// Fold a snapshot into its provider card; check the provider once a sign-in authenticates.
+    fn apply_snapshot(self: &Arc<Self>, snapshot: SessionSnapshot, created_at: Option<String>) {
+        let Ok(adapter) = self.registry.get(&snapshot.provider) else {
+            return;
+        };
+        let terminal = snapshot.status.is_terminal();
+        let authenticated = snapshot.status == SessionState::Authenticated;
+        let (_, newly_authenticated) = self.update(adapter.id(), |entry| {
+            if terminal {
+                let first = entry
+                    .last_terminal
+                    .as_ref()
+                    .is_none_or(|s| s.session_id != snapshot.session_id);
+                entry.live.remove(&snapshot.session_id);
+                entry.last_terminal = Some(snapshot);
+                first && authenticated
+            } else {
+                let created = entry
+                    .live
+                    .get(&snapshot.session_id)
+                    .map(|(c, _)| c.clone())
+                    .or(created_at)
+                    .unwrap_or_else(now_rfc3339);
+                entry
+                    .live
+                    .insert(snapshot.session_id.clone(), (created, snapshot));
+                false
+            }
+        });
+        if newly_authenticated {
+            let _ = self.check(adapter.id());
+        }
+    }
+
+    fn session_gone(&self, provider: &str, session_id: &str) {
+        let Ok(adapter) = self.registry.get(provider) else {
+            return;
+        };
+        self.update(adapter.id(), |entry| {
+            entry.live.remove(session_id);
+        });
+    }
+
+    /// Discover sessions started by other clients in the shared runtime directory.
+    pub fn scan_runtime_dir(self: &Arc<Self>) {
+        let Ok(entries) = fs::read_dir(&self.settings.runtime_dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".meta.json")) else {
+                continue;
+            };
+            if lock(&self.inner).seen_sessions.contains(id) {
+                continue;
+            }
+            if let Some(meta) = store::read_meta(&self.settings.runtime_dir, id) {
+                self.watch_once(meta.session_id, meta.provider, meta.created_at);
+            }
+        }
+    }
+
+    /// Run initial checks and session discovery until shutdown.
+    pub fn start(self: &Arc<Self>) {
+        self.check_all();
+        let this = Arc::clone(self);
+        let mut shutdown = self.shutdown_signal();
+        self.spawn_watcher(async move {
+            loop {
+                this.scan_runtime_dir();
+                tokio::select! {
+                    _ = tokio::time::sleep(SCAN_INTERVAL) => {}
+                    _ = shutdown.wait_for(|stop| *stop) => return,
+                }
+            }
+        });
+    }
+
+    /// Tell event streams and background loops to finish.
+    pub fn signal_shutdown(&self) {
+        self.shutdown.send_replace(true);
+    }
+
+    /// Stop background work: abort watchers and wait (bounded) for checks and logouts to finish.
+    pub async fn stop(&self) {
+        self.shutdown.send_replace(true);
+        let mut watchers = std::mem::take(&mut *lock(&self.watchers));
+        watchers.shutdown().await;
+        let mut jobs = std::mem::take(&mut *lock(&self.jobs));
+        let drained = tokio::time::timeout(JOB_DRAIN_TIMEOUT, async {
+            while jobs.join_next().await.is_some() {}
+        })
+        .await;
+        if drained.is_err() {
+            jobs.shutdown().await;
+        }
+    }
+}

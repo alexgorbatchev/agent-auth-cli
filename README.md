@@ -71,6 +71,26 @@ Sample Output:
   Expires:   2026-11-21T15:15:00Z
 ```
 
+# Web Dashboard
+
+`agent-auth dashboard serve` runs a small web page for people without terminal access. It shows the sign-in status of every provider and lets them sign in, paste codes, cancel, and sign out. Sign-ins started on the page are ordinary session workers, so `agent-auth session list` shows them, and sessions started from the CLI appear on the page.
+
+```sh
+# Run in the foreground (launchd, systemd, or a container); stops on SIGINT or SIGTERM
+agent-auth dashboard serve --token-file ~/.config/agent-auth/dashboard-token
+
+# From another shell: check it and print the access link to share
+agent-auth dashboard status
+agent-auth dashboard url
+```
+
+- The access link carries a random token in the URL fragment (`/#token=...`); the page trades it for an `HttpOnly`, `SameSite=Strict` cookie. Without `--token-file` the token changes on every start.
+- The default listener is `127.0.0.1:7878`. To serve other machines, listen on another address and put the external address in `--public-url` so printed links and the allowed `Origin` match it. `--auth none` is accepted only on a loopback listener.
+- Only one dashboard runs per runtime directory. It checks every provider once at start, after a sign-in completes, and after a sign-out; it never polls providers on a timer.
+- Provider children run with the same no-browser sandbox as the CLI, and submitted codes are never logged or written to disk.
+
+The HTTP API is documented in [the skill's command reference](skills/agent-auth/references/commands.md#dashboard-api).
+
 # Options & Flags
 
 `agent-auth`
@@ -132,6 +152,17 @@ Sample Output:
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--timeout <sec>` | | `300` | Wait timeout in seconds |
+
+`agent-auth dashboard serve`
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--listen <addr:port>` | | `127.0.0.1:7878` | Socket address to listen on |
+| `--public-url <url>` | | unset | External base URL for printed links and the allowed `Origin` |
+| `--auth <mode>` | | `token` | `token` or `none`; `none` is refused unless `--listen` is loopback |
+| `--token-file <path>` | | unset | Read the access token from this file, creating it (`0600`) when missing |
+| `--home <dir>` | | native home | Provider home directory for every check, sign-in, and sign-out |
+| `--provider-bin <name=path>` | | lookup on `PATH` | Override one provider executable (repeatable) |
 
 `agent-auth completion script <shell>`
 

@@ -57,6 +57,15 @@ pub enum AuthError {
 
     #[error("protocol error: {0}")]
     Protocol(String),
+
+    #[error("{0}")]
+    Usage(String),
+
+    #[error("a dashboard is already running for this runtime directory (pid {0})")]
+    DashboardAlreadyRunning(u32),
+
+    #[error("no dashboard is running for this runtime directory")]
+    DashboardNotRunning,
 }
 
 impl AuthError {
@@ -78,6 +87,9 @@ impl AuthError {
             Self::Io(_) => "io_error",
             Self::Json(_) => "json_error",
             Self::Protocol(_) => "protocol_error",
+            Self::Usage(_) => "invalid_arguments",
+            Self::DashboardAlreadyRunning(_) => "dashboard_already_running",
+            Self::DashboardNotRunning => "dashboard_not_running",
         }
     }
 
@@ -107,6 +119,12 @@ impl AuthError {
             Self::CallbackPortInUse { .. } => Some(
                 "Close the conflicting local login listener or retry with --method device.".into(),
             ),
+            Self::DashboardAlreadyRunning(_) => {
+                Some("Stop the running dashboard or pass a different --runtime-dir.".into())
+            }
+            Self::DashboardNotRunning => {
+                Some("Start one with `agent-auth dashboard serve`.".into())
+            }
             Self::Pending(snapshot) => Some(format!(
                 "Complete authentication in your browser, then run `agent-auth session wait {}`.",
                 snapshot.session_id
@@ -117,7 +135,7 @@ impl AuthError {
 
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::Parse(_) => 2,
+            Self::Parse(_) | Self::Usage(_) => 2,
             Self::Pending(_) => 3,
             Self::Cancelled => 130,
             _ => 1,

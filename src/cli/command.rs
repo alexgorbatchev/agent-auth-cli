@@ -1,6 +1,14 @@
 use clap::{Arg, ArgAction, Command};
 use cli_command_kit::{HelpOptions, Mode, SkillSource};
-use std::path::PathBuf;
+use std::{net::SocketAddr, path::PathBuf};
+
+fn parse_public_url(value: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(value).map_err(|err| format!("invalid URL {value:?}: {err}"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+        return Err(format!("expected an http or https URL, got {value:?}"));
+    }
+    Ok(url)
+}
 
 pub fn help_options() -> HelpOptions {
     HelpOptions {
@@ -251,6 +259,61 @@ pub fn command(mode: Mode) -> Command {
                                 .required(true)
                                 .help("Active session identifier"),
                         ),
+                ),
+        )
+        .subcommand(
+            Command::new("dashboard")
+                .about("Run and inspect the web sign-in dashboard")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new("serve")
+                        .about("Serve the dashboard in the foreground until SIGINT or SIGTERM")
+                        .arg(
+                            Arg::new("listen")
+                                .long("listen")
+                                .value_name("addr:port")
+                                .default_value("127.0.0.1:7878")
+                                .value_parser(clap::value_parser!(SocketAddr))
+                                .help("Socket address to listen on"),
+                        )
+                        .arg(
+                            Arg::new("public-url")
+                                .long("public-url")
+                                .value_name("url")
+                                .value_parser(parse_public_url)
+                                .help("External base URL for printed links and the allowed Origin"),
+                        )
+                        .arg(
+                            Arg::new("auth")
+                                .long("auth")
+                                .value_name("mode")
+                                .default_value("token")
+                                .value_parser(["token", "none"])
+                                .help("Access control; none is allowed only on a loopback listener"),
+                        )
+                        .arg(
+                            Arg::new("token-file")
+                                .long("token-file")
+                                .value_name("path")
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("Read the access token from this file, creating it (0600) when missing"),
+                        )
+                        .arg(home_arg())
+                        .arg(
+                            Arg::new("provider-bin")
+                                .long("provider-bin")
+                                .value_name("name=path")
+                                .action(ArgAction::Append)
+                                .value_parser(crate::dashboard::runtime::parse_provider_bin)
+                                .help("Override one provider CLI executable path (repeatable)"),
+                        ),
+                )
+                .subcommand(
+                    Command::new("status")
+                        .about("Show whether a dashboard is running for the runtime directory"),
+                )
+                .subcommand(
+                    Command::new("url").about("Print the running dashboard's access link"),
                 ),
         )
         .subcommand(

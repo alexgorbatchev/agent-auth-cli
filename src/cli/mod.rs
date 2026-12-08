@@ -4,6 +4,11 @@ pub mod render;
 pub use command::{command, help_options};
 
 use crate::{
+    dashboard::{
+        AuthMode, BoundDashboard, DashboardSettings, ServeOptions,
+        api::{DashboardStatusReport, DashboardUrlReport},
+        runtime,
+    },
     error::{AuthError, Result},
     protocol::{
         AuthMethod, AuthMethodChoice, ProviderAuthState, ProviderListReport, ProviderLogoutReport,
@@ -24,11 +29,13 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     io::{Read, Write},
+    net::SocketAddr,
     path::PathBuf,
     str::FromStr,
     sync::Arc,
     time::Duration,
 };
+use tokio::signal::unix::SignalKind;
 
 #[derive(Clone, Debug)]
 pub struct Environment {
@@ -416,6 +423,74 @@ async fn execute_inner(
                     status: "logged_out".into(),
                 };
                 render::render_provider_logout(output, &report, format, home_ref)?;
+                Ok(0)
+            }
+            _ => unreachable!(),
+        },
+        Some(("dashboard", subject)) => match subject.subcommand() {
+            Some(("serve", leaf)) => {
+                let listen = *leaf.get_one::<SocketAddr>("listen").unwrap();
+                let auth = AuthMode::from_str(leaf.get_one::<String>("auth").unwrap())
+                    .map_err(AuthError::Usage)?;
+                runtime::validate_auth_mode(auth, &listen)?;
+                let mut provider_bins = BTreeMap::new();
+                for (name, path) in leaf
+                    .get_many::<(String, PathBuf)>("provider-bin")
+                    .into_iter()
+                    .flatten()
+                {
+                    let adapter = registry.get(name)?;
+                    provider_bins.insert(adapter.id().to_owned(), path.clone());
+                }
+                let token = match (auth, leaf.get_one::<PathBuf>("token-file")) {
+                    (AuthMode::Token, Some(path)) => Some(runtime::load_or_create_token(path)?),
+                    _ => None,
+                };
+                let opts = ServeOptions {
+                    listen,
+                    public_url: leaf.get_one::<url::Url>("public-url").cloned(),
+                    token,
+                    settings: DashboardSettings {
+                        auth,
+                        runtime_dir,
+                        worker_exe: environment.worker_exe.clone(),
+                        provider_home: leaf.get_one::<PathBuf>("home").cloned(),
+                        provider_bins,
+                        fold_home: environment.home.clone(),
+                    },
+                };
+                let mut sigterm = tokio::signal::unix::signal(SignalKind::terminate())?;
+                let bound = BoundDashboard::bind(opts).await?;
+                let mut report = DashboardStatusReport::running(bound.state());
+                report.url = Some(bound.state().access_url());
+                render::render_dashboard_status(output, &report, format, home_ref)?;
+                output.flush()?;
+                bound
+                    .run(async move {
+                        tokio::select! {
+                            _ = tokio::signal::ctrl_c() => {}
+                            _ = sigterm.recv() => {}
+                        }
+                    })
+                    .await?;
+                Ok(0)
+            }
+            Some(("status", _)) => {
+                let report = match runtime::read_live_state(&runtime_dir) {
+                    Some(state) => DashboardStatusReport::running(&state),
+                    None => DashboardStatusReport::stopped(),
+                };
+                render::render_dashboard_status(output, &report, format, home_ref)?;
+                Ok(0)
+            }
+            Some(("url", _)) => {
+                let state =
+                    runtime::read_live_state(&runtime_dir).ok_or(AuthError::DashboardNotRunning)?;
+                let report = DashboardUrlReport {
+                    schema_version: SCHEMA_VERSION,
+                    url: state.access_url(),
+                };
+                render::render_dashboard_url(output, &report, format, home_ref)?;
                 Ok(0)
             }
             _ => unreachable!(),

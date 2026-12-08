@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-11-21 11:22
+last_modified: 2026-12-08 15:20
 status: current
 ---
 
@@ -9,8 +9,17 @@ Use `agent-auth help [COMMAND...]` to query any documented command path. The gen
 - `agent-auth completion help`
 - `agent-auth completion help help`
 - `agent-auth completion help script`
+- `agent-auth dashboard help`
+- `agent-auth dashboard help help`
+- `agent-auth dashboard help serve`
+- `agent-auth dashboard help status`
+- `agent-auth dashboard help url`
 - `agent-auth help completion`
 - `agent-auth help completion script`
+- `agent-auth help dashboard`
+- `agent-auth help dashboard serve`
+- `agent-auth help dashboard status`
+- `agent-auth help dashboard url`
 - `agent-auth help help`
 - `agent-auth help provider`
 - `agent-auth help provider list`
