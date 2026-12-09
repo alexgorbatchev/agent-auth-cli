@@ -336,9 +336,17 @@ pub fn command(mode: Mode) -> Command {
                             Arg::new("machines")
                                 .long("machines")
                                 .value_name("path")
-                                .required(true)
+                                .required_unless_present("machine")
                                 .value_parser(clap::value_parser!(PathBuf))
                                 .help("File of `<name> sha256:<hex>` lines printed by `dashboard enroll`"),
+                        )
+                        .arg(
+                            Arg::new("machine")
+                                .long("machine")
+                                .value_name("name=sha256:hex")
+                                .action(ArgAction::Append)
+                                .value_parser(crate::dashboard::machines::parse_machine_flag)
+                                .help("Enroll one machine, as printed by `dashboard enroll` (repeatable)"),
                         )
                         .arg(
                             Arg::new("listen")

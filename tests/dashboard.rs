@@ -1569,6 +1569,8 @@ fn enroll_hub_and_probe_commands() {
         "{text}"
     );
     assert!(text.contains(report["machines_line"].as_str().unwrap()));
+    let flag = report["machine_flag"].as_str().unwrap().to_owned();
+    assert!(text.contains(&format!("--machine {flag}")), "{text}");
     let bad = run_cli(
         &fx,
         &["dashboard", "enroll", "Bad Name", "--token-file", "x"],
@@ -1613,13 +1615,31 @@ fn enroll_hub_and_probe_commands() {
     );
     assert_eq!(none.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&none.stderr).contains("lists no machines"));
+    let no_source = run_cli(&fx, &["dashboard", "hub", "--listen", "127.0.0.1:0"]);
+    assert_eq!(no_source.status.code(), Some(2));
+    let twice = run_cli(
+        &fx,
+        &[
+            "dashboard",
+            "hub",
+            "--machines",
+            machines_file.to_str().unwrap(),
+            "--machine",
+            &flag,
+        ],
+    );
+    assert_eq!(twice.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&twice.stderr).contains("listed twice"));
 
+    let laptop = format!("laptop=sha256:{}", machines::hash_token("laptop-token"));
     let mut hub = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
         .args([
             "dashboard",
             "hub",
             "--machines",
             machines_file.to_str().unwrap(),
+            "--machine",
+            &laptop,
         ])
         .args(["--listen", "127.0.0.1:0", "--connect-listen", "127.0.0.1:0"])
         .args(["--token-file", fx.root.join("page-token").to_str().unwrap()])
@@ -1637,7 +1657,7 @@ fn enroll_hub_and_probe_commands() {
         }
     }
     assert_eq!(fields["status"], "running");
-    assert_eq!(fields["machines"], "build-box");
+    assert_eq!(fields["machines"], "build-box, laptop");
     let page_token = fs::read_to_string(fx.root.join("page-token")).unwrap();
     assert!(fields["url"].ends_with(&format!("#token={}", page_token.trim())));
 

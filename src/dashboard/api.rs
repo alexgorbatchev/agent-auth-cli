@@ -185,6 +185,8 @@ pub struct EnrollReport {
     pub token_file: String,
     /// The line to add to the hub's machines file.
     pub machines_line: String,
+    /// The same entry as a `dashboard hub --machine` value.
+    pub machine_flag: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

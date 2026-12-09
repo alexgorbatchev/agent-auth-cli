@@ -56,7 +56,7 @@ See [commands](references/commands.md#dashboard-api) for flags, error codes, and
    ```sh
    AGENT=1 agent-auth dashboard enroll <name> --token-file <path>
    ```
-2. Add each printed `machines_line` to the hub's machines file and restart the hub.
+2. Add each printed `machines_line` to the hub's machines file, or pass each `machine_flag` as `--machine <value>`, and restart the hub.
 3. Run the machine's dashboard connected to the hub's connector address:
    ```sh
    agent-auth dashboard serve --hub https://<connector-host> --hub-token-file <path>

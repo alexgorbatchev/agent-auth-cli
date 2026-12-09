@@ -77,7 +77,8 @@ status: current
 
 | `--hub <url>` | value (https URL; http on loopback) | unset | `dashboard serve` | Hub connector address to connect to; requires `--hub-token-file` |
 | `--hub-token-file <path>` | path | unset | `dashboard serve` | This machine's hub token from `dashboard enroll`; requires `--hub` |
-| `--machines <path>` | path | required | `dashboard hub` | Machines file: one `<name> sha256:<hex>` line per machine, `#` comments; read at start |
+| `--machines <path>` | path | unset; required without `--machine` | `dashboard hub` | Machines file: one `<name> sha256:<hex>` line per machine, `#` comments; read at start |
+| `--machine <name=sha256:hex>` | value, repeatable | unset | `dashboard hub` | Enroll one machine without a file, as printed in `machine_flag` by `dashboard enroll`; combines with `--machines`. A name or token listed twice across both exits `2` |
 | `--listen <addr:port>` | value (socket address) | `127.0.0.1:7880` | `dashboard hub` | Address of the page and its API |
 | `--connect-listen <addr:port>` | value (socket address) | `127.0.0.1:7881` | `dashboard hub` | Address machines connect to; serves only `/connect` and `/health` |
 | `--public-url <url>` | value (http or https URL) | unset | `dashboard hub` | External base URL of the page for printed links and the allowed `Origin`; `https` marks the cookie `Secure` |
@@ -87,7 +88,7 @@ status: current
 | `--token-file <path>` | path | required | `dashboard enroll` | Where the machine keeps its hub token, created (`0600`) when missing |
 | `--timeout <sec>` | uint64 | `5` | `dashboard probe` | Request timeout in seconds |
 
-`dashboard serve` prints one record at startup: `--json` gives `{"schema_version":1,"status":"running","listen","public_url","auth","pid","started_at","hub"?,"url"}`, and `dashboard status --json` gives the same fields without `url` (all `null` with `"status":"stopped"`; `hub` only when set). `dashboard url --json` gives `{"schema_version":1,"url"}`. `dashboard hub --json` prints `{"schema_version":1,"status":"running","pid","listen","connect_listen","public_url","auth","machines":[name...],"url"}`. `dashboard enroll --json` prints `{"schema_version":1,"name","token_file","machines_line"}`. `dashboard probe --json` prints `{"schema_version":1,"url","http_status"}`.
+`dashboard serve` prints one record at startup: `--json` gives `{"schema_version":1,"status":"running","listen","public_url","auth","pid","started_at","hub"?,"url"}`, and `dashboard status --json` gives the same fields without `url` (all `null` with `"status":"stopped"`; `hub` only when set). `dashboard url --json` gives `{"schema_version":1,"url"}`. `dashboard hub --json` prints `{"schema_version":1,"status":"running","pid","listen","connect_listen","public_url","auth","machines":[name...],"url"}`. `dashboard enroll --json` prints `{"schema_version":1,"name","token_file","machines_line","machine_flag"}`. `dashboard probe --json` prints `{"schema_version":1,"url","http_status"}`.
 
 ## Dashboard API
 

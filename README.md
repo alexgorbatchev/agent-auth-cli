@@ -116,15 +116,15 @@ agent-auth dashboard serve --hub https://hub-connect.example.com --hub-token-fil
 ```
 
 - The hub listens on two addresses: `--listen` (default `127.0.0.1:7880`) for the page and `--connect-listen` (default `127.0.0.1:7881`) for machines. The connector serves only the machine connection and `/health`, so it can be exposed without the page's sign-in while the page stays behind it.
-- Each machine has its own token. The hub's machines file holds only `<name> sha256:<hex>` lines, and a token connects only as the machine it was enrolled for. Remove a machine's line and restart the hub to revoke it.
+- Each machine has its own token. The hub keeps only `<name> sha256:<hex>` entries, from the `--machines` file or repeated `--machine <name>=sha256:<hex>` flags, and a token connects only as the machine it was enrolled for. Remove a machine's entry and restart the hub to revoke it.
 - Behind an authenticating reverse proxy, run the page with `--auth none --trusted-user-header <header>`, naming a header the proxy sets on every request it lets through. The hub then refuses requests without it, so a route that skips the proxy fails closed, and it logs the header's value with every action.
 - Machines refuse a plain `http://` hub address unless it is on a loopback host, because sign-in codes travel over that connection.
-- The container image `ghcr.io/alexgorbatchev/agent-auth` runs the hub as a non-root user, reading the machines file from `/config/machines` and listening on ports 7880 and 7881. `agent-auth dashboard probe http://127.0.0.1:7881/health` works as its health check.
+- The container image `ghcr.io/alexgorbatchev/agent-auth` runs the hub as a non-root user and listens on ports 7880 and 7881. By default it reads the machines file from `/config/machines`; passing the machines as `--machine` flags needs no file at all. `agent-auth dashboard probe http://127.0.0.1:7881/health` works as its health check.
 
 ```sh
-docker run -v ./machines:/config/machines:ro -p 7880:7880 -p 7881:7881 \
-  ghcr.io/alexgorbatchev/agent-auth:latest \
-  dashboard hub --machines /config/machines --listen 0.0.0.0:7880 --connect-listen 0.0.0.0:7881 \
+docker run -p 7880:7880 -p 7881:7881 ghcr.io/alexgorbatchev/agent-auth:latest \
+  dashboard hub --listen 0.0.0.0:7880 --connect-listen 0.0.0.0:7881 \
+  --machine workstation=sha256:<hex> --machine build-server=sha256:<hex> \
   --public-url https://hub.example.com --auth none --trusted-user-header X-Forwarded-User
 ```
 
@@ -209,7 +209,8 @@ The hub API and the machine connection protocol are documented in [the skill's c
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--machines <path>` | | required | File of `<name> sha256:<hex>` lines printed by `dashboard enroll` |
+| `--machines <path>` | | required without `--machine` | File of `<name> sha256:<hex>` lines printed by `dashboard enroll` |
+| `--machine <name=sha256:hex>` | | unset | Enroll one machine without a file, as printed by `dashboard enroll` (repeatable) |
 | `--listen <addr:port>` | | `127.0.0.1:7880` | Socket address for the page |
 | `--connect-listen <addr:port>` | | `127.0.0.1:7881` | Socket address machines connect to |
 | `--public-url <url>` | | unset | External base URL of the page for printed links and the allowed `Origin` |

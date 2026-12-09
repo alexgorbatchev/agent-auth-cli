@@ -22,6 +22,11 @@ impl MachineEntry {
     pub fn line(&self) -> String {
         format!("{} {HASH_PREFIX}{}", self.name, self.token_sha256)
     }
+
+    /// The same entry as a `dashboard hub --machine` value.
+    pub fn flag(&self) -> String {
+        format!("{}={HASH_PREFIX}{}", self.name, self.token_sha256)
+    }
 }
 
 /// Lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 63 long.
@@ -65,15 +70,7 @@ pub fn parse_machines(body: &str) -> std::result::Result<Vec<MachineEntry>, Stri
             return Err(at("expected `<name> sha256:<hex>`".into()));
         };
         validate_name(name).map_err(at)?;
-        let hex = hash
-            .strip_prefix(HASH_PREFIX)
-            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or_else(|| {
-                at(format!(
-                    "expected a {HASH_PREFIX} followed by 64 hex digits"
-                ))
-            })?
-            .to_ascii_lowercase();
+        let hex = parse_hash(hash).map_err(at)?;
         if !names.insert(name.to_owned()) {
             return Err(at(format!("machine {name} is listed twice")));
         }
@@ -86,6 +83,47 @@ pub fn parse_machines(body: &str) -> std::result::Result<Vec<MachineEntry>, Stri
         });
     }
     Ok(entries)
+}
+
+fn parse_hash(hash: &str) -> std::result::Result<String, String> {
+    hash.strip_prefix(HASH_PREFIX)
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| format!("expected a {HASH_PREFIX} followed by 64 hex digits"))
+}
+
+/// Parse one `--machine <name>=sha256:<hex>` value.
+pub fn parse_machine_flag(value: &str) -> std::result::Result<MachineEntry, String> {
+    let (name, hash) = value
+        .split_once('=')
+        .ok_or_else(|| format!("expected <name>=sha256:<hex>, got {value:?}"))?;
+    let name = name.trim();
+    validate_name(name)?;
+    Ok(MachineEntry {
+        name: name.to_owned(),
+        token_sha256: parse_hash(hash.trim())?,
+    })
+}
+
+/// Reject a machine name or token that appears more than once across every source.
+pub fn check_unique(entries: &[MachineEntry]) -> Result<()> {
+    let mut names = HashSet::new();
+    let mut hashes = HashSet::new();
+    for entry in entries {
+        if !names.insert(entry.name.as_str()) {
+            return Err(AuthError::Usage(format!(
+                "machine {} is listed twice",
+                entry.name
+            )));
+        }
+        if !hashes.insert(entry.token_sha256.as_str()) {
+            return Err(AuthError::Usage(format!(
+                "machine {} reuses another machine's token",
+                entry.name
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Read and parse the hub's machines file.
@@ -191,6 +229,42 @@ mod tests {
             assert!(err.contains(needle), "{body:?}: {err}");
         }
         assert!(parse_machines("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn machine_flags_parse_and_duplicates_are_refused() {
+        let entry =
+            parse_machine_flag(&format!(" build-box = sha256:{} ", HASH_A.to_uppercase())).unwrap();
+        assert_eq!(entry.name, "build-box");
+        assert_eq!(entry.token_sha256, HASH_A);
+        assert_eq!(entry.flag(), format!("build-box=sha256:{HASH_A}"));
+        assert_eq!(parse_machine_flag(&entry.flag()).unwrap(), entry);
+        for bad in [
+            "build-box".to_owned(),
+            format!("Bad=sha256:{HASH_A}"),
+            "build-box=sha256:abc".to_owned(),
+        ] {
+            assert!(parse_machine_flag(&bad).is_err(), "{bad}");
+        }
+
+        let other = MachineEntry {
+            name: "laptop".into(),
+            token_sha256: hash_token("other"),
+        };
+        assert!(check_unique(&[entry.clone(), other.clone()]).is_ok());
+        let twice = check_unique(&[entry.clone(), entry.clone()]).unwrap_err();
+        assert_eq!(twice.code(), "invalid_arguments");
+        assert!(twice.to_string().contains("listed twice"));
+        let shared = MachineEntry {
+            name: "laptop".into(),
+            token_sha256: HASH_A.into(),
+        };
+        let reused = check_unique(&[entry, shared]).unwrap_err();
+        assert!(
+            reused
+                .to_string()
+                .contains("reuses another machine's token")
+        );
     }
 
     #[test]

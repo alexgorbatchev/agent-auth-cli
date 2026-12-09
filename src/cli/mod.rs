@@ -493,8 +493,17 @@ async fn execute_inner(
                     .get_one::<axum::http::HeaderName>("trusted-user-header")
                     .cloned();
                 hub::validate_hub_auth(auth, &listen, user_header.as_ref())?;
-                let machines =
-                    machines::load_machines(leaf.get_one::<PathBuf>("machines").unwrap())?;
+                let mut machines = match leaf.get_one::<PathBuf>("machines") {
+                    Some(path) => machines::load_machines(path)?,
+                    None => Vec::new(),
+                };
+                machines.extend(
+                    leaf.get_many::<machines::MachineEntry>("machine")
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                );
+                machines::check_unique(&machines)?;
                 let token = match (auth, leaf.get_one::<PathBuf>("token-file")) {
                     (AuthMode::Token, Some(path)) => Some(runtime::load_or_create_token(path)?),
                     _ => None,
@@ -535,6 +544,7 @@ async fn execute_inner(
                     name: name.clone(),
                     token_file: path.display().to_string(),
                     machines_line: entry.line(),
+                    machine_flag: entry.flag(),
                 };
                 render::render_enroll(output, &report, format, home_ref)?;
                 Ok(0)

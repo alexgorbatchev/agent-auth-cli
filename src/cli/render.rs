@@ -711,16 +711,16 @@ pub fn render_enroll(
         OutputFormat::Agent => write_folded(
             out,
             &format!(
-                "name:{}\ntoken_file:{}\nmachines_line:{}\n",
-                report.name, report.token_file, report.machines_line
+                "name:{}\ntoken_file:{}\nmachines_line:{}\nmachine_flag:{}\n",
+                report.name, report.token_file, report.machines_line, report.machine_flag
             ),
             home,
         ),
         OutputFormat::Human => write_folded(
             out,
             &format!(
-                "[OK] Hub token for {} is in {}\n  Add this line to the hub's machines file:\n  {}\n",
-                report.name, report.token_file, report.machines_line
+                "[OK] Hub token for {} is in {}\n  Add this line to the hub's machines file:\n  {}\n  or pass it to the hub as:\n  --machine {}\n",
+                report.name, report.token_file, report.machines_line, report.machine_flag
             ),
             home,
         ),
