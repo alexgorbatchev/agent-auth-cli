@@ -120,17 +120,18 @@ main { padding: 20px 0 48px; }
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   overflow: hidden;
 }
-.card-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 0; }
+.card-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 0; }
 .mark {
   width: 36px; height: 36px; border-radius: 9px; flex: none;
   display: grid; place-items: center; font-weight: 700; font-size: 15px;
-  background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+  color: var(--text);
 }
+.mark svg { width: 28px; height: 28px; display: block; }
 .title { min-width: 0; margin-right: auto; }
-.title h2 { font-size: 15px; font-weight: 600; margin: 0; }
-.title h2, .title .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.title .meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+.title h2 { font-size: 17px; line-height: 1.2; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.status { display: flex; align-items: center; gap: 8px; flex: none; }
+.checked { color: var(--faint); font-size: 11px; white-space: nowrap; }
 .badge {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
   height: 24px; padding: 0 9px; border-radius: 999px;
@@ -143,26 +144,34 @@ main { padding: 20px 0 48px; }
 .badge.bad { background: var(--bad-soft); color: var(--bad); }
 .badge.busy { background: var(--accent-soft); color: var(--accent); }
 
+/* Fixed label column so values line up across every card. */
 .facts {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px 20px; margin: 12px 16px 0; padding: 0;
+  display: grid; grid-template-columns: 15ch minmax(0, 1fr); align-items: baseline;
+  gap: 4px 16px; margin: 12px 16px 0; padding: 0 0 0 48px;
 }
-.facts div { min-width: 0; }
-.facts dt { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
-.facts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note { margin: 12px 16px 0; color: var(--muted); }
+.facts dt { color: var(--faint); font-size: 12px; }
+.facts dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note { margin: 12px 16px 0 64px; color: var(--muted); }
 .note.bad { color: var(--bad); }
 .note .hint { color: var(--muted); display: block; }
 
 .card-foot {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding: 12px 16px 14px; margin-top: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "when" "slots";
+  align-items: center; gap: 8px; padding: 12px 16px 14px; margin-top: 12px;
 }
-.card-foot .when { color: var(--faint); font-size: 12px; margin-right: auto; }
-.method {
-  height: 32px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--surface); padding: 0 8px; font-size: 13px;
-}
+.card-foot .when { grid-area: when; color: var(--faint); font-size: 12px; }
+.card-foot .when:empty { display: none; }
+.card-foot .slots { grid-area: slots; justify-self: start; }
+/* A native select styled as the Sign in button; its options are the sign-in methods. */
+select.btn.menu { appearance: none; -webkit-appearance: none; text-align: center; text-align-last: center; }
+select.btn.menu option { background: var(--surface); color: var(--text); }
+/* Left-aligned buttons with fixed widths so they line up across cards. */
+.slots { display: flex; flex-wrap: wrap; gap: 8px; }
+.slot { display: flex; }
+.slot .btn { width: 100%; }
+.slot-check { width: 9ch; }
+.slot-signout { width: 12ch; }
+.slot-signin { width: 19ch; }
 
 .panel {
   margin: 12px 16px 0; padding: 14px; border-radius: 8px;
@@ -175,7 +184,6 @@ main { padding: 20px 0 48px; }
 .panel p { margin: 0 0 10px; color: var(--muted); }
 .panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .panel .row + .row { margin-top: 10px; }
-.panel .expires { color: var(--faint); font-size: 12px; margin-left: auto; }
 .step { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
 .step + .step { margin-top: 12px; }
 .step .n {
@@ -184,15 +192,10 @@ main { padding: 20px 0 48px; }
 }
 .step .body { min-width: 0; }
 .step .label { font-weight: 600; margin-bottom: 6px; }
-.url { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.url b { color: var(--text); font-weight: 600; }
 .panel .actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-left: 30px; }
 .panel .actions .waiting { margin-right: auto; }
-.panel .actions .expires { margin-left: auto; }
-.panel .actions .waiting + .expires { margin-left: 0; }
+.countdown { color: var(--faint); font-variant-numeric: tabular-nums; margin-left: 4px; }
 .panel code, .note code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
-.signin { display: inline-flex; gap: 8px; align-items: center; }
-.signin label { color: var(--muted); font-size: 12px; }
 .code {
   font-family: var(--mono); font-size: 22px; font-weight: 600; letter-spacing: 0.08em;
   padding: 4px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
@@ -230,9 +233,10 @@ main { padding: 20px 0 48px; }
 @media (max-width: 560px) {
   header.top .wrap { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
   .brand .sub { display: none; }
-  .card-foot .when { flex-basis: 100%; }
-  .card-foot .when:empty { display: none; }
-  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Stack the check time under the badge so the provider name keeps its width. */
+  .status { flex-direction: column-reverse; align-items: flex-end; gap: 2px; }
+  .facts { padding-left: 0; grid-template-columns: 15ch minmax(0, 1fr); }
+  .note { margin-left: 16px; }
   .code { font-size: 19px; }
   .panel .actions { padding-left: 0; flex-wrap: wrap; }
 }
@@ -283,6 +287,13 @@ main { padding: 20px 0 48px; }
     callback_url_optional: { label: "Only if the last page fails to load: paste its full address", placeholder: "Address of the page that failed" },
   };
   const ACTIVE = new Set(["starting", "awaiting_input", "exchanging"]);
+  // Provider marks: the OpenAI mark (openai.com), the Claude mark (Simple Icons),
+  // and the Antigravity mark (antigravity.google).
+  const LOGOS = {
+      "codex": "<svg viewBox=\"29.487 29.964 121.035 119.954\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M75.91 73.628V62.232c0-.96.36-1.68 1.199-2.16l22.912-13.194c3.119-1.8 6.838-2.639 10.676-2.639 14.394 0 23.511 11.157 23.511 23.032 0 .839 0 1.799-.12 2.758l-23.752-13.914c-1.439-.84-2.879-.84-4.318 0L75.91 73.627Zm53.499 44.383v-27.23c0-1.68-.72-2.88-2.159-3.719L97.142 69.55l9.836-5.638c.839-.48 1.559-.48 2.399 0l22.912 13.195c6.598 3.839 11.035 11.995 11.035 19.912 0 9.116-5.397 17.513-13.915 20.992v.001Zm-60.577-23.99-9.836-5.758c-.84-.48-1.2-1.2-1.2-2.16v-26.39c0-12.834 9.837-22.55 23.152-22.55 5.039 0 9.716 1.679 13.676 4.678L70.993 55.516c-1.44.84-2.16 2.039-2.16 3.719v34.787-.002Zm21.173 12.234L75.91 98.339V81.546l14.095-7.917 14.094 7.917v16.793l-14.094 7.916Zm9.056 36.467c-5.038 0-9.716-1.68-13.675-4.678l23.631-13.676c1.439-.839 2.159-2.038 2.159-3.718V85.863l9.956 5.757c.84.48 1.2 1.2 1.2 2.16v26.389c0 12.835-9.957 22.552-23.27 22.552v.001Zm-28.43-26.75L47.72 102.778c-6.599-3.84-11.036-11.996-11.036-19.913 0-9.236 5.518-17.513 14.034-20.992v27.35c0 1.68.72 2.879 2.16 3.718l29.989 17.393-9.837 5.638c-.84.48-1.56.48-2.399 0Zm-1.318 19.673c-13.555 0-23.512-10.196-23.512-22.792 0-.959.12-1.919.24-2.879l23.63 13.675c1.44.84 2.88.84 4.32 0l30.108-17.392v11.395c0 .96-.361 1.68-1.2 2.16l-22.912 13.194c-3.119 1.8-6.837 2.639-10.675 2.639Zm29.748 14.274c14.515 0 26.63-10.316 29.39-23.991 13.434-3.479 22.071-16.074 22.071-28.91 0-8.396-3.598-16.553-10.076-22.43.6-2.52.96-5.039.96-7.557 0-17.153-13.915-29.99-29.989-29.99-3.239 0-6.358.48-9.477 1.56-5.398-5.278-12.835-8.637-20.992-8.637-14.515 0-26.63 10.316-29.39 23.991-13.434 3.48-22.07 16.074-22.07 28.91 0 8.396 3.598 16.553 10.075 22.431-.6 2.519-.96 5.038-.96 7.556 0 17.154 13.915 29.989 29.99 29.989 3.238 0 6.357-.479 9.476-1.559 5.397 5.278 12.835 8.637 20.992 8.637Z\"/></svg>",
+      "claude": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path fill=\"#D97757\" d=\"m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z\"/></svg>",
+      "agy": "<svg viewBox=\"22 24 92 88\" fill=\"none\" aria-hidden=\"true\"><g transform=\"translate(12 10)\"><path d=\"M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z\" fill=\"#3186FF\"/><mask id=\"ag_fav_m\" style=\"mask-type:alpha\" maskUnits=\"userSpaceOnUse\" x=\"13\" y=\"18\" width=\"85\" height=\"78\"><path d=\"M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z\" fill=\"black\"/></mask><g mask=\"url(#ag_fav_m)\"><g filter=\"url(#ag_fav_f0)\"><ellipse cx=\"22.7873\" cy=\"26.8098\" rx=\"22.7873\" ry=\"26.8098\" transform=\"matrix(-0.112784 0.99362 -0.99362 -0.112781 66.2473 -15.5344)\" fill=\"#FFE432\"/></g><g filter=\"url(#ag_fav_f1)\"><ellipse cx=\"96.491\" cy=\"35.1231\" rx=\"29.5007\" ry=\"30.1492\" transform=\"rotate(76.9243 96.491 35.1231)\" fill=\"#FC413D\"/></g><g filter=\"url(#ag_fav_f2)\"><ellipse cx=\"9.02988\" cy=\"41.6647\" rx=\"30.832\" ry=\"39.9417\" transform=\"rotate(74.1257 9.02988 41.6647)\" fill=\"#00B95C\"/></g><g filter=\"url(#ag_fav_f3)\"><ellipse cx=\"11.2212\" cy=\"42.8915\" rx=\"30.22\" ry=\"33.2695\" transform=\"rotate(45.6065 11.2212 42.8915)\" fill=\"#00B95C\"/></g><g filter=\"url(#ag_fav_f4)\"><ellipse cx=\"75.7546\" cy=\"104.822\" rx=\"29.0177\" ry=\"27.943\" transform=\"rotate(76.9243 75.7546 104.822)\" fill=\"#3186FF\"/></g><g filter=\"url(#ag_fav_f5)\"><ellipse cx=\"33.5661\" cy=\"35.4043\" rx=\"33.5661\" ry=\"35.4043\" transform=\"matrix(-0.409539 0.912293 -0.912294 -0.409537 101.25 -15.1674)\" fill=\"#FBBC04\"/></g><g filter=\"url(#ag_fav_f6)\"><path d=\"M2.56802 149.695C-15.8116 142.48 15.5987 83.1163 23.4093 63.2203C31.22 43.3244 52.4514 33.0447 70.831 40.26C89.2107 47.4753 110.996 87.2162 103.185 107.112C95.3742 127.008 20.9477 156.91 2.56802 149.695Z\" fill=\"#3186FF\"/></g><g filter=\"url(#ag_fav_f7)\"><path d=\"M113.934 75.8079C109.013 81.5509 96.1724 78.6224 85.253 69.2667C74.3335 59.911 69.4704 47.6711 74.391 41.928C79.3116 36.185 92.1525 39.1136 103.072 48.4692C113.991 57.8249 118.855 70.0648 113.934 75.8079Z\" fill=\"#749BFF\"/></g><g filter=\"url(#ag_fav_f8)\"><ellipse cx=\"92.611\" cy=\"23.7962\" rx=\"44.2411\" ry=\"27.5016\" transform=\"rotate(34.0763 92.611 23.7962)\" fill=\"#FC413D\"/></g><g filter=\"url(#ag_fav_f9)\"><ellipse cx=\"23.4949\" cy=\"29.5887\" rx=\"23.7071\" ry=\"13.7869\" transform=\"rotate(112.516 23.4949 29.5887)\" fill=\"#FFEE48\"/></g></g></g><defs><filter id=\"ag_fav_f0\" x=\"2.49348\" y=\"-26.5423\" width=\"69.0899\" height=\"61.2525\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"3.89034\"/></filter><filter id=\"ag_fav_f1\" x=\"28.7524\" y=\"-32.0333\" width=\"135.477\" height=\"134.313\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"18.8078\"/></filter><filter id=\"ag_fav_f2\" x=\"-62.2884\" y=\"-21.9253\" width=\"142.637\" height=\"127.18\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"15.9884\"/></filter><filter id=\"ag_fav_f3\" x=\"-52.5697\" y=\"-20.8346\" width=\"127.582\" height=\"127.452\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"15.9884\"/></filter><filter id=\"ag_fav_f4\" x=\"17.3619\" y=\"45.4646\" width=\"116.786\" height=\"118.715\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"15.1937\"/></filter><filter id=\"ag_fav_f5\" x=\"-7.44765\" y=\"-60.4737\" width=\"125.303\" height=\"122.858\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"13.7698\"/></filter><filter id=\"ag_fav_f6\" x=\"-27.7086\" y=\"13.3597\" width=\"157.119\" height=\"162.029\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"12.297\"/></filter><filter id=\"ag_fav_f7\" x=\"50.4638\" y=\"16.981\" width=\"87.3973\" height=\"83.7738\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"11.0036\"/></filter><filter id=\"ag_fav_f8\" x=\"34.2604\" y=\"-28.457\" width=\"116.701\" height=\"104.506\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"9.29385\"/></filter><filter id=\"ag_fav_f9\" x=\"-15.1522\" y=\"-15.9493\" width=\"77.2941\" height=\"91.076\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"11.5027\"/></filter></defs></svg>"
+  };
 
   const state = {
     dashboard: null,
@@ -306,7 +317,7 @@ main { padding: 20px 0 48px; }
       else if (k === "text") el.textContent = v;
       else el.setAttribute(k, v === true ? "" : v);
     }
-    for (const c of children.flat()) {
+    for (const c of children.flat(Infinity)) {
       if (c == null || c === false) continue;
       el.append(c instanceof Node ? c : document.createTextNode(String(c)));
     }
@@ -618,7 +629,7 @@ main { padding: 20px 0 48px; }
       ["Signed in with", acct.auth_method],
     ].filter(([, v]) => v);
     if (!rows.length) return null;
-    return h("dl", { class: "facts" }, rows.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v, title: v }))));
+    return h("dl", { class: "facts" }, rows.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v, title: v })]));
   }
 
   function checkErrorFor(card) {
@@ -630,33 +641,35 @@ main { padding: 20px 0 48px; }
   function sessionPanel(id, card) {
     const s = card.session;
     const ui = uiFor(id);
-    const expires = h("span", { class: "expires", "data-expires": s.expires_at }, `expires in ${remaining(s.expires_at)}`);
-    const cancelBtn = h("button", { class: "btn", type: "button", disabled: ui.busy === "cancel", onclick: () => actions.cancel(id) },
-      ui.busy === "cancel" ? h("span", { class: "spin" }) : null, "Cancel");
+    // Cancel leads the action row and carries the time left before the sign-in expires.
+    const cancelButton = (withCountdown) => h("button", {
+      class: "btn", type: "button", disabled: ui.busy === "cancel", onclick: () => actions.cancel(id),
+      "aria-label": "Cancel sign-in",
+    },
+    ui.busy === "cancel" ? h("span", { class: "spin" }) : null,
+    "Cancel",
+    withCountdown ? h("span", { class: "countdown", "data-expires": s.expires_at, text: remaining(s.expires_at) }) : null);
     const methodLabel = METHOD_LABELS[s.method] || s.method;
 
     if (s.status === "starting") {
       return h("div", { class: "panel" },
         h("h3", {}, h("span", { class: "spin" }), "Preparing the sign-in page…"),
-        h("div", { class: "actions" }, expires, cancelBtn));
+        h("div", { class: "actions" }, cancelButton(true)));
     }
 
     if (s.status === "exchanging") {
       return h("div", { class: "panel" },
         h("h3", {}, h("span", { class: "spin" }), "Finishing sign-in…"),
         h("p", { text: "This usually takes a few seconds." }),
-        h("div", { class: "actions" }, h("span", { class: "expires" }), cancelBtn));
+        h("div", { class: "actions" }, cancelButton(false)));
     }
 
     if (s.status === "awaiting_input") {
       const exp = s.expected_input || { kind: "none", required: false, prompt: "" };
       const steps = [];
       let n = 1;
-      let host = "";
-      try { host = new URL(s.auth_url).host; } catch { host = ""; }
       const urlRow = h("div", { class: "row" },
         h("a", { class: "btn primary", href: s.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Open sign-in page ↗"),
-        host ? h("span", { class: "url", title: s.auth_url }, "on ", h("b", { text: host })) : null,
         h("button", { class: "btn small", type: "button", onclick: (ev) => copy(s.auth_url, ev.currentTarget) }, "Copy link"));
       steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
         h("div", { class: "body" }, h("div", { class: "label", text: "Open the sign-in page and approve access" }), urlRow)));
@@ -696,7 +709,7 @@ main { padding: 20px 0 48px; }
       return h("div", { class: "panel" },
         h("h3", { text: `Sign in to ${displayName(id)} · ${methodLabel}` }),
         steps,
-        h("div", { class: "actions" }, waiting, expires, cancelBtn));
+        h("div", { class: "actions" }, cancelButton(true), waiting));
     }
 
     if (s.status === "authenticated") {
@@ -742,50 +755,66 @@ main { padding: 20px 0 48px; }
     const loggingOut = card.logout.state === "running";
     const busy = sessionActive || loggingOut || ui.busy === "login" || ui.busy === "logout";
 
-    const when = !d.available
-      ? `The ${displayName(id)} command-line tool (${d.binary}) isn't installed on this machine.`
-      : card.check.checked_at ? `Checked ${ago(card.check.checked_at)}` : "";
-    const parts = [h("span", { class: "when", "data-checked": card.check.checked_at || false, text: when })];
+    // The last-checked time lives in the header beside the badge; the footer only explains a
+    // missing CLI.
+    const when = d.available ? "" : `The ${displayName(id)} command-line tool (${d.binary}) isn't installed on this machine.`;
+    const signedIn = report?.status === "authenticated";
+    const offerSignIn = !sessionActive && !ui.confirmLogout;
+    const offerSignOut = signedIn && !ui.confirmLogout;
 
-    parts.push(h("button", {
+    // Buttons sit at the left of the card in the order Sign in, Check, Sign out, each with a fixed
+    // width so they line up across cards; a missing button leaves no gap.
+    const slot = (name, el) => (el ? h("span", { class: `slot slot-${name}` }, el) : null);
+    const checkBtn = h("button", {
       class: "btn", type: "button", disabled: !d.available || checking || ui.busy === "check",
       onclick: () => actions.check(id), "aria-label": `Check ${displayName(id)} status`,
-    }, checking ? h("span", { class: "spin" }) : null, "Check"));
-
-    if (ui.confirmLogout) return h("div", { class: "card-foot" }, parts);
-
-    const signedIn = report?.status === "authenticated";
-    if (signedIn) {
-      parts.push(h("button", {
-        class: "btn danger", type: "button", "data-focus": "logout",
-        disabled: !d.supports_logout || busy || ui.confirmLogout,
-        title: d.supports_logout ? false : "Sign out from inside the CLI instead",
-        onclick: () => actions.askLogout(id),
-      }, "Sign out"));
-    }
-
-    if (!sessionActive) {
-      const group = h("span", { class: "signin" });
-      if (d.supported_methods.length > 1) {
-        const methods = [d.default_method, ...d.supported_methods.filter((m) => m !== d.default_method)];
-        const selId = `method-${id}`;
-        const sel = h("select", {
-          class: "method", id: selId, disabled: !d.available || busy,
-          onchange: (ev) => { ui.method = ev.target.value; },
-        }, methods.map((m) => {
-          const o = h("option", { value: m, text: METHOD_LABELS[m] || m });
-          if ((ui.method || d.default_method) === m) o.selected = true;
-          return o;
-        }));
-        group.append(h("label", { for: selId, text: "Using" }), sel);
-      }
-      group.append(h("button", {
-        class: signedIn ? "btn" : "btn primary", type: "button", disabled: !d.available || busy,
+    }, checking ? h("span", { class: "spin" }) : null, "Check");
+    const signOutBtn = offerSignOut ? h("button", {
+      class: "btn danger", type: "button", "data-focus": "logout",
+      disabled: !d.supports_logout || busy,
+      title: d.supports_logout ? false : "Sign out from inside the CLI instead",
+      onclick: () => actions.askLogout(id),
+    }, "Sign out") : null;
+    const signInLabel = signedIn ? "Sign in again" : "Sign in";
+    const signInClass = signedIn ? "btn" : "btn primary";
+    let signInBtn = null;
+    if (offerSignIn && d.supported_methods.length > 1) {
+      // With several methods, Sign in is a menu: picking a method starts the sign-in, so there is
+      // no way to start one without choosing.
+      const methods = [d.default_method, ...d.supported_methods.filter((m) => m !== d.default_method)];
+      const placeholder = h("option", { value: "", text: `${signInLabel} ▾` });
+      placeholder.disabled = true;
+      placeholder.selected = true;
+      placeholder.hidden = true;
+      signInBtn = h("select", {
+        class: `${signInClass} menu`, disabled: !d.available || busy,
+        "aria-label": `${signInLabel}: choose a method`,
+        onchange: (ev) => {
+          const chosen = ev.target.value;
+          ev.target.value = "";
+          if (!chosen) return;
+          ui.method = chosen;
+          actions.login(id);
+        },
+      }, placeholder, methods.map((m) => h("option", { value: m, text: METHOD_LABELS[m] || m })));
+    } else if (offerSignIn) {
+      signInBtn = h("button", {
+        class: signInClass, type: "button", disabled: !d.available || busy,
         onclick: () => actions.login(id),
-      }, ui.busy === "login" ? h("span", { class: "spin" }) : null, signedIn ? "Sign in again" : "Sign in"));
-      parts.push(group);
+      }, ui.busy === "login" ? h("span", { class: "spin" }) : null, signInLabel);
     }
-    return h("div", { class: "card-foot" }, parts);
+
+    return h("div", { class: "card-foot" },
+      h("span", { class: "when", text: when }),
+      h("span", { class: "slots" }, slot("signin", signInBtn), slot("check", checkBtn), slot("signout", signOutBtn)));
+  }
+
+  function markFor(id, meta) {
+    const el = h("span", { class: "mark", "aria-hidden": "true" });
+    // LOGOS holds fixed markup shipped with the page, never data from the server.
+    if (LOGOS[id]) el.innerHTML = LOGOS[id];
+    else el.textContent = meta.mark;
+    return el;
   }
 
   function renderCard(id) {
@@ -798,18 +827,19 @@ main { padding: 20px 0 48px; }
     const hadFocus = active && active.closest?.(`#card-${id}`) ? active.getAttribute("data-focus") : null;
     const selection = hadFocus === "input" ? [active.selectionStart, active.selectionEnd] : null;
 
-    const aliases = d.aliases.length ? ` · alias ${d.aliases.join(", ")}` : "";
     const unsupportedLogout = !d.supports_logout && card.check.report?.status === "authenticated"
       ? h("p", { class: "note" }, "Sign-out isn't available here. To sign out, open ", h("code", { text: d.binary }), " on this machine and run ", h("code", { text: "/logout" }), ".")
       : null;
 
     const el = h("section", { class: "card", id: `card-${id}`, "aria-labelledby": `title-${id}` },
       h("div", { class: "card-head" },
-        h("span", { class: "mark", "aria-hidden": "true", text: meta.mark }),
-        h("div", { class: "title" },
-          h("h2", { id: `title-${id}`, text: meta.name }),
-          h("div", { class: "meta", text: `${d.binary}${aliases}` })),
-        badgeFor(card)),
+        markFor(id, meta),
+        h("div", { class: "title" }, h("h2", { id: `title-${id}`, text: meta.name })),
+        h("span", { class: "status" },
+          card.check.checked_at && d.available
+            ? h("span", { class: "checked", "data-checked": card.check.checked_at, text: `Checked ${ago(card.check.checked_at)}` })
+            : null,
+          badgeFor(card))),
       factsFor(card),
       checkErrorFor(card),
       unsupportedLogout,
@@ -836,7 +866,7 @@ main { padding: 20px 0 48px; }
 
   function tick() {
     for (const el of document.querySelectorAll("[data-expires]")) {
-      el.textContent = `expires in ${remaining(el.getAttribute("data-expires"))}`;
+      el.textContent = remaining(el.getAttribute("data-expires"));
     }
   }
   function tickSlow() {
