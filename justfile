@@ -100,6 +100,9 @@ check: fmt-check lint test coverage
 build:
     cargo build --release --locked --bin agent-auth
     mkdir -p bin
+    # Replace rather than overwrite: on macOS, rewriting a signed binary in place makes the
+    # kernel kill the next launch of it (exit 137).
+    rm -f bin/agent-auth
     cp target/release/agent-auth bin/agent-auth
 
 # Retake the README dashboard screenshots against offline stand-in providers
