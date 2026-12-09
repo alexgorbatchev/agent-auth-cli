@@ -184,17 +184,24 @@ async fn error_handling_and_argument_validation() {
     .unwrap_err();
     assert_eq!(err.code(), "session_not_found");
 
-    // Agy (and its `antigravity` alias) logout returns typed unsupported_operation
+    // Agy (and its `antigravity` alias) logout reports a missing binary before launching it.
+    // Always pass --provider-bin here: a real `agy` on PATH would sign the developer out.
     for name in ["agy", "antigravity"] {
         let err = cli::execute(
-            ["agent-auth", "provider", "logout", name],
+            [
+                "agent-auth",
+                "provider",
+                "logout",
+                name,
+                "--provider-bin",
+                "/nonexistent/agy",
+            ],
             &env,
             &mut Vec::new(),
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), "unsupported_operation");
-        assert!(err.hint().unwrap().contains("/logout"));
+        assert_eq!(err.code(), "provider_not_found");
     }
 
     // ErrorDetail roundtrip conversions

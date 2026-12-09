@@ -522,13 +522,21 @@ async fn access_token_exchange_guards_and_error_paths() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "unsupported_provider");
 
+    // Agy signs out like the others; this fixture's agy binary is missing, so the sign-out
+    // finishes with an error on the card instead of being refused up front.
     for alias in ["agy", "antigravity"] {
         let (status, body) = server
             .post(&format!("/api/providers/{alias}/logout"), json!({}))
             .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(body["error"]["code"], "unsupported_operation");
-        assert!(body["error"]["hint"].as_str().unwrap().contains("/logout"));
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(body["descriptor"]["id"], "agy");
+        assert_eq!(body["descriptor"]["supports_logout"], true);
+        let card = server
+            .wait_card("agy", |c| {
+                c["logout"]["state"] == "idle" && !c["logout"]["error"].is_null()
+            })
+            .await;
+        assert!(card["logout"]["error"]["code"].is_string());
     }
 
     let (status, body) = server

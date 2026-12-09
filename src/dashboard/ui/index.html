@@ -195,7 +195,7 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
 .panel .actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-left: 30px; }
 .panel .actions .waiting { margin-right: auto; }
 .countdown { color: var(--faint); font-variant-numeric: tabular-nums; margin-left: 4px; }
-.panel code, .note code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.panel code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 .code {
   font-family: var(--mono); font-size: 22px; font-weight: 600; letter-spacing: 0.08em;
   padding: 4px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
@@ -766,7 +766,7 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     const when = d.available ? "" : `The ${displayName(id)} command-line tool (${d.binary}) isn't installed on this machine.`;
     const signedIn = report?.status === "authenticated";
     const offerSignIn = !sessionActive && !ui.confirmLogout;
-    const offerSignOut = signedIn && !ui.confirmLogout;
+    const offerSignOut = signedIn && d.supports_logout && !ui.confirmLogout;
 
     // Buttons sit at the left of the card in the order Sign in, Check, Sign out, each with a fixed
     // width so they line up across cards; a missing button leaves no gap.
@@ -777,8 +777,7 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     }, checking ? h("span", { class: "spin" }) : null, "Check");
     const signOutBtn = offerSignOut ? h("button", {
       class: "btn danger", type: "button", "data-focus": "logout",
-      disabled: !d.supports_logout || busy,
-      title: d.supports_logout ? false : "Sign out from inside the CLI instead",
+      disabled: busy,
       onclick: () => actions.askLogout(id),
     }, "Sign out") : null;
     const signInLabel = signedIn ? "Sign in again" : "Sign in";
@@ -833,10 +832,6 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     const hadFocus = active && active.closest?.(`#card-${id}`) ? active.getAttribute("data-focus") : null;
     const selection = hadFocus === "input" ? [active.selectionStart, active.selectionEnd] : null;
 
-    const unsupportedLogout = !d.supports_logout && card.check.report?.status === "authenticated"
-      ? h("p", { class: "note" }, "Sign-out isn't available here. To sign out, open ", h("code", { text: d.binary }), " on this machine and run ", h("code", { text: "/logout" }), ".")
-      : null;
-
     const el = h("section", { class: "card", id: `card-${id}`, "aria-labelledby": `title-${id}` },
       h("div", { class: "card-head" },
         markFor(id, meta),
@@ -848,7 +843,6 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
           badgeFor(card))),
       factsFor(card),
       checkErrorFor(card),
-      unsupportedLogout,
       card.session ? sessionPanel(id, card) : null,
       logoutPanel(id, card),
       footFor(id, card));

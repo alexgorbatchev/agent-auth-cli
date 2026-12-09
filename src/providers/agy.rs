@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -21,6 +21,70 @@ use tokio::{
 };
 
 pub struct AgyProvider;
+
+/// Run `initialize` and then `logout` against a spawned `agy acp` server.
+async fn acp_logout(child: &mut Child) -> Result<()> {
+    let mut stdin = take_pipe(child.stdin.take(), "agy acp stdin")?;
+    let stdout = take_pipe(child.stdout.take(), "agy acp stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let init = acp_call(
+        &mut stdin,
+        &mut lines,
+        1,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await?;
+    if init.pointer("/agentCapabilities/auth/logout").is_none() {
+        return Err(AuthError::UnsupportedOperation {
+            provider: "agy".into(),
+            operation: "logout".into(),
+            hint: "This agy version does not offer sign-out over ACP; update agy, or run `/logout` inside an interactive `agy` session.".into(),
+        });
+    }
+    acp_call(&mut stdin, &mut lines, 2, "logout", json!({})).await?;
+    Ok(())
+}
+
+/// Send one JSON-RPC request and return its result, skipping notifications and other messages.
+async fn acp_call<R>(
+    stdin: &mut ChildStdin,
+    lines: &mut tokio::io::Lines<BufReader<R>>,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Result<Value>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    stdin.write_all(format!("{request}\n").as_bytes()).await?;
+    stdin.flush().await?;
+    while let Some(line) = lines.next_line().await? {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if message.get("id").and_then(Value::as_u64) != Some(id) || message.get("method").is_some()
+        {
+            continue;
+        }
+        if let Some(error) = message.get("error") {
+            let detail = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown error");
+            return Err(AuthError::ProviderFailed {
+                provider: "agy".into(),
+                message: sanitize_diagnostics(&format!("agy acp {method} failed: {detail}")),
+            });
+        }
+        return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+    }
+    Err(AuthError::ProviderFailed {
+        provider: "agy".into(),
+        message: format!("agy acp exited before answering {method}"),
+    })
+}
 
 pub struct AgyActiveLogin {
     child: Child,
@@ -148,7 +212,7 @@ impl ProviderAdapter for AgyProvider {
     }
 
     fn supports_logout(&self) -> bool {
-        false
+        true
     }
 
     async fn status(
@@ -272,12 +336,27 @@ impl ProviderAdapter for AgyProvider {
         })
     }
 
-    async fn logout(&self, _ctx: &ProviderContext, _timeout: Duration) -> Result<()> {
-        Err(AuthError::UnsupportedOperation {
+    /// Sign out through agy's ACP server, which offers `logout` when its `initialize` response
+    /// lists `agentCapabilities.auth.logout`. `agy -p /logout` is refused by agy itself.
+    async fn logout(&self, ctx: &ProviderContext, timeout: Duration) -> Result<()> {
+        let mut cmd = Command::new(&ctx.binary);
+        cmd.arg("acp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        ctx.apply_env(&mut cmd);
+        process::configure_process_group(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| AuthError::ProviderFailed {
             provider: "agy".into(),
-            operation: "logout".into(),
-            hint: "Run `/logout` inside an interactive `agy` session to sign out.".into(),
-        })
+            message: format!("failed to launch agy acp: {e}"),
+        })?;
+        let pid = child.id();
+        let outcome = tokio::time::timeout(timeout, acp_logout(&mut child)).await;
+        if let Some(pid) = pid {
+            process::terminate_process_group(pid, Duration::from_millis(500)).await;
+        }
+        let _ = child.wait().await;
+        outcome.unwrap_or_else(|_| Err(AuthError::Timeout("agy acp logout timed out".into())))
     }
 
     async fn usage(&self, ctx: &ProviderContext, timeout: Duration) -> Result<ProviderUsageReport> {

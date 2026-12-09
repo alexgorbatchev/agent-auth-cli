@@ -35,6 +35,29 @@ if args[:2] == ["acp", "--login"]:
     sys.stderr.write("OAuth token exchange failed\n")
     sys.exit(1)
 
+if args == ["acp"]:
+    # Minimal ACP server: initialize advertises auth.logout unless ~/.agy-no-logout exists;
+    # logout fails when ~/.agy-logout-fails exists, otherwise it clears the stored sign-in.
+    if os.path.exists(os.path.join(home, ".agy-acp-exits")):
+        sys.exit(1)
+    for raw in sys.stdin:
+        msg = json.loads(raw)
+        rid, method = msg.get("id"), msg.get("method")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {}}) + "\n")
+        sys.stdout.write("not json\n")
+        if method == "initialize":
+            caps = {} if os.path.exists(os.path.join(home, ".agy-no-logout")) else {"auth": {"logout": {}}}
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1, "agentCapabilities": caps}}) + "\n")
+        elif method == "logout":
+            if os.path.exists(os.path.join(home, ".agy-logout-fails")):
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "keyring locked"}}) + "\n")
+            else:
+                if os.path.exists(state):
+                    os.remove(state)
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}) + "\n")
+        sys.stdout.flush()
+    sys.exit(0)
+
 if len(args) >= 4 and args[0] == "-p" and args[1] == "/usage":
     if os.path.exists(state):
         payload = {
@@ -363,4 +386,81 @@ async fn agy_status_aborts_early_without_browser_and_acp_login_accepts_url_and_c
     assert_eq!(status_err.code(), "provider_failed");
 
     unsafe { std::env::remove_var("AGENT_AUTH_NOOP_OPENER_LOG") };
+}
+
+#[tokio::test]
+async fn agy_logout_signs_out_through_acp() {
+    let tmp = tempfile::Builder::new()
+        .prefix("aa-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let bin = write_fake_agy(tmp.path());
+    let state = home.join(".agy-auth.txt");
+    let env = Environment {
+        mode: Mode::Agent,
+        home: Some(home.clone()),
+        runtime_dir: tmp.path().join("rt"),
+        worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
+    };
+    let logout = |name: &'static str| {
+        let env = env.clone();
+        let bin = bin.clone();
+        let home = home.clone();
+        async move {
+            let mut out = Vec::new();
+            let result = cli::execute(
+                [
+                    "agent-auth",
+                    "provider",
+                    "logout",
+                    name,
+                    "--provider-bin",
+                    bin.to_str().unwrap(),
+                    "--home",
+                    home.to_str().unwrap(),
+                    "--json",
+                ],
+                &env,
+                &mut out,
+            )
+            .await;
+            (result, out)
+        }
+    };
+
+    // Signed in: logout clears the stored sign-in through ACP, via the alias too.
+    fs::write(&state, "agy-user@example.com").unwrap();
+    let (result, out) = logout("antigravity").await;
+    result.unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(report["provider"], "agy");
+    assert!(!state.exists());
+
+    // A failed ACP logout keeps the sign-in and reports the provider's reason.
+    fs::write(&state, "agy-user@example.com").unwrap();
+    fs::write(home.join(".agy-logout-fails"), "").unwrap();
+    let err = logout("agy").await.0.unwrap_err();
+    assert_eq!(err.code(), "provider_failed");
+    assert!(err.to_string().contains("keyring locked"), "{err}");
+    assert!(state.exists());
+    fs::remove_file(home.join(".agy-logout-fails")).unwrap();
+
+    // An agy without ACP logout is reported as unsupported, with a way forward.
+    fs::write(home.join(".agy-no-logout"), "").unwrap();
+    let err = logout("agy").await.0.unwrap_err();
+    assert_eq!(err.code(), "unsupported_operation");
+    assert!(err.hint().unwrap().contains("update agy"));
+    fs::remove_file(home.join(".agy-no-logout")).unwrap();
+
+    // An ACP server that exits without answering is a provider failure.
+    fs::write(home.join(".agy-acp-exits"), "").unwrap();
+    let err = logout("agy").await.0.unwrap_err();
+    assert_eq!(err.code(), "provider_failed");
+    assert!(
+        err.to_string()
+            .contains("exited before answering initialize"),
+        "{err}"
+    );
 }

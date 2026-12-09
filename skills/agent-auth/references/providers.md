@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-08 15:45
+last_modified: 2026-12-09 09:30
 status: current
 ---
 
@@ -27,7 +27,7 @@ status: current
 - **Supported methods:** `oauth`.
 - **Browser policy:** `agy acp --login` is headless ACP terminal auth; `provider status` and `provider usage` run `agy -p /usage --output-format json` inside the browser-blocking sandbox and immediately terminate the child if unauthenticated prompts appear.
 - **`oauth` flow:** Keeps stdin open, returns the Google OAuth URL (`expected_input.kind = "code_or_url"`, `required = true`). User pastes either the authorization code or the full landing URL (`https://antigravity.google/oauth-callback?...`).
-- **Status / usage / logout:** `agy -p /usage --output-format json` returns normalized `buckets` (`id`, `group`, `label`, `window`, `used_fraction`, `remaining_fraction`, `reset_time`) when authenticated. Non-interactive logout is unsupported (`unsupported_operation`); sign out with `/logout` inside interactive `agy`.
+- **Status / usage / logout:** `agy -p /usage --output-format json` returns normalized `buckets` (`id`, `group`, `label`, `window`, `used_fraction`, `remaining_fraction`, `reset_time`) when authenticated. `provider logout` starts `agy acp`, sends ACP `initialize`, and calls ACP `logout` when the response lists `agentCapabilities.auth.logout`; `agy -p /logout` is refused by agy because it clears stored credentials. An agy whose ACP server lacks `auth.logout` returns `unsupported_operation`, and an ACP error returns `provider_failed`.
 
 ## Output and error contracts
 

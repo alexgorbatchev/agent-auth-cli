@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-08 15:45
+last_modified: 2026-12-09 09:30
 status: current
 ---
 
@@ -90,7 +90,7 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `POST /api/sessions/{id}/submit` `{"input":"..."}`: `200 SessionSnapshot` once the worker accepts the input (`exchanging` or `authenticated`) or rejects it (still `awaiting_input` with `error`). Input is never logged or persisted.
 - `POST /api/sessions/{id}/cancel` `{}`: `200 SessionSnapshot`.
 - `POST /api/sessions/{id}/dismiss` `{}`: `204`; clears a terminal snapshot from its card (`409 session_active` while the session is still active, `404 session_not_found` otherwise).
-- `POST /api/providers/{id}/logout` `{}`: `202 ProviderCard`; `409 unsupported_operation` when `supports_logout` is `false` (`agy`).
+- `POST /api/providers/{id}/logout` `{}`: `202 ProviderCard`; `409 unsupported_operation` when `supports_logout` is `false` (no current provider).
 - `GET /api/events`: Server-Sent Events; each change emits `event: provider` with `data: ProviderCard` (check start/finish, session transitions from any client, logout start/finish) and a `: keepalive` comment every 15 seconds. Clients refetch `GET /api/dashboard` on (re)connect.
 - Provider ids accept aliases (`antigravity` → `agy`); responses use the canonical id. Automatic checks run only once at start, after a sign-in reaches `authenticated`, and after a logout finishes.
 
