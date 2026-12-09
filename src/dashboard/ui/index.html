@@ -239,6 +239,12 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
   .note { margin-left: 16px; }
   .code { font-size: 19px; }
   .panel .actions { padding-left: 0; flex-wrap: wrap; }
+  /* Narrower buttons keep all three on one line at phone width. */
+  .slots { flex-wrap: nowrap; }
+  .slot .btn { padding: 0 8px; }
+  .slot-check { width: 8ch; }
+  .slot-signout { width: 11ch; }
+  .slot-signin { width: 17ch; }
 }
 </style>
 </head>
