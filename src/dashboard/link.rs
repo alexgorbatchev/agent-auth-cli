@@ -1,0 +1,318 @@
+//! The machine side of the hub connection: dial out to the hub, report provider cards, and run the
+//! requests the hub forwards against this machine's dashboard.
+
+use crate::{
+    dashboard::{
+        state::Dashboard,
+        wire::{
+            CONNECT_PATH, HubMessage, IDLE_TIMEOUT, LINK_PROTOCOL, MAX_MESSAGE_BYTES,
+            MachineMessage, PING_INTERVAL,
+        },
+    },
+    error::{AuthError, Result},
+};
+use axum::{
+    Router,
+    body::Body,
+    http::{Method, Request, StatusCode, header},
+};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use std::{fmt, net::IpAddr, sync::Arc, time::Duration};
+use tokio::{
+    sync::{broadcast::error::RecvError, mpsc, watch},
+    task::JoinSet,
+    time::{Instant, interval_at, sleep},
+};
+use tokio_tungstenite::tungstenite::{
+    self, Message, client::IntoClientRequest, protocol::WebSocketConfig,
+};
+use tower::ServiceExt;
+use url::Url;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const MIN_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+
+/// Where and how this machine connects to a hub.
+#[derive(Clone)]
+pub struct HubLink {
+    base: String,
+    connect_url: String,
+    token: String,
+}
+
+impl fmt::Debug for HubLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HubLink")
+            .field("base", &self.base)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+impl HubLink {
+    /// Accept an `https://` hub URL, or `http://` only on a loopback host (for example an SSH
+    /// tunnel), because sign-in codes travel over this connection.
+    pub fn new(url: &Url, token: String) -> Result<Self> {
+        let loopback = match url.host() {
+            Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => IpAddr::V4(ip).is_loopback(),
+            Some(url::Host::Ipv6(ip)) => IpAddr::V6(ip).is_loopback(),
+            None => false,
+        };
+        let scheme = match url.scheme() {
+            "https" => "wss",
+            "http" if loopback => "ws",
+            _ => {
+                return Err(AuthError::Usage(format!(
+                    "--hub must be an https:// URL (http:// only for a loopback host), got {url}"
+                )));
+            }
+        };
+        if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() {
+            return Err(AuthError::Usage(format!(
+                "--hub must not carry credentials, a query or a fragment, got {url}"
+            )));
+        }
+        let base = url.as_str().trim_end_matches('/').to_owned();
+        let rest = &base[url.scheme().len()..];
+        Ok(Self {
+            connect_url: format!("{scheme}{rest}{CONNECT_PATH}"),
+            base,
+            token,
+        })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base
+    }
+}
+
+/// Keep a connection to the hub open until shutdown, reconnecting with backoff.
+pub async fn run(
+    link: HubLink,
+    dashboard: Arc<Dashboard>,
+    api: Router,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let mut backoff = MIN_BACKOFF;
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        let mut welcomed = false;
+        let outcome = tokio::select! {
+            outcome = session(&link, &dashboard, &api, &mut welcomed) => outcome,
+            _ = shutdown.wait_for(|stop| *stop) => return,
+        };
+        if welcomed {
+            backoff = MIN_BACKOFF;
+        }
+        let reason = outcome.err().unwrap_or_else(|| "connection closed".into());
+        eprintln!(
+            "[hub] {}: {reason}; retrying in {}s",
+            link.base,
+            backoff.as_secs()
+        );
+        tokio::select! {
+            _ = sleep(backoff) => {}
+            _ = shutdown.wait_for(|stop| *stop) => return,
+        }
+        backoff = (backoff * 2).min(MAX_BACKOFF);
+    }
+}
+
+fn describe(err: &tungstenite::Error) -> String {
+    match err {
+        tungstenite::Error::Http(response) if response.status() == StatusCode::UNAUTHORIZED => {
+            "the hub rejected this machine's token; check that the hub's machines file lists it"
+                .into()
+        }
+        tungstenite::Error::Http(response) => {
+            format!(
+                "the hub refused the connection (HTTP {})",
+                response.status()
+            )
+        }
+        other => other.to_string(),
+    }
+}
+
+fn frame(msg: &MachineMessage) -> Message {
+    Message::text(serde_json::to_string(msg).unwrap_or_default())
+}
+
+/// One connection: hello, then forward card events and run hub requests until it drops.
+async fn session(
+    link: &HubLink,
+    dashboard: &Arc<Dashboard>,
+    api: &Router,
+    welcomed: &mut bool,
+) -> std::result::Result<(), String> {
+    let mut request = link
+        .connect_url
+        .as_str()
+        .into_client_request()
+        .map_err(|err| describe(&err))?;
+    let bearer = format!("Bearer {}", link.token)
+        .parse()
+        .map_err(|_| "the hub token contains characters a header cannot carry".to_owned())?;
+    request.headers_mut().insert(header::AUTHORIZATION, bearer);
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES));
+    let connect = tokio_tungstenite::connect_async_with_config(request, Some(config), false);
+    let (socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, connect)
+        .await
+        .map_err(|_| "timed out connecting".to_owned())?
+        .map_err(|err| describe(&err))?;
+    let (mut sink, mut stream) = socket.split();
+
+    // Subscribe before taking the snapshot so no change falls between the two.
+    let mut events = dashboard.subscribe();
+    let hello = MachineMessage::Hello {
+        protocol: LINK_PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        providers: dashboard.cards(),
+    };
+    sink.send(frame(&hello))
+        .await
+        .map_err(|err| describe(&err))?;
+
+    let (replies_tx, mut replies) = mpsc::channel::<MachineMessage>(64);
+    let mut requests = JoinSet::new();
+    let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    let mut last_heard = Instant::now();
+    loop {
+        let outgoing = tokio::select! {
+            incoming = stream.next() => {
+                last_heard = Instant::now();
+                match incoming {
+                    None => return Err("the hub closed the connection".into()),
+                    Some(Err(err)) => return Err(describe(&err)),
+                    Some(Ok(Message::Close(close))) => {
+                        let reason = close.map(|c| c.reason.to_string()).unwrap_or_default();
+                        return Err(if reason.is_empty() {
+                            "the hub closed the connection".into()
+                        } else {
+                            format!("the hub closed the connection: {reason}")
+                        });
+                    }
+                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<HubMessage>(&text) {
+                        Ok(HubMessage::Welcome { name }) => {
+                            *welcomed = true;
+                            eprintln!("[hub] connected to {} as {name}", link.base);
+                            None
+                        }
+                        Ok(HubMessage::Request { id, method, path, body }) => {
+                            let api = api.clone();
+                            let tx = replies_tx.clone();
+                            requests.spawn(async move {
+                                let (status, body) = forward(api, &method, &path, body).await;
+                                let _ = tx.send(MachineMessage::Reply { id, status, body }).await;
+                            });
+                            None
+                        }
+                        Err(_) => None,
+                    },
+                    Some(Ok(_)) => None,
+                }
+            }
+            event = events.recv() => match event {
+                Ok(card) => Some(MachineMessage::Card { card: Box::new(card) }),
+                // Missed events: send every card again so the hub catches up.
+                Err(RecvError::Lagged(_)) => Some(MachineMessage::Hello {
+                    protocol: LINK_PROTOCOL,
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                    providers: dashboard.cards(),
+                }),
+                Err(RecvError::Closed) => return Ok(()),
+            },
+            Some(reply) = replies.recv() => Some(reply),
+            _ = ping.tick() => {
+                if last_heard.elapsed() > IDLE_TIMEOUT {
+                    return Err("the hub stopped answering".into());
+                }
+                sink.send(Message::Ping(Vec::new().into()))
+                    .await
+                    .map_err(|err| describe(&err))?;
+                None
+            }
+        };
+        if let Some(msg) = outgoing {
+            sink.send(frame(&msg)).await.map_err(|err| describe(&err))?;
+        }
+        while requests.try_join_next().is_some() {}
+    }
+}
+
+/// Run one forwarded request against the dashboard's action routes.
+async fn forward(api: Router, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let refuse = |status: StatusCode| {
+        let err = crate::dashboard::api::ApiError::not_found();
+        (
+            status.as_u16(),
+            serde_json::to_value(*err.body).unwrap_or(Value::Null),
+        )
+    };
+    if method != Method::POST.as_str() || !path.starts_with("/api/") {
+        return refuse(StatusCode::NOT_FOUND);
+    }
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap_or_default()));
+    let Ok(request) = request else {
+        return refuse(StatusCode::NOT_FOUND);
+    };
+    let response = match api.oneshot(request).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    };
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), MAX_MESSAGE_BYTES)
+        .await
+        .unwrap_or_default();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_urls_need_tls_unless_loopback() {
+        let link = |s: &str| HubLink::new(&Url::parse(s).unwrap(), "t".into());
+        let ok = link("https://hub.example.test/").unwrap();
+        assert_eq!(ok.base_url(), "https://hub.example.test");
+        assert_eq!(ok.connect_url, "wss://hub.example.test/connect");
+        let nested = link("https://example.test/agent-auth/").unwrap();
+        assert_eq!(nested.connect_url, "wss://example.test/agent-auth/connect");
+        for loopback in [
+            "http://127.0.0.1:7881",
+            "http://localhost:7881",
+            "http://[::1]:7881",
+        ] {
+            assert!(
+                link(loopback).unwrap().connect_url.starts_with("ws://"),
+                "{loopback}"
+            );
+        }
+        for bad in [
+            "http://hub.example.test",
+            "ftp://hub.example.test",
+            "https://hub.example.test/?a=1",
+            "https://user@hub.example.test",
+        ] {
+            assert_eq!(link(bad).unwrap_err().code(), "invalid_arguments", "{bad}");
+        }
+        assert!(!format!("{ok:?}").contains("\"t\""));
+    }
+}

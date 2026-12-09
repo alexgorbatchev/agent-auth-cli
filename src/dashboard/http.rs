@@ -1,0 +1,327 @@
+//! HTTP pieces shared by the machine dashboard and the hub: the page, fonts, the access-token
+//! cookie, and the request guard.
+
+use crate::dashboard::api::{AccessRequest, ApiError};
+use axum::{
+    Router,
+    body::Bytes,
+    extract::{FromRef, Path, Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::de::DeserializeOwned;
+use std::sync::Arc;
+
+const INDEX_HTML: &str = include_str!("ui/index.html");
+/// Maple Mono 7.9 (SIL Open Font License 1.1, see `ui/fonts/LICENSE.txt`), one file per weight.
+/// The version is part of each name so the immutable cache never serves a stale font.
+const FONTS: &[(&str, &[u8])] = &[
+    (
+        "maple-mono-7.9-400.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-400.woff2"),
+    ),
+    (
+        "maple-mono-7.9-500.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-500.woff2"),
+    ),
+    (
+        "maple-mono-7.9-600.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-600.woff2"),
+    ),
+    (
+        "maple-mono-7.9-700.woff2",
+        include_bytes!("ui/fonts/maple-mono-7.9-700.woff2"),
+    ),
+];
+const FONT_LICENSE: &str = include_str!("ui/fonts/LICENSE.txt");
+const COOKIE_NAME: &str = "agent_auth_dashboard";
+const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
+    style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'; \
+    base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Which page the UI renders: one machine's providers, or every machine connected to a hub.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageMode {
+    Machine,
+    Hub,
+}
+
+/// Access rules for browser requests.
+#[derive(Clone, Debug)]
+pub struct Gate {
+    /// Access token exchanged for the cookie; `None` with `--auth none`.
+    pub token: Option<String>,
+    /// Origins allowed to POST.
+    pub allowed_origins: Vec<String>,
+    /// Mark the cookie `Secure` (the page is served over HTTPS).
+    pub secure_cookie: bool,
+    /// Header an authenticating proxy sets on every request it lets through. When set, requests
+    /// without it are refused, so a route that skips the proxy fails closed.
+    pub user_header: Option<HeaderName>,
+    page: Arc<str>,
+}
+
+impl Gate {
+    pub fn new(
+        mode: PageMode,
+        token: Option<String>,
+        allowed_origins: Vec<String>,
+        secure_cookie: bool,
+        user_header: Option<HeaderName>,
+    ) -> Self {
+        let page: Arc<str> = match mode {
+            PageMode::Machine => INDEX_HTML.into(),
+            PageMode::Hub => INDEX_HTML
+                .replacen("<body>", r#"<body data-mode="hub">"#, 1)
+                .into(),
+        };
+        Self {
+            token,
+            allowed_origins,
+            secure_cookie,
+            user_header,
+            page,
+        }
+    }
+
+    /// The signed-in user the proxy reported, for logs.
+    pub fn user(&self, headers: &HeaderMap) -> Option<String> {
+        let name = self.user_header.as_ref()?;
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    }
+
+    fn check(&self, req: &Request) -> Option<Response> {
+        if self.user_header.is_some() && self.user(req.headers()).is_none() {
+            return Some(ApiError::untrusted_request().into_response());
+        }
+        if req.method() == Method::POST && !post_allowed(req.headers(), &self.allowed_origins) {
+            return Some(ApiError::forbidden_origin().into_response());
+        }
+        let path = req.uri().path();
+        if path.starts_with("/api/") && path != "/api/access" && !self.authorized(req.headers()) {
+            return Some(ApiError::unauthorized().into_response());
+        }
+        None
+    }
+
+    fn authorized(&self, headers: &HeaderMap) -> bool {
+        let Some(token) = &self.token else {
+            return true;
+        };
+        headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .filter_map(|pair| pair.trim().split_once('='))
+            .any(|(name, value)| name == COOKIE_NAME && constant_time_eq(value, token))
+    }
+}
+
+/// Middleware: enforce the gate on every request.
+pub async fn guard(State(gate): State<Gate>, req: Request, next: Next) -> Response {
+    match gate.check(&req) {
+        Some(refused) => refused,
+        None => next.run(req).await,
+    }
+}
+
+/// The page, its fonts, and the token exchange.
+pub fn page_routes<S>() -> Router<S>
+where
+    Gate: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/", get(index))
+        .route("/fonts/LICENSE.txt", get(font_license))
+        .route("/fonts/{name}", get(font))
+        .route("/api/access", post(access))
+}
+
+fn post_allowed(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+    let origin_ok = match headers.get(header::ORIGIN) {
+        None => true,
+        Some(origin) => origin
+            .to_str()
+            .is_ok_and(|o| allowed_origins.iter().any(|a| a == o)),
+    };
+    json && origin_ok
+}
+
+pub fn constant_time_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+pub fn parse_body<T: DeserializeOwned>(body: &Bytes) -> std::result::Result<T, ApiError> {
+    let raw: &[u8] = if body.iter().all(u8::is_ascii_whitespace) {
+        b"{}"
+    } else {
+        body
+    };
+    serde_json::from_slice(raw).map_err(|err| {
+        // serde_json messages can quote submitted values, so report only the position.
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            format!(
+                "invalid JSON request body at line {} column {}",
+                err.line(),
+                err.column()
+            ),
+        )
+    })
+}
+
+async fn index(State(gate): State<Gate>) -> impl IntoResponse {
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Html(gate.page.to_string()),
+    )
+}
+
+async fn font(Path(name): Path<String>) -> Response {
+    match FONTS.iter().find(|(file, _)| *file == name) {
+        Some((_, bytes)) => (
+            [
+                (header::CONTENT_TYPE, "font/woff2"),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn font_license() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        FONT_LICENSE,
+    )
+}
+
+pub async fn fallback(req: Request) -> Response {
+    if req.uri().path().starts_with("/api/") {
+        ApiError::not_found().into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+async fn access(State(gate): State<Gate>, body: Bytes) -> Response {
+    let Some(token) = &gate.token else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    let request: AccessRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
+    if !constant_time_eq(request.token.trim(), token) {
+        return ApiError::unauthorized().into_response();
+    }
+    let secure = if gate.secure_cookie { "; Secure" } else { "" };
+    let cookie = format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict{secure}");
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dashboard::api::{LoginRequest, SubmitRequest};
+
+    #[test]
+    fn post_guard_requires_json_and_known_origin() {
+        let allowed = vec!["http://127.0.0.1:7878".to_owned()];
+        let mut headers = HeaderMap::new();
+        assert!(!post_allowed(&headers, &allowed));
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("Application/JSON; charset=utf-8"),
+        );
+        assert!(post_allowed(&headers, &allowed));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("http://evil.test"));
+        assert!(!post_allowed(&headers, &allowed));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://127.0.0.1:7878"),
+        );
+        assert!(post_allowed(&headers, &allowed));
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+        assert!(!post_allowed(&headers, &allowed));
+    }
+
+    #[test]
+    fn token_comparison_and_body_parsing() {
+        assert!(constant_time_eq("abc", "abc"));
+        assert!(!constant_time_eq("abc", "abd"));
+        assert!(!constant_time_eq("abc", "ab"));
+        let empty: LoginRequest = parse_body(&Bytes::from_static(b"  ")).unwrap();
+        assert_eq!(empty.method, "auto");
+        let err = parse_body::<SubmitRequest>(&Bytes::from_static(b"{\"input\":[\"secret\"]}"))
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        assert!(!err.body.error.message.contains("secret"));
+    }
+
+    #[test]
+    fn hub_page_is_marked_and_user_header_is_required() {
+        let hub = Gate::new(PageMode::Hub, None, vec![], false, None);
+        assert!(hub.page.contains(r#"<body data-mode="hub">"#));
+        let machine = Gate::new(PageMode::Machine, None, vec![], false, None);
+        assert!(!machine.page.contains("<body data-mode"));
+
+        let gate = Gate::new(
+            PageMode::Hub,
+            None,
+            vec![],
+            false,
+            Some(HeaderName::from_static("x-forwarded-user")),
+        );
+        let req = |user: Option<&'static str>| {
+            let mut builder = Request::builder().uri("/api/hub");
+            if let Some(user) = user {
+                builder = builder.header("x-forwarded-user", user);
+            }
+            builder.body(axum::body::Body::empty()).unwrap()
+        };
+        let refused = gate.check(&req(None)).unwrap();
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(gate.check(&req(Some("  "))).is_some());
+        assert!(gate.check(&req(Some("alex"))).is_none());
+        assert_eq!(
+            gate.user(req(Some(" alex ")).headers()).as_deref(),
+            Some("alex")
+        );
+        assert_eq!(machine.user(req(Some("alex")).headers()), None);
+    }
+}

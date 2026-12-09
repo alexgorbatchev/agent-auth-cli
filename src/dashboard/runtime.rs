@@ -68,6 +68,9 @@ pub struct DashboardStateFile {
     pub auth: AuthMode,
     pub started_at: String,
     pub token: Option<String>,
+    /// Hub this dashboard connects to, when started with `--hub`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_url: Option<String>,
 }
 
 impl DashboardStateFile {
@@ -272,6 +275,7 @@ mod tests {
             auth: AuthMode::Token,
             started_at: "2026-01-01T00:00:00Z".into(),
             token: Some("abc".into()),
+            hub_url: None,
         };
         assert_eq!(state.access_url(), "http://127.0.0.1:7878/#token=abc");
         state.public_url = Some("https://auth.example.test/agent/".into());
@@ -296,6 +300,7 @@ mod tests {
             auth: AuthMode::Token,
             started_at: "2026-01-01T00:00:00Z".into(),
             token: Some("t".into()),
+            hub_url: None,
         };
         write_state(rt, &state).unwrap();
         let mode = fs::metadata(state_path(rt)).unwrap().permissions().mode();

@@ -5,3 +5,4 @@
 /.cache
 *.sqlite-wal
 *.sqlite-shm
+/dist

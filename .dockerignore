@@ -1,0 +1,5 @@
+# The image copies only the staged binaries and license files.
+*
+!dist/
+!LICENSE
+!src/dashboard/ui/fonts/LICENSE.txt

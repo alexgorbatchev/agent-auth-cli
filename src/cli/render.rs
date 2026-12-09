@@ -1,5 +1,5 @@
 use crate::{
-    dashboard::api::{DashboardStatusReport, DashboardUrlReport},
+    dashboard::api::{DashboardStatusReport, DashboardUrlReport, EnrollReport, HubStatusReport},
     error::Result,
     protocol::{
         AccountInfo, ErrorDetail, ErrorEnvelope, ExtraUsageInfo, ProviderAuthState,
@@ -625,6 +625,9 @@ pub fn render_dashboard_status(
                     opt(&report.started_at),
                 ));
             }
+            if let Some(hub) = &report.hub {
+                buf.push_str(&format!("hub:{hub}\n"));
+            }
             if let Some(url) = &report.url {
                 buf.push_str(&format!("url:{url}\n"));
             }
@@ -642,11 +645,108 @@ pub fn render_dashboard_status(
                 report.auth.map_or("-", |a| a.as_str()),
                 opt(&report.started_at),
             );
+            if let Some(hub) = &report.hub {
+                buf.push_str(&format!("  Hub:        {hub}\n"));
+            }
             if let Some(url) = &report.url {
                 buf.push_str(&format!("  Open:       {url}\n"));
             }
             write_folded(out, &buf, home)
         }
+    }
+}
+
+pub fn render_hub_status(
+    out: &mut dyn Write,
+    report: &HubStatusReport,
+    format: OutputFormat,
+    home: Option<&Path>,
+) -> Result<()> {
+    let public = report.public_url.as_deref().unwrap_or("-");
+    let machines = report.machines.join(", ");
+    match format {
+        OutputFormat::Json => {
+            let line = serde_json::to_string(report)?;
+            write_folded(out, &format!("{line}\n"), home)
+        }
+        OutputFormat::Agent => write_folded(
+            out,
+            &format!(
+                "status:{}\npid:{}\nlisten:{}\nconnect_listen:{}\npublic_url:{public}\nauth:{}\nmachines:{machines}\nurl:{}\n",
+                report.status,
+                report.pid,
+                report.listen,
+                report.connect_listen,
+                report.auth.as_str(),
+                report.url,
+            ),
+            home,
+        ),
+        OutputFormat::Human => write_folded(
+            out,
+            &format!(
+                "[OK] Hub running (pid {})\n  Listen:     {}\n  Connect:    {}\n  Public URL: {public}\n  Auth:       {}\n  Machines:   {machines}\n  Open:       {}\n",
+                report.pid,
+                report.listen,
+                report.connect_listen,
+                report.auth.as_str(),
+                report.url,
+            ),
+            home,
+        ),
+    }
+}
+
+pub fn render_enroll(
+    out: &mut dyn Write,
+    report: &EnrollReport,
+    format: OutputFormat,
+    home: Option<&Path>,
+) -> Result<()> {
+    match format {
+        OutputFormat::Json => {
+            let line = serde_json::to_string(report)?;
+            write_folded(out, &format!("{line}\n"), home)
+        }
+        OutputFormat::Agent => write_folded(
+            out,
+            &format!(
+                "name:{}\ntoken_file:{}\nmachines_line:{}\n",
+                report.name, report.token_file, report.machines_line
+            ),
+            home,
+        ),
+        OutputFormat::Human => write_folded(
+            out,
+            &format!(
+                "[OK] Hub token for {} is in {}\n  Add this line to the hub's machines file:\n  {}\n",
+                report.name, report.token_file, report.machines_line
+            ),
+            home,
+        ),
+    }
+}
+
+pub fn render_probe(
+    out: &mut dyn Write,
+    url: &str,
+    status: u16,
+    format: OutputFormat,
+    home: Option<&Path>,
+) -> Result<()> {
+    match format {
+        OutputFormat::Json => {
+            let line = serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "url": url,
+                "http_status": status,
+            });
+            write_folded(out, &format!("{line}\n"), home)
+        }
+        OutputFormat::Agent => {
+            write_folded(out, &format!("url:{url}\nhttp_status:{status}\n"), home)
+        }
+        OutputFormat::Human => write_folded(out, &format!("[OK] {url} answered {status}\n"), home),
     }
 }
 

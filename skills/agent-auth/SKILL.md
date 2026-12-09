@@ -4,7 +4,7 @@ description: Use when operating agent-auth to check provider authentication stat
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-08 15:20
+  last_modified: 2026-12-09 20:30
   status: current
 ---
 
@@ -48,11 +48,27 @@ Run `agent-auth dashboard serve` in the foreground (under launchd, systemd, or a
 
 See [commands](references/commands.md#dashboard-api) for flags, error codes, and the HTTP API.
 
+## Hub for several machines
+
+`agent-auth dashboard hub --machines <file>` serves one page showing every enrolled machine. Machines connect out to the hub, so they need no inbound port.
+
+1. On each machine, create its token and get its line for the hub's machines file:
+   ```sh
+   AGENT=1 agent-auth dashboard enroll <name> --token-file <path>
+   ```
+2. Add each printed `machines_line` to the hub's machines file and restart the hub.
+3. Run the machine's dashboard connected to the hub's connector address:
+   ```sh
+   agent-auth dashboard serve --hub https://<connector-host> --hub-token-file <path>
+   ```
+
+The hub listens on two addresses: `--listen` for the page and `--connect-listen` for machines. Route only the connector address to machines, without the page's sign-in proxy. Behind an authenticating proxy, run the page with `--auth none --trusted-user-header <header the proxy sets>` so requests that bypass the proxy are refused. Use `agent-auth dashboard probe http://127.0.0.1:<connect port>/health` as a container health check. See [commands](references/commands.md#hub-api) for the hub API and the machine link protocol.
+
 ## Exit codes
 
 - `0`: success (`awaiting_input` on `provider login`, `authenticated`, `cancelled`, status/list/logout ok)
-- `1`: operational, provider, session-missing/expired, invalid-input, `dashboard_already_running`, or `dashboard_not_running` failure
-- `2`: CLI argument parsing error, including `--auth none` on a non-loopback listener
+- `1`: operational, provider, session-missing/expired, invalid-input, `dashboard_already_running`, or `dashboard_not_running` failure, or a failed `dashboard probe`
+- `2`: CLI argument parsing error, including `--auth none` on a non-loopback listener (on `dashboard hub`, without `--trusted-user-header`) and a plain `http://` `--hub` off loopback
 - `3`: `session wait` timed out while the session is still active and pending (the current `SessionSnapshot` is printed to stdout)
 - `130`: cancelled by signal
 

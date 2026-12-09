@@ -98,6 +98,38 @@ agent-auth dashboard url
 
 The HTTP API is documented in [the skill's command reference](skills/agent-auth/references/commands.md#dashboard-api).
 
+## One page for several machines
+
+`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. A machine that is asleep or unreachable shows as offline with the last status it reported.
+
+![Hub showing two connected machines and one offline machine](docs/screenshots/hub-dark.png)
+
+```sh
+# On each machine: create its token and print its line for the hub's machines file
+agent-auth dashboard enroll workstation --token-file ~/.config/agent-auth/hub-token
+
+# On the hub: list the enrolled machines, one printed line each
+agent-auth dashboard hub --machines ~/.config/agent-auth/machines --token-file ~/.config/agent-auth/hub-page-token
+
+# On each machine: run its dashboard connected to the hub's connector address
+agent-auth dashboard serve --hub https://hub-connect.example.com --hub-token-file ~/.config/agent-auth/hub-token
+```
+
+- The hub listens on two addresses: `--listen` (default `127.0.0.1:7880`) for the page and `--connect-listen` (default `127.0.0.1:7881`) for machines. The connector serves only the machine connection and `/health`, so it can be exposed without the page's sign-in while the page stays behind it.
+- Each machine has its own token. The hub's machines file holds only `<name> sha256:<hex>` lines, and a token connects only as the machine it was enrolled for. Remove a machine's line and restart the hub to revoke it.
+- Behind an authenticating reverse proxy, run the page with `--auth none --trusted-user-header <header>`, naming a header the proxy sets on every request it lets through. The hub then refuses requests without it, so a route that skips the proxy fails closed, and it logs the header's value with every action.
+- Machines refuse a plain `http://` hub address unless it is on a loopback host, because sign-in codes travel over that connection.
+- The container image `ghcr.io/alexgorbatchev/agent-auth` runs the hub as a non-root user, reading the machines file from `/config/machines` and listening on ports 7880 and 7881. `agent-auth dashboard probe http://127.0.0.1:7881/health` works as its health check.
+
+```sh
+docker run -v ./machines:/config/machines:ro -p 7880:7880 -p 7881:7881 \
+  ghcr.io/alexgorbatchev/agent-auth:latest \
+  dashboard hub --machines /config/machines --listen 0.0.0.0:7880 --connect-listen 0.0.0.0:7881 \
+  --public-url https://hub.example.com --auth none --trusted-user-header X-Forwarded-User
+```
+
+The hub API and the machine connection protocol are documented in [the skill's command reference](skills/agent-auth/references/commands.md#hub-api).
+
 # Options & Flags
 
 `agent-auth`
@@ -170,6 +202,32 @@ The HTTP API is documented in [the skill's command reference](skills/agent-auth/
 | `--token-file <path>` | | unset | Read the access token from this file, creating it (`0600`) when missing |
 | `--home <dir>` | | native home | Provider home directory for every check, sign-in, and sign-out |
 | `--provider-bin <name=path>` | | lookup on `PATH` | Override one provider executable (repeatable) |
+| `--hub <url>` | | unset | Hub connector address to connect to (`https://`, or `http://` on loopback) |
+| `--hub-token-file <path>` | | unset | This machine's hub token from `dashboard enroll` |
+
+`agent-auth dashboard hub`
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--machines <path>` | | required | File of `<name> sha256:<hex>` lines printed by `dashboard enroll` |
+| `--listen <addr:port>` | | `127.0.0.1:7880` | Socket address for the page |
+| `--connect-listen <addr:port>` | | `127.0.0.1:7881` | Socket address machines connect to |
+| `--public-url <url>` | | unset | External base URL of the page for printed links and the allowed `Origin` |
+| `--auth <mode>` | | `token` | `token` or `none`; `none` off loopback needs `--trusted-user-header` |
+| `--token-file <path>` | | unset | Read the page's access token from this file, creating it (`0600`) when missing |
+| `--trusted-user-header <name>` | | unset | Serve only requests carrying this header, set by the authenticating proxy |
+
+`agent-auth dashboard enroll <name>`
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--token-file <path>` | | required | Where the machine keeps its hub token, created (`0600`) when missing |
+
+`agent-auth dashboard probe <url>`
+
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--timeout <sec>` | | `5` | Request timeout in seconds |
 
 `agent-auth completion script <shell>`
 

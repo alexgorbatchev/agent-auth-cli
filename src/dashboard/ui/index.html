@@ -128,7 +128,7 @@ main { padding: 20px 0 48px; }
 }
 .mark svg { width: 28px; height: 28px; display: block; }
 .title { min-width: 0; margin-right: auto; }
-.title h2 { font-size: 17px; line-height: 1.2; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title h2, .title h3 { font-size: 17px; line-height: 1.2; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .status { display: flex; align-items: center; gap: 8px; flex: none; }
 .checked { color: var(--faint); font-size: 11px; white-space: nowrap; }
@@ -165,6 +165,8 @@ main { padding: 20px 0 48px; }
 /* A native select styled as the Sign in button; its options are the sign-in methods. */
 select.btn.menu { appearance: none; -webkit-appearance: none; text-align: center; text-align-last: center; }
 select.btn.menu option { background: var(--surface); color: var(--text); }
+/* Browsers also fade a disabled select; the disabled button colours already show it. */
+select.btn.menu:disabled { opacity: 1; }
 /* Left-aligned buttons with fixed widths so they line up across cards. */
 .slots { display: flex; flex-wrap: wrap; gap: 8px; }
 .slot { display: flex; }
@@ -227,6 +229,16 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
 .gate form { display: flex; gap: 8px; }
 .gate input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 
+/* Hub page: one section per machine, each holding that machine's provider cards. */
+.machines { display: grid; gap: 28px; }
+.machine-head { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; min-height: 32px; }
+.machine-head h2 { font-size: 15px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.machine-head .meta { color: var(--faint); font-size: 12px; white-space: nowrap; margin-right: auto; }
+.machine-note { margin: 0; padding: 14px 16px; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--muted); }
+.machine-note code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+/* An offline machine's cards keep full contrast; the dashed border and disabled buttons mark them. */
+.card.stale { border-style: dashed; }
+
 .loading { color: var(--muted); display: flex; align-items: center; gap: 8px; padding: 24px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -238,6 +250,9 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
   .facts { padding-left: 0; grid-template-columns: 15ch minmax(0, 1fr); }
   .note { margin-left: 16px; }
   .code { font-size: 19px; }
+  .machine-head { flex-wrap: wrap; }
+  .machine-head .meta { order: 3; flex-basis: 100%; white-space: normal; }
+  .machine-head .btn { margin-left: auto; }
   .panel .actions { padding-left: 0; flex-wrap: wrap; }
   /* Narrower buttons keep all three on one line at phone width. */
   .slots { flex-wrap: nowrap; }
@@ -267,7 +282,8 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     <div class="card">
       <h2>This dashboard needs an access link</h2>
       <p>Ask the person who set up this dashboard to send you its access link, then open it or paste it here.</p>
-      <p>Setting it up yourself? <code>agent-auth dashboard url</code> prints the link.</p>
+      <p data-for="machine">Setting it up yourself? <code>agent-auth dashboard url</code> prints the link.</p>
+      <p data-for="hub">Setting it up yourself? <code>agent-auth dashboard hub</code> prints the link when it starts.</p>
       <form id="gate-form">
         <label class="sr" for="gate-input">Access link</label>
         <input id="gate-input" type="password" autocomplete="off" placeholder="Paste access link" required>
@@ -301,10 +317,18 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
       "agy": "<svg viewBox=\"22 24 92 88\" fill=\"none\" aria-hidden=\"true\"><g transform=\"translate(12 10)\"><path d=\"M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z\" fill=\"#3186FF\"/><mask id=\"ag_fav_m\" style=\"mask-type:alpha\" maskUnits=\"userSpaceOnUse\" x=\"13\" y=\"18\" width=\"85\" height=\"78\"><path d=\"M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z\" fill=\"black\"/></mask><g mask=\"url(#ag_fav_m)\"><g filter=\"url(#ag_fav_f0)\"><ellipse cx=\"22.7873\" cy=\"26.8098\" rx=\"22.7873\" ry=\"26.8098\" transform=\"matrix(-0.112784 0.99362 -0.99362 -0.112781 66.2473 -15.5344)\" fill=\"#FFE432\"/></g><g filter=\"url(#ag_fav_f1)\"><ellipse cx=\"96.491\" cy=\"35.1231\" rx=\"29.5007\" ry=\"30.1492\" transform=\"rotate(76.9243 96.491 35.1231)\" fill=\"#FC413D\"/></g><g filter=\"url(#ag_fav_f2)\"><ellipse cx=\"9.02988\" cy=\"41.6647\" rx=\"30.832\" ry=\"39.9417\" transform=\"rotate(74.1257 9.02988 41.6647)\" fill=\"#00B95C\"/></g><g filter=\"url(#ag_fav_f3)\"><ellipse cx=\"11.2212\" cy=\"42.8915\" rx=\"30.22\" ry=\"33.2695\" transform=\"rotate(45.6065 11.2212 42.8915)\" fill=\"#00B95C\"/></g><g filter=\"url(#ag_fav_f4)\"><ellipse cx=\"75.7546\" cy=\"104.822\" rx=\"29.0177\" ry=\"27.943\" transform=\"rotate(76.9243 75.7546 104.822)\" fill=\"#3186FF\"/></g><g filter=\"url(#ag_fav_f5)\"><ellipse cx=\"33.5661\" cy=\"35.4043\" rx=\"33.5661\" ry=\"35.4043\" transform=\"matrix(-0.409539 0.912293 -0.912294 -0.409537 101.25 -15.1674)\" fill=\"#FBBC04\"/></g><g filter=\"url(#ag_fav_f6)\"><path d=\"M2.56802 149.695C-15.8116 142.48 15.5987 83.1163 23.4093 63.2203C31.22 43.3244 52.4514 33.0447 70.831 40.26C89.2107 47.4753 110.996 87.2162 103.185 107.112C95.3742 127.008 20.9477 156.91 2.56802 149.695Z\" fill=\"#3186FF\"/></g><g filter=\"url(#ag_fav_f7)\"><path d=\"M113.934 75.8079C109.013 81.5509 96.1724 78.6224 85.253 69.2667C74.3335 59.911 69.4704 47.6711 74.391 41.928C79.3116 36.185 92.1525 39.1136 103.072 48.4692C113.991 57.8249 118.855 70.0648 113.934 75.8079Z\" fill=\"#749BFF\"/></g><g filter=\"url(#ag_fav_f8)\"><ellipse cx=\"92.611\" cy=\"23.7962\" rx=\"44.2411\" ry=\"27.5016\" transform=\"rotate(34.0763 92.611 23.7962)\" fill=\"#FC413D\"/></g><g filter=\"url(#ag_fav_f9)\"><ellipse cx=\"23.4949\" cy=\"29.5887\" rx=\"23.7071\" ry=\"13.7869\" transform=\"rotate(112.516 23.4949 29.5887)\" fill=\"#FFEE48\"/></g></g></g><defs><filter id=\"ag_fav_f0\" x=\"2.49348\" y=\"-26.5423\" width=\"69.0899\" height=\"61.2525\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"3.89034\"/></filter><filter id=\"ag_fav_f1\" x=\"28.7524\" y=\"-32.0333\" width=\"135.477\" height=\"134.313\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"18.8078\"/></filter><filter id=\"ag_fav_f2\" x=\"-62.2884\" y=\"-21.9253\" width=\"142.637\" height=\"127.18\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"15.9884\"/></filter><filter id=\"ag_fav_f3\" x=\"-52.5697\" y=\"-20.8346\" width=\"127.582\" height=\"127.452\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"15.9884\"/></filter><filter id=\"ag_fav_f4\" x=\"17.3619\" y=\"45.4646\" width=\"116.786\" height=\"118.715\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"15.1937\"/></filter><filter id=\"ag_fav_f5\" x=\"-7.44765\" y=\"-60.4737\" width=\"125.303\" height=\"122.858\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"13.7698\"/></filter><filter id=\"ag_fav_f6\" x=\"-27.7086\" y=\"13.3597\" width=\"157.119\" height=\"162.029\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"12.297\"/></filter><filter id=\"ag_fav_f7\" x=\"50.4638\" y=\"16.981\" width=\"87.3973\" height=\"83.7738\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"11.0036\"/></filter><filter id=\"ag_fav_f8\" x=\"34.2604\" y=\"-28.457\" width=\"116.701\" height=\"104.506\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"9.29385\"/></filter><filter id=\"ag_fav_f9\" x=\"-15.1522\" y=\"-15.9493\" width=\"77.2941\" height=\"91.076\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"11.5027\"/></filter></defs></svg>"
   };
 
+  // The hub serves this page with data-mode="hub": cards then belong to machines, and every
+  // action goes to /api/machines/<name>/... instead of /api/....
+  const HUB = document.body.dataset.mode === "hub";
+
   const state = {
     dashboard: null,
     order: [],
     cards: new Map(),
+    // Card key -> { machine, pid }. Outside the hub the key is the provider id.
+    where: new Map(),
+    machines: new Map(),
+    machineOrder: [],
     ui: new Map(),
     stream: null,
     retryMs: 1000,
@@ -381,7 +405,9 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     setConn("off", "Locked");
     $("check-all").hidden = true;
     $("conn").hidden = true;
+    root.className = "cards";
     root.replaceChildren(document.getElementById("gate-tpl").content.cloneNode(true));
+    for (const p of root.querySelectorAll("[data-for]")) p.hidden = p.dataset.for !== (HUB ? "hub" : "machine");
     const err = $("gate-error");
     if (message) { err.textContent = message; err.hidden = false; }
     $("gate-input").focus();
@@ -402,19 +428,25 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
 
   // ---------- data ----------
 
-  function canonical(id) {
-    for (const [key, card] of state.cards) {
-      if (key === id || card.descriptor.aliases.includes(id)) return key;
-    }
-    return id;
+  // A card's key is unique on the page: the provider id, or "<machine>--<provider>" on the hub.
+  function keyFor(machine, pid) { return machine ? `${machine}--${pid}` : pid; }
+  function pidOf(key) { return state.where.get(key)?.pid ?? key; }
+  function machineOf(key) { return state.where.get(key)?.machine ?? null; }
+  function apiBase(key) {
+    const machine = machineOf(key);
+    return machine ? `/api/machines/${encodeURIComponent(machine)}` : "/api";
   }
+  function where(key) { return machineOf(key) ?? "this machine"; }
+  function cardEl(key) { return document.getElementById(`card-${key}`); }
 
-  function putCard(card) {
-    const id = card.descriptor.id;
-    if (!state.order.includes(id)) state.order.push(id);
-    const prev = state.cards.get(id);
-    state.cards.set(id, card);
-    const ui = uiFor(id);
+  function putCard(card, machine = null) {
+    const pid = card.descriptor.id;
+    const key = keyFor(machine, pid);
+    if (!state.where.has(key)) state.where.set(key, { machine, pid });
+    if (!state.order.includes(key)) state.order.push(key);
+    const prev = state.cards.get(key);
+    state.cards.set(key, card);
+    const ui = uiFor(key);
     const prevSession = prev?.session?.session_id;
     if (card.session?.session_id !== prevSession) { ui.input = ""; ui.inputError = null; }
     if (card.session?.status !== "awaiting_input") ui.busy = ui.busy === "submit" ? null : ui.busy;
@@ -422,7 +454,16 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
       ui.inputError = card.session.error;
     }
     if (card.logout.state === "running" || card.logout.error) ui.confirmLogout = false;
-    renderCard(id);
+    renderCard(key);
+  }
+
+  // Update the card behind `key` with a newer copy returned by an action.
+  function putFor(key, card) { putCard(card, machineOf(key)); }
+
+  function showControls() {
+    $("check-all").disabled = false;
+    $("check-all").hidden = false;
+    $("conn").hidden = false;
   }
 
   async function loadDashboard() {
@@ -430,13 +471,36 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     state.dashboard = data.dashboard;
     state.order = data.providers.map((p) => p.descriptor.id);
     state.cards.clear();
+    state.where.clear();
     root.replaceChildren();
     for (const card of data.providers) putCard(card);
     $("sub").textContent = `v${data.dashboard.version} · sign-in status for this machine`;
-    $("check-all").disabled = false;
-    $("check-all").hidden = false;
-    $("conn").hidden = false;
+    showControls();
     document.title = "agent-auth dashboard";
+  }
+
+  async function loadHub() {
+    const data = await api("GET", "/api/hub");
+    state.dashboard = data.hub;
+    state.order = [];
+    state.cards.clear();
+    state.where.clear();
+    state.machines.clear();
+    root.className = "machines";
+    root.replaceChildren();
+    for (const view of data.machines) putMachine(view);
+    const n = data.machines.length;
+    $("sub").textContent = `v${data.hub.version} · sign-in status for ${n} ${n === 1 ? "machine" : "machines"}`;
+    showControls();
+    document.title = "agent-auth hub";
+  }
+
+  const load = () => (HUB ? loadHub() : loadDashboard());
+
+  function putMachine(view) {
+    state.machines.set(view.name, view);
+    renderMachine(view.name);
+    for (const card of view.providers) putCard(card, view.name);
   }
 
   // ---------- live stream ----------
@@ -460,10 +524,13 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
       setConn("live", "Live");
       // The caller loaded fresh state just before opening; refetch only after a reconnect.
       if (first) { first = false; return; }
-      try { await loadDashboard(); } catch (e) { if (e.status !== 401) toast(e.message); }
+      try { await load(); } catch (e) { if (e.status !== 401) toast(e.message); }
     });
     es.addEventListener("provider", (ev) => {
       try { putCard(JSON.parse(ev.data)); } catch { /* ignore malformed event */ }
+    });
+    es.addEventListener("machine", (ev) => {
+      try { putMachine(JSON.parse(ev.data)); } catch { /* ignore malformed event */ }
     });
     es.addEventListener("error", () => {
       if (state.gated) return;
@@ -473,7 +540,7 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
         const wait = state.retryMs;
         state.retryMs = Math.min(state.retryMs * 2, 30000);
         setTimeout(async () => {
-          try { await loadDashboard(); openStream(); }
+          try { await load(); openStream(); }
           catch (e) { if (e.status !== 401) { setConn("retry", "Offline"); openStreamLater(); } }
         }, wait);
       }
@@ -488,78 +555,94 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
 
   // ---------- actions ----------
 
-  async function run(id, busy, fn) {
-    const ui = uiFor(id);
+  function label(key) {
+    const machine = machineOf(key);
+    return machine ? `${machine} · ${displayName(pidOf(key))}` : displayName(key);
+  }
+
+  async function run(key, busy, fn) {
+    const ui = uiFor(key);
     ui.busy = busy;
-    renderCard(id);
+    renderCard(key);
     try {
       return await fn();
     } catch (e) {
-      if (e.status !== 401) toast(`${displayName(id)}: ${e.message}${e.detail?.hint ? ` ${e.detail.hint}` : ""}`);
+      if (e.status !== 401) toast(`${label(key)}: ${e.message}${e.detail?.hint ? ` ${e.detail.hint}` : ""}`);
       return null;
     } finally {
       if (ui.busy === busy) ui.busy = null;
-      renderCard(id);
+      renderCard(key);
     }
   }
 
+  // Every action takes a card key; apiBase(key) sends it to the card's machine on the hub.
+  const sessionPath = (key, verb) =>
+    `${apiBase(key)}/sessions/${encodeURIComponent(state.cards.get(key).session.session_id)}/${verb}`;
+  const providerPath = (key, verb) => `${apiBase(key)}/providers/${encodeURIComponent(pidOf(key))}/${verb}`;
+
   const actions = {
-    check: (id) => run(id, "check", async () => putCard(await api("POST", `/api/providers/${id}/check`))),
+    check: (key) => run(key, "check", async () => putFor(key, await api("POST", providerPath(key, "check")))),
     checkAll: async () => {
       const btn = $("check-all");
       btn.disabled = true;
       try {
+        // The hub forwards this to every connected machine; their cards arrive as events.
         const data = await api("POST", "/api/check");
-        for (const c of data.providers) putCard(c);
+        if (!HUB) for (const c of data.providers) putCard(c);
       } catch (e) { if (e.status !== 401) toast(e.message); }
       finally { btn.disabled = false; }
     },
-    login: (id) => run(id, "login", async () => {
-      const card = state.cards.get(id);
-      const method = uiFor(id).method || card.descriptor.default_method;
+    checkMachine: async (name, btn) => {
+      btn.disabled = true;
       try {
-        const snap = await api("POST", `/api/providers/${id}/login`, { method });
-        putCard({ ...state.cards.get(id), session: snap });
+        const data = await api("POST", `/api/machines/${encodeURIComponent(name)}/check`);
+        for (const c of data.providers) putCard(c, name);
+      } catch (e) { if (e.status !== 401) toast(`${name}: ${e.message}`); }
+      finally { btn.disabled = state.machines.get(name)?.state !== "online"; }
+    },
+    login: (key) => run(key, "login", async () => {
+      const card = state.cards.get(key);
+      const method = uiFor(key).method || card.descriptor.default_method;
+      try {
+        const snap = await api("POST", providerPath(key, "login"), { method });
+        putFor(key, { ...state.cards.get(key), session: snap });
       } catch (e) {
-        if (e.status === 409 && e.body?.session) { putCard({ ...state.cards.get(id), session: e.body.session }); return; }
+        if (e.status === 409 && e.body?.session) { putFor(key, { ...state.cards.get(key), session: e.body.session }); return; }
         throw e;
       }
     }),
-    submit: (id) => {
-      const ui = uiFor(id);
-      const card = state.cards.get(id);
+    submit: (key) => {
+      const ui = uiFor(key);
       const value = ui.input.trim();
-      if (!value) { ui.inputError = { message: "Paste the code or address first." }; renderCard(id); return; }
+      if (!value) { ui.inputError = { message: "Paste the code or address first." }; renderCard(key); return; }
       ui.inputError = null;
-      return run(id, "submit", async () => {
-        const snap = await api("POST", `/api/sessions/${card.session.session_id}/submit`, { input: value });
+      return run(key, "submit", async () => {
+        const snap = await api("POST", sessionPath(key, "submit"), { input: value });
         // Keep a rejected value visible so the error refers to something the user can see.
         if (snap.status === "awaiting_input" && snap.error) ui.inputError = snap.error;
         else ui.input = "";
-        putCard({ ...state.cards.get(id), session: snap });
+        putFor(key, { ...state.cards.get(key), session: snap });
       });
     },
-    cancel: (id) => run(id, "cancel", async () => {
-      const card = state.cards.get(id);
-      const snap = await api("POST", `/api/sessions/${card.session.session_id}/cancel`);
-      putCard({ ...state.cards.get(id), session: snap });
+    cancel: (key) => run(key, "cancel", async () => {
+      const snap = await api("POST", sessionPath(key, "cancel"));
+      putFor(key, { ...state.cards.get(key), session: snap });
     }),
-    dismiss: (id) => run(id, "dismiss", async () => {
-      const card = state.cards.get(id);
-      await api("POST", `/api/sessions/${card.session.session_id}/dismiss`);
-      putCard({ ...state.cards.get(id), session: null });
+    dismiss: (key) => run(key, "dismiss", async () => {
+      await api("POST", sessionPath(key, "dismiss"));
+      putFor(key, { ...state.cards.get(key), session: null });
     }),
-    askLogout: (id) => { uiFor(id).confirmLogout = true; renderCard(id); focusIn(id, "[data-focus=confirm]"); },
-    keep: (id) => { uiFor(id).confirmLogout = false; renderCard(id); focusIn(id, "[data-focus=logout]"); },
-    logout: (id) => run(id, "logout", async () => {
-      uiFor(id).confirmLogout = false;
+    askLogout: (key) => { uiFor(key).confirmLogout = true; renderCard(key); focusIn(key, "[data-focus=confirm]"); },
+    keep: (key) => { uiFor(key).confirmLogout = false; renderCard(key); focusIn(key, "[data-focus=logout]"); },
+    logout: (key) => run(key, "logout", async () => {
+      uiFor(key).confirmLogout = false;
       // A finished sign-in's "Signed in as …" panel would contradict the signed-out result.
-      const s = state.cards.get(id)?.session;
+      const s = state.cards.get(key)?.session;
       if (s && !ACTIVE.has(s.status)) {
-        await api("POST", `/api/sessions/${s.session_id}/dismiss`);
-        putCard({ ...state.cards.get(id), session: null });
+        await api("POST", sessionPath(key, "dismiss"));
+        putFor(key, { ...state.cards.get(key), session: null });
       }
-      putCard(await api("POST", `/api/providers/${id}/logout`));
+      putFor(key, await api("POST", providerPath(key, "logout")));
     }),
   };
 
@@ -574,8 +657,8 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     }
   }
 
-  function focusIn(id, sel) {
-    requestAnimationFrame(() => document.querySelector(`#card-${id} ${sel}`)?.focus());
+  function focusIn(key, sel) {
+    requestAnimationFrame(() => cardEl(key)?.querySelector(sel)?.focus());
   }
 
   function toast(message) {
@@ -644,9 +727,19 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     return h("p", { class: "note bad" }, r.error.message, r.error.hint ? h("span", { class: "hint", text: r.error.hint }) : null);
   }
 
+  // Sign-in links come from the machine; on the hub a machine is only as trusted as its token, so
+  // anything but a web address is shown as text instead of becoming a link.
+  function webUrl(value) {
+    try {
+      const u = new URL(value);
+      return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+    } catch { return null; }
+  }
+
   function sessionPanel(id, card) {
     const s = card.session;
     const ui = uiFor(id);
+    const pid = pidOf(id);
     // Cancel leads the action row and carries the time left before the sign-in expires.
     const cancelButton = (withCountdown) => h("button", {
       class: "btn", type: "button", disabled: ui.busy === "cancel", onclick: () => actions.cancel(id),
@@ -674,8 +767,11 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
       const exp = s.expected_input || { kind: "none", required: false, prompt: "" };
       const steps = [];
       let n = 1;
+      const href = webUrl(s.auth_url);
       const urlRow = h("div", { class: "row" },
-        h("a", { class: "btn primary", href: s.auth_url, target: "_blank", rel: "noopener noreferrer" }, "Open sign-in page ↗"),
+        href
+          ? h("a", { class: "btn primary", href, target: "_blank", rel: "noopener noreferrer" }, "Open sign-in page ↗")
+          : h("code", { text: s.auth_url }),
         h("button", { class: "btn small", type: "button", onclick: (ev) => copy(s.auth_url, ev.currentTarget) }, "Copy link"));
       steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
         h("div", { class: "body" }, h("div", { class: "label", text: "Open the sign-in page and approve access" }), urlRow)));
@@ -713,7 +809,7 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
         : null;
 
       return h("div", { class: "panel" },
-        h("h3", { text: `Sign in to ${displayName(id)} · ${methodLabel}` }),
+        h("h3", { text: `Sign in to ${displayName(pid)} · ${methodLabel}` }),
         steps,
         h("div", { class: "actions" }, cancelButton(true), waiting));
     }
@@ -745,8 +841,8 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     }
     if (!ui.confirmLogout) return null;
     return h("div", { class: "panel confirm" },
-      h("h3", { text: `Sign out of ${displayName(id)}?` }),
-      h("p", { text: "Agents on this machine that use it will stop working until someone signs in again." }),
+      h("h3", { text: `Sign out of ${displayName(pidOf(id))}?` }),
+      h("p", { text: `Agents on ${where(id)} that use it will stop working until someone signs in again.` }),
       h("div", { class: "row" },
         h("button", { class: "btn", type: "button", "data-focus": "confirm", onclick: () => actions.keep(id) }, "Keep signed in"),
         h("button", { class: "btn danger solid", type: "button", onclick: () => actions.logout(id) }, "Sign out")));
@@ -763,17 +859,21 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
 
     // The last-checked time lives in the header beside the badge; the footer only explains a
     // missing CLI.
-    const when = d.available ? "" : `The ${displayName(id)} command-line tool (${d.binary}) isn't installed on this machine.`;
+    const when = d.available ? "" : `The ${displayName(pidOf(id))} command-line tool (${d.binary}) isn't installed on ${where(id)}.`;
     const signedIn = report?.status === "authenticated";
     const offerSignIn = !sessionActive && !ui.confirmLogout;
     const offerSignOut = signedIn && d.supports_logout && !ui.confirmLogout;
 
     // Buttons sit at the left of the card in the order Sign in, Check, Sign out, each with a fixed
-    // width so they line up across cards; a missing button leaves no gap.
-    const slot = (name, el) => (el ? h("span", { class: `slot slot-${name}` }, el) : null);
+    // width so they line up across cards. A hidden Sign in keeps its slot so Check never moves; a
+    // missing Sign out leaves no gap.
+    const slot = (name, el) => {
+      if (el) return h("span", { class: `slot slot-${name}` }, el);
+      return name === "signin" ? h("span", { class: "slot slot-signin", "aria-hidden": "true" }) : null;
+    };
     const checkBtn = h("button", {
       class: "btn", type: "button", disabled: !d.available || checking || ui.busy === "check",
-      onclick: () => actions.check(id), "aria-label": `Check ${displayName(id)} status`,
+      onclick: () => actions.check(id), "aria-label": `Check ${label(id)} status`,
     }, checking ? h("span", { class: "spin" }) : null, "Check");
     const signOutBtn = offerSignOut ? h("button", {
       class: "btn danger", type: "button", "data-focus": "logout",
@@ -822,20 +922,65 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     return el;
   }
 
+  function machineMeta(m) {
+    if (m.state === "online") return `agent-auth ${m.version || "?"} · connected ${ago(m.since)}`;
+    if (m.state === "offline") return `since ${ago(m.since)} · showing the last status it reported`;
+    return "since the hub started";
+  }
+
+  function machineHead(m) {
+    const [cls, text] = { online: ["ok", "Online"], offline: ["bad", "Offline"] }[m.state] || ["", "Not connected"];
+    return h("div", { class: "machine-head" },
+      h("h2", { id: `machine-title-${m.name}`, text: m.name }),
+      h("span", { class: `badge ${cls}` }, h("span", { class: "dot" }), text),
+      h("span", { class: "meta", "data-machine": m.name, text: machineMeta(m) }),
+      h("button", {
+        class: "btn small", type: "button", disabled: m.state !== "online",
+        "aria-label": `Check every provider on ${m.name}`,
+        onclick: (ev) => actions.checkMachine(m.name, ev.currentTarget),
+      }, "Check all"));
+  }
+
+  // Create or refresh a machine's section; its cards render into the section's card list.
+  function renderMachine(name) {
+    const m = state.machines.get(name);
+    let section = document.getElementById(`machine-${name}`);
+    if (!section) {
+      section = h("section", { class: "machine", id: `machine-${name}`, "aria-labelledby": `machine-title-${name}` },
+        h("div", { class: "machine-head" }),
+        h("div", { class: "cards", id: `cards-${name}` }));
+      root.append(section);
+    }
+    section.querySelector(".machine-head").replaceWith(machineHead(m));
+    section.querySelector(".machine-note")?.remove();
+    if (!m.providers.length) {
+      section.querySelector(".cards").before(h("p", { class: "machine-note" },
+        `${m.name} hasn't connected yet. On that machine, run `,
+        h("code", { text: "agent-auth dashboard serve --hub <connector address> --hub-token-file <token file>" }),
+        "."));
+    }
+    // Cards of a machine that dropped off keep their last status but can't be acted on.
+    for (const key of state.order) if (machineOf(key) === name) renderCard(key);
+  }
+
   function renderCard(id) {
     const card = state.cards.get(id);
     if (!card || state.gated) return;
     const d = card.descriptor;
-    const meta = PROVIDERS[id] || { name: id, mark: id.slice(0, 2) };
+    const pid = pidOf(id);
+    const machine = machineOf(id);
+    const meta = PROVIDERS[pid] || { name: pid, mark: pid.slice(0, 2) };
+    const container = machine ? document.getElementById(`cards-${machine}`) : root;
+    if (!container) return;
 
     const active = document.activeElement;
-    const hadFocus = active && active.closest?.(`#card-${id}`) ? active.getAttribute("data-focus") : null;
+    const hadFocus = active && active.closest?.(".card") === cardEl(id) ? active.getAttribute("data-focus") : null;
     const selection = hadFocus === "input" ? [active.selectionStart, active.selectionEnd] : null;
 
     const el = h("section", { class: "card", id: `card-${id}`, "aria-labelledby": `title-${id}` },
       h("div", { class: "card-head" },
-        markFor(id, meta),
-        h("div", { class: "title" }, h("h2", { id: `title-${id}`, text: meta.name })),
+        markFor(pid, meta),
+        h("div", { class: "title" }, h(machine ? "h3" : "h2", { id: `title-${id}`, text: meta.name })),
         h("span", { class: "status" },
           card.check.checked_at && d.available
             ? h("span", { class: "checked", "data-checked": card.check.checked_at, text: `Checked ${ago(card.check.checked_at)}` })
@@ -847,12 +992,17 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
       logoutPanel(id, card),
       footFor(id, card));
 
-    const existing = document.getElementById(`card-${id}`);
+    if (machine && state.machines.get(machine)?.state !== "online") {
+      el.classList.add("stale");
+      for (const control of el.querySelectorAll("button, select, input")) control.disabled = true;
+    }
+
+    const existing = cardEl(id);
     if (existing) existing.replaceWith(el);
     else {
       const idx = state.order.indexOf(id);
-      const next = state.order.slice(idx + 1).map((k) => document.getElementById(`card-${k}`)).find(Boolean);
-      root.insertBefore(el, next || null);
+      const next = state.order.slice(idx + 1).map(cardEl).find((n) => n && n.parentNode === container);
+      container.insertBefore(el, next || null);
     }
 
     if (hadFocus) {
@@ -873,6 +1023,10 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
     for (const el of document.querySelectorAll("[data-checked]")) {
       el.textContent = `Checked ${ago(el.getAttribute("data-checked"))}`;
     }
+    for (const el of document.querySelectorAll("[data-machine]")) {
+      const m = state.machines.get(el.getAttribute("data-machine"));
+      if (m) el.textContent = machineMeta(m);
+    }
   }
 
   // ---------- boot ----------
@@ -889,7 +1043,7 @@ select.btn.menu option { background: var(--surface); color: var(--text); }
       }
     }
     try {
-      await loadDashboard();
+      await load();
     } catch (e) {
       if (e.status !== 401) {
         root.replaceChildren(h("p", { class: "note bad", text: `Couldn't load the dashboard: ${e.message}` }));

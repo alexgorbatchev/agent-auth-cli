@@ -5,9 +5,9 @@ pub use command::{command, help_options};
 
 use crate::{
     dashboard::{
-        AuthMode, BoundDashboard, DashboardSettings, ServeOptions,
-        api::{DashboardStatusReport, DashboardUrlReport},
-        runtime,
+        AuthMode, BoundDashboard, BoundHub, DashboardSettings, HubLink, HubOptions, ServeOptions,
+        api::{DashboardStatusReport, DashboardUrlReport, EnrollReport},
+        hub, machines, probe, runtime,
     },
     error::{AuthError, Result},
     protocol::{
@@ -446,10 +446,20 @@ async fn execute_inner(
                     (AuthMode::Token, Some(path)) => Some(runtime::load_or_create_token(path)?),
                     _ => None,
                 };
+                let hub = match (
+                    leaf.get_one::<url::Url>("hub"),
+                    leaf.get_one::<PathBuf>("hub-token-file"),
+                ) {
+                    (Some(url), Some(path)) => {
+                        Some(HubLink::new(url, machines::read_token(path)?)?)
+                    }
+                    _ => None,
+                };
                 let opts = ServeOptions {
                     listen,
                     public_url: leaf.get_one::<url::Url>("public-url").cloned(),
                     token,
+                    hub,
                     settings: DashboardSettings {
                         auth,
                         runtime_dir,
@@ -473,6 +483,67 @@ async fn execute_inner(
                         }
                     })
                     .await?;
+                Ok(0)
+            }
+            Some(("hub", leaf)) => {
+                let listen = *leaf.get_one::<SocketAddr>("listen").unwrap();
+                let auth = AuthMode::from_str(leaf.get_one::<String>("auth").unwrap())
+                    .map_err(AuthError::Usage)?;
+                let user_header = leaf
+                    .get_one::<axum::http::HeaderName>("trusted-user-header")
+                    .cloned();
+                hub::validate_hub_auth(auth, &listen, user_header.as_ref())?;
+                let machines =
+                    machines::load_machines(leaf.get_one::<PathBuf>("machines").unwrap())?;
+                let token = match (auth, leaf.get_one::<PathBuf>("token-file")) {
+                    (AuthMode::Token, Some(path)) => Some(runtime::load_or_create_token(path)?),
+                    _ => None,
+                };
+                let opts = HubOptions {
+                    listen,
+                    connect_listen: *leaf.get_one::<SocketAddr>("connect-listen").unwrap(),
+                    public_url: leaf.get_one::<url::Url>("public-url").cloned(),
+                    auth,
+                    token,
+                    user_header,
+                    machines,
+                };
+                let mut sigterm = tokio::signal::unix::signal(SignalKind::terminate())?;
+                let bound = BoundHub::bind(opts).await?;
+                render::render_hub_status(output, bound.report(), format, home_ref)?;
+                output.flush()?;
+                bound
+                    .run(async move {
+                        tokio::select! {
+                            _ = tokio::signal::ctrl_c() => {}
+                            _ = sigterm.recv() => {}
+                        }
+                    })
+                    .await?;
+                Ok(0)
+            }
+            Some(("enroll", leaf)) => {
+                let name = leaf.get_one::<String>("name").unwrap();
+                let path = leaf.get_one::<PathBuf>("token-file").unwrap();
+                let token = runtime::load_or_create_token(path)?;
+                let entry = machines::MachineEntry {
+                    name: name.clone(),
+                    token_sha256: machines::hash_token(&token),
+                };
+                let report = EnrollReport {
+                    schema_version: SCHEMA_VERSION,
+                    name: name.clone(),
+                    token_file: path.display().to_string(),
+                    machines_line: entry.line(),
+                };
+                render::render_enroll(output, &report, format, home_ref)?;
+                Ok(0)
+            }
+            Some(("probe", leaf)) => {
+                let url = leaf.get_one::<url::Url>("url").unwrap();
+                let secs = *leaf.get_one::<u64>("timeout").unwrap();
+                let status = probe::probe(url, Duration::from_secs(secs)).await?;
+                render::render_probe(output, url.as_str(), status, format, home_ref)?;
                 Ok(0)
             }
             Some(("status", _)) => {

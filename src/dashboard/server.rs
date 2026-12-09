@@ -1,13 +1,12 @@
-//! HTTP layer: routing, access-token cookie, origin checks, and the SSE event stream.
+//! HTTP layer of a machine's dashboard: routing, the SSE event stream, and the optional hub link.
 //!
 //! Request bodies are parsed in place and never logged or persisted.
 
 use crate::{
     dashboard::{
-        api::{
-            AccessRequest, ApiError, DashboardInfo, DashboardReport, LoginRequest,
-            ProviderCardList, SubmitRequest,
-        },
+        api::{DashboardInfo, DashboardReport, LoginRequest, ProviderCardList, SubmitRequest},
+        http::{self, Gate, PageMode},
+        link::{self, HubLink},
         runtime::{self, AuthMode, DashboardStateFile, InstanceLock, StateFileGuard},
         state::{Dashboard, DashboardSettings},
     },
@@ -18,47 +17,20 @@ use crate::{
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{Path, Request, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    middleware::{self, Next},
+    extract::{FromRef, Path, State},
+    http::StatusCode,
+    middleware,
     response::{
-        Html, IntoResponse, Response,
+        IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
     routing::{get, post},
 };
-use serde::de::DeserializeOwned;
 use std::{convert::Infallible, future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::broadcast::error::RecvError};
 use url::Url;
 
-const INDEX_HTML: &str = include_str!("ui/index.html");
-/// Maple Mono 7.9 (SIL Open Font License 1.1, see `ui/fonts/LICENSE.txt`), one file per weight.
-/// The version is part of each name so the immutable cache never serves a stale font.
-const FONTS: &[(&str, &[u8])] = &[
-    (
-        "maple-mono-7.9-400.woff2",
-        include_bytes!("ui/fonts/maple-mono-7.9-400.woff2"),
-    ),
-    (
-        "maple-mono-7.9-500.woff2",
-        include_bytes!("ui/fonts/maple-mono-7.9-500.woff2"),
-    ),
-    (
-        "maple-mono-7.9-600.woff2",
-        include_bytes!("ui/fonts/maple-mono-7.9-600.woff2"),
-    ),
-    (
-        "maple-mono-7.9-700.woff2",
-        include_bytes!("ui/fonts/maple-mono-7.9-700.woff2"),
-    ),
-];
-const FONT_LICENSE: &str = include_str!("ui/fonts/LICENSE.txt");
-const COOKIE_NAME: &str = "agent_auth_dashboard";
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
-const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
-    style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'; \
-    base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Options for `agent-auth dashboard serve`.
 #[derive(Clone, Debug)]
@@ -66,21 +38,27 @@ pub struct ServeOptions {
     pub listen: SocketAddr,
     pub public_url: Option<Url>,
     pub token: Option<String>,
+    pub hub: Option<HubLink>,
     pub settings: DashboardSettings,
 }
 
 #[derive(Clone)]
-struct AppState {
-    dashboard: Arc<Dashboard>,
-    token: Option<String>,
-    allowed_origins: Vec<String>,
-    secure_cookie: bool,
+pub(crate) struct AppState {
+    pub(crate) dashboard: Arc<Dashboard>,
+    gate: Gate,
+}
+
+impl FromRef<AppState> for Gate {
+    fn from_ref(app: &AppState) -> Gate {
+        app.gate.clone()
+    }
 }
 
 /// A dashboard that owns its runtime lock, state file, and bound listener but is not serving yet.
 pub struct BoundDashboard {
     listener: TcpListener,
     app: AppState,
+    hub: Option<HubLink>,
     state: DashboardStateFile,
     _state_guard: StateFileGuard,
     _lock: InstanceLock,
@@ -116,17 +94,21 @@ impl BoundDashboard {
             auth: dashboard.auth(),
             started_at: dashboard.started_at().to_owned(),
             token: token.clone(),
+            hub_url: opts.hub.as_ref().map(|h| h.base_url().to_owned()),
         };
         runtime::write_state(&runtime_dir, &state)?;
         let state_guard = StateFileGuard::new(&runtime_dir);
+        let gate = Gate::new(
+            PageMode::Machine,
+            token,
+            allowed_origins,
+            opts.public_url.is_some_and(|u| u.scheme() == "https"),
+            None,
+        );
         Ok(Self {
             listener,
-            app: AppState {
-                dashboard,
-                token,
-                allowed_origins,
-                secure_cookie: opts.public_url.is_some_and(|u| u.scheme() == "https"),
-            },
+            app: AppState { dashboard, gate },
+            hub: opts.hub,
             state,
             _state_guard: state_guard,
             _lock: lock,
@@ -144,6 +126,15 @@ impl BoundDashboard {
     {
         let dashboard = Arc::clone(&self.app.dashboard);
         dashboard.start();
+        let hub_task = self.hub.map(|hub| {
+            let api = link_router(self.app.clone());
+            tokio::spawn(link::run(
+                hub,
+                Arc::clone(&dashboard),
+                api,
+                dashboard.shutdown_signal(),
+            ))
+        });
         let router = router(self.app);
         let stopper = Arc::clone(&dashboard);
         let served = axum::serve(self.listener, router)
@@ -152,19 +143,18 @@ impl BoundDashboard {
                 stopper.signal_shutdown();
             })
             .await;
+        dashboard.signal_shutdown();
+        if let Some(task) = hub_task {
+            let _ = task.await;
+        }
         dashboard.stop().await;
         served.map_err(AuthError::Io)
     }
 }
 
-fn router(app: AppState) -> Router {
+/// Requests that act on providers and sessions. The hub link runs these on behalf of the hub.
+fn action_routes() -> Router<AppState> {
     Router::new()
-        .route("/", get(index))
-        .route("/fonts/LICENSE.txt", get(font_license))
-        .route("/fonts/{name}", get(font))
-        .route("/api/access", post(access))
-        .route("/api/dashboard", get(dashboard_report))
-        .route("/api/events", get(events))
         .route("/api/check", post(check_all))
         .route("/api/providers/{id}/check", post(check))
         .route("/api/providers/{id}/login", post(login))
@@ -172,142 +162,24 @@ fn router(app: AppState) -> Router {
         .route("/api/sessions/{id}/submit", post(submit))
         .route("/api/sessions/{id}/cancel", post(cancel))
         .route("/api/sessions/{id}/dismiss", post(dismiss))
-        .fallback(fallback)
-        .layer(middleware::from_fn_with_state(app.clone(), guard))
+}
+
+fn router(app: AppState) -> Router {
+    http::page_routes()
+        .route("/api/dashboard", get(dashboard_report))
+        .route("/api/events", get(events))
+        .merge(action_routes())
+        .fallback(http::fallback)
+        .layer(middleware::from_fn_with_state(
+            app.gate.clone(),
+            http::guard,
+        ))
         .with_state(app)
 }
 
-/// Enforce JSON + same-origin on every POST and the access cookie on every API call.
-async fn guard(State(app): State<AppState>, req: Request, next: Next) -> Response {
-    if req.method() == Method::POST && !post_allowed(req.headers(), &app.allowed_origins) {
-        return ApiError::forbidden_origin().into_response();
-    }
-    let path = req.uri().path();
-    if path.starts_with("/api/") && path != "/api/access" && !authorized(&app, req.headers()) {
-        return ApiError::unauthorized().into_response();
-    }
-    next.run(req).await
-}
-
-fn post_allowed(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
-    let json = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
-    let origin_ok = match headers.get(header::ORIGIN) {
-        None => true,
-        Some(origin) => origin
-            .to_str()
-            .is_ok_and(|o| allowed_origins.iter().any(|a| a == o)),
-    };
-    json && origin_ok
-}
-
-fn authorized(app: &AppState, headers: &HeaderMap) -> bool {
-    let Some(token) = &app.token else {
-        return true;
-    };
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .any(|(name, value)| name == COOKIE_NAME && constant_time_eq(value, token))
-}
-
-fn constant_time_eq(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
-}
-
-fn parse_body<T: DeserializeOwned>(body: &Bytes) -> std::result::Result<T, ApiError> {
-    let raw: &[u8] = if body.iter().all(u8::is_ascii_whitespace) {
-        b"{}"
-    } else {
-        body
-    };
-    serde_json::from_slice(raw).map_err(|err| {
-        // serde_json messages can quote submitted values, so report only the position.
-        ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_input",
-            format!(
-                "invalid JSON request body at line {} column {}",
-                err.line(),
-                err.column()
-            ),
-        )
-    })
-}
-
-async fn index() -> impl IntoResponse {
-    (
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        Html(INDEX_HTML),
-    )
-}
-
-async fn font(Path(name): Path<String>) -> Response {
-    match FONTS.iter().find(|(file, _)| *file == name) {
-        Some((_, bytes)) => (
-            [
-                (header::CONTENT_TYPE, "font/woff2"),
-                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
-                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            ],
-            *bytes,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-async fn font_license() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        FONT_LICENSE,
-    )
-}
-
-async fn fallback(req: Request) -> Response {
-    if req.uri().path().starts_with("/api/") {
-        ApiError::not_found().into_response()
-    } else {
-        StatusCode::NOT_FOUND.into_response()
-    }
-}
-
-async fn access(State(app): State<AppState>, body: Bytes) -> Response {
-    let Some(token) = &app.token else {
-        return StatusCode::NO_CONTENT.into_response();
-    };
-    let request: AccessRequest = match parse_body(&body) {
-        Ok(r) => r,
-        Err(err) => return err.into_response(),
-    };
-    if !constant_time_eq(request.token.trim(), token) {
-        return ApiError::unauthorized().into_response();
-    }
-    let secure = if app.secure_cookie { "; Secure" } else { "" };
-    let cookie = format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict{secure}");
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    if let Ok(value) = HeaderValue::from_str(&cookie) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
-    }
-    response
+/// The action routes alone, without the browser guard, for requests the hub forwards.
+fn link_router(app: AppState) -> Router {
+    action_routes().fallback(http::fallback).with_state(app)
 }
 
 async fn dashboard_report(State(app): State<AppState>) -> Json<DashboardReport> {
@@ -378,7 +250,7 @@ async fn logout(State(app): State<AppState>, Path(id): Path<String>) -> Response
 }
 
 async fn login(State(app): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
-    let request: LoginRequest = match parse_body(&body) {
+    let request: LoginRequest = match http::parse_body(&body) {
         Ok(r) => r,
         Err(err) => return err.into_response(),
     };
@@ -389,7 +261,7 @@ async fn login(State(app): State<AppState>, Path(id): Path<String>, body: Bytes)
 }
 
 async fn submit(State(app): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
-    let request: SubmitRequest = match parse_body(&body) {
+    let request: SubmitRequest = match http::parse_body(&body) {
         Ok(r) => r,
         Err(err) => return err.into_response(),
     };
@@ -410,44 +282,5 @@ async fn dismiss(State(app): State<AppState>, Path(id): Path<String>) -> Respons
     match app.dashboard.dismiss(&id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => err.into_response(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn post_guard_requires_json_and_known_origin() {
-        let allowed = vec!["http://127.0.0.1:7878".to_owned()];
-        let mut headers = HeaderMap::new();
-        assert!(!post_allowed(&headers, &allowed));
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("Application/JSON; charset=utf-8"),
-        );
-        assert!(post_allowed(&headers, &allowed));
-        headers.insert(header::ORIGIN, HeaderValue::from_static("http://evil.test"));
-        assert!(!post_allowed(&headers, &allowed));
-        headers.insert(
-            header::ORIGIN,
-            HeaderValue::from_static("http://127.0.0.1:7878"),
-        );
-        assert!(post_allowed(&headers, &allowed));
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
-        assert!(!post_allowed(&headers, &allowed));
-    }
-
-    #[test]
-    fn token_comparison_and_body_parsing() {
-        assert!(constant_time_eq("abc", "abc"));
-        assert!(!constant_time_eq("abc", "abd"));
-        assert!(!constant_time_eq("abc", "ab"));
-        let empty: LoginRequest = parse_body(&Bytes::from_static(b"  ")).unwrap();
-        assert_eq!(empty.method, "auto");
-        let err = parse_body::<SubmitRequest>(&Bytes::from_static(b"{\"input\":[\"secret\"]}"))
-            .unwrap_err();
-        assert_eq!(err.status, StatusCode::BAD_REQUEST);
-        assert!(!err.body.error.message.contains("secret"));
     }
 }

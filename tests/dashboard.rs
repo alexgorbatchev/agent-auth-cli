@@ -1,6 +1,10 @@
 use agent_auth_cli::{
     cli::{self, Environment},
-    dashboard::{AuthMode, BoundDashboard, DashboardSettings, ServeOptions, runtime},
+    dashboard::{
+        AuthMode, BoundDashboard, BoundHub, DashboardSettings, HubLink, HubOptions, ServeOptions,
+        machines::{self, MachineEntry},
+        runtime,
+    },
     protocol::SCHEMA_VERSION,
     session::{client, store},
 };
@@ -153,10 +157,15 @@ impl Fixture {
     }
 
     async fn start(&self, auth: AuthMode) -> Server {
+        self.start_linked(auth, None).await
+    }
+
+    async fn start_linked(&self, auth: AuthMode, hub: Option<HubLink>) -> Server {
         let bound = BoundDashboard::bind(ServeOptions {
             listen: "127.0.0.1:0".parse().unwrap(),
             public_url: Some("https://dash.example.test/".parse().unwrap()),
             token: None,
+            hub,
             settings: DashboardSettings {
                 auth,
                 runtime_dir: self.rt.clone(),
@@ -826,6 +835,7 @@ async fn auth_none_allows_every_request_on_loopback() {
         listen: "127.0.0.1:0".parse().unwrap(),
         public_url: None,
         token: None,
+        hub: None,
         settings: DashboardSettings {
             auth: AuthMode::Token,
             runtime_dir: fx.rt.clone(),
@@ -1020,6 +1030,7 @@ async fn status_and_url_render_in_every_mode() {
             auth: AuthMode::Token,
             started_at: "2026-01-01T00:00:00Z".into(),
             token: Some("secret-token".into()),
+            hub_url: None,
         },
     )
     .unwrap();
@@ -1058,4 +1069,628 @@ async fn status_and_url_render_in_every_mode() {
     .await
     .unwrap();
     assert_eq!(String::from_utf8(out).unwrap(), "status:stopped\n");
+}
+
+// ---------- hub ----------
+
+const MACHINE_TOKEN: &str = "machine-token-0123456789abcdef";
+
+fn enrolled(name: &str, token: &str) -> MachineEntry {
+    MachineEntry {
+        name: name.into(),
+        token_sha256: machines::hash_token(token),
+    }
+}
+
+struct Hub {
+    server: Server,
+    connect: String,
+}
+
+async fn start_hub(
+    entries: Vec<MachineEntry>,
+    auth: AuthMode,
+    user_header: Option<&'static str>,
+) -> Hub {
+    let bound = BoundHub::bind(HubOptions {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        connect_listen: "127.0.0.1:0".parse().unwrap(),
+        public_url: Some("https://hub.example.test/".parse().unwrap()),
+        auth,
+        token: None,
+        user_header: user_header.map(axum::http::HeaderName::from_static),
+        machines: entries,
+    })
+    .await
+    .unwrap();
+    let report = bound.report().clone();
+    assert_eq!(report.status, "running");
+    let token = report.url.split_once("#token=").map(|(_, t)| t.to_owned());
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(bound.run(async move {
+        let _ = rx.await;
+    }));
+    Hub {
+        server: Server {
+            base: format!("http://{}", report.listen),
+            token,
+            cookie: None,
+            http: Client::new(),
+            stop: Some(tx),
+            handle,
+        },
+        connect: format!("http://{}", report.connect_listen),
+    }
+}
+
+fn link(hub: &Hub, token: &str) -> HubLink {
+    HubLink::new(&hub.connect.parse().unwrap(), token.into()).unwrap()
+}
+
+async fn machine_view(hub: &Server, name: &str) -> Value {
+    let (status, body) = hub.get("/api/hub").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == name)
+        .cloned()
+        .unwrap()
+}
+
+async fn wait_machine<F: Fn(&Value) -> bool>(hub: &Server, name: &str, pred: F) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let view = machine_view(hub, name).await;
+        if pred(&view) {
+            return view;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for machine: {view}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn provider<'a>(view: &'a Value, id: &str) -> &'a Value {
+    view["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["descriptor"]["id"] == id)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn hub_shows_machines_and_runs_sign_ins_on_them() {
+    let fx = Fixture::new();
+    let mut hub = start_hub(
+        vec![
+            enrolled("build-box", MACHINE_TOKEN),
+            enrolled("laptop", "laptop-token-0123456789"),
+        ],
+        AuthMode::Token,
+        None,
+    )
+    .await;
+    let (status, body) = hub.server.get("/api/hub").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    hub.server.sign_in().await;
+    let page = hub
+        .server
+        .http
+        .get(format!("{}/", hub.server.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains(r#"<body data-mode="hub">"#));
+
+    let waiting = machine_view(&hub.server, "build-box").await;
+    assert_eq!(waiting["state"], "waiting");
+    assert!(waiting["providers"].as_array().unwrap().is_empty());
+
+    let machine = fx
+        .start_linked(AuthMode::Token, Some(link(&hub, MACHINE_TOKEN)))
+        .await;
+    let online = wait_machine(&hub.server, "build-box", |m| {
+        m["state"] == "online"
+            && m["providers"]
+                .as_array()
+                .is_some_and(|p| p.len() == 3 && p.iter().all(idle_check))
+    })
+    .await;
+    assert_eq!(online["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        provider(&online, "claude")["check"]["report"]["status"],
+        "unauthenticated"
+    );
+
+    let (status, body) = hub.server.post("/api/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body["machines"], json!(["build-box"]));
+    let (status, body) = hub
+        .server
+        .post("/api/machines/build-box/check", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["providers"].as_array().unwrap().len(), 3);
+
+    let (status, snap) = hub
+        .server
+        .post("/api/machines/build-box/providers/claude/login", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{snap}");
+    assert_eq!(snap["status"], "awaiting_input");
+    let sid = snap["session_id"].as_str().unwrap().to_owned();
+    wait_machine(&hub.server, "build-box", |m| {
+        provider(m, "claude")["session"]["session_id"] == sid.as_str()
+    })
+    .await;
+    let (status, accepted) = hub
+        .server
+        .post(
+            &format!("/api/machines/build-box/sessions/{sid}/submit"),
+            json!({ "input": GOOD_CODE }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    let signed_in = wait_machine(&hub.server, "build-box", |m| {
+        provider(m, "claude")["check"]["report"]["status"] == "authenticated"
+    })
+    .await;
+    assert_eq!(
+        provider(&signed_in, "claude")["check"]["report"]["account"]["email"],
+        "claude@example.com"
+    );
+    let (status, _) = hub
+        .server
+        .post(
+            &format!("/api/machines/build-box/sessions/{sid}/dismiss"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Errors from the machine pass through unchanged.
+    let (status, body) = hub
+        .server
+        .post("/api/machines/build-box/providers/nope/check", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "unsupported_provider");
+    let (status, body) = hub
+        .server
+        .post("/api/machines/build-box/dashboard", json!({}))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "machines run only action routes"
+    );
+    assert_eq!(body["error"]["code"], "not_found");
+    let (status, body) = hub
+        .server
+        .post("/api/machines/build-box/providers/claude/login", json!("x"))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, body) = hub
+        .server
+        .post("/api/machines/laptop/check", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "machine_offline");
+    let (status, body) = hub
+        .server
+        .post("/api/machines/ghost/check", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "machine_not_found");
+
+    // A machine that stops shows as offline with its last cards, and refuses actions.
+    fx.reap_sessions().await;
+    machine.stop().await;
+    let offline = wait_machine(&hub.server, "build-box", |m| m["state"] == "offline").await;
+    assert_eq!(offline["providers"].as_array().unwrap().len(), 3);
+    let (status, body) = hub
+        .server
+        .post("/api/machines/build-box/check", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    hub.server.stop().await;
+}
+
+#[tokio::test]
+async fn hub_refuses_unknown_tokens_and_keeps_machine_routes_apart() {
+    let fx = Fixture::new();
+    let hub = start_hub(
+        vec![enrolled("build-box", MACHINE_TOKEN)],
+        AuthMode::None,
+        Some("x-forwarded-user"),
+    )
+    .await;
+    let http = Client::new();
+    let base = &hub.server.base;
+
+    // Without the proxy's header nothing is served, not even the page.
+    let resp = http.get(format!("{base}/")).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "dashboard_untrusted_request");
+    let resp = http
+        .get(format!("{base}/api/hub"))
+        .header("x-forwarded-user", "dana")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // The connector listener serves the machine connection and a health check, nothing else.
+    let connect = &hub.connect;
+    let resp = http.get(format!("{connect}/health")).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    for path in ["/", "/api/hub", "/api/machines/build-box/check"] {
+        let resp = http.get(format!("{connect}{path}")).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+
+    // A machine with a wrong token never appears; its own dashboard keeps working.
+    let machine = fx
+        .start_linked(AuthMode::Token, Some(link(&hub, "wrong-token-0123456789")))
+        .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let view = machine_view_with(&http, base, "build-box").await;
+    assert_eq!(view["state"], "waiting");
+    machine.stop().await;
+    hub.server.stop().await;
+}
+
+async fn machine_view_with(http: &Client, base: &str, name: &str) -> Value {
+    let body: Value = http
+        .get(format!("{base}/api/hub"))
+        .header("x-forwarded-user", "dana")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    body["machines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == name)
+        .cloned()
+        .unwrap()
+}
+
+/// Speak the machine side of the link by hand to cover replies the real dashboard never sends.
+#[tokio::test]
+async fn hub_link_protocol_edges() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let hub = start_hub(
+        vec![enrolled("build-box", MACHINE_TOKEN)],
+        AuthMode::None,
+        None,
+    )
+    .await;
+    let ws_url = format!("{}/connect", hub.connect.replace("http://", "ws://"));
+    let dial = |token: Option<&str>| {
+        let mut req = ws_url.as_str().into_client_request().unwrap();
+        if let Some(token) = token {
+            req.headers_mut()
+                .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        }
+        tokio_tungstenite::connect_async(req)
+    };
+    let close_reason = |msg: Option<Result<Message, _>>| match msg {
+        Some(Ok(Message::Close(Some(frame)))) => frame.reason.to_string(),
+        other => panic!("expected a close frame, got {other:?}"),
+    };
+
+    match dial(None).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED)
+        }
+        other => panic!("expected 401, got {:?}", other.map(|_| ())),
+    }
+
+    let (mut ws, _) = dial(Some(MACHINE_TOKEN)).await.unwrap();
+    ws.send(Message::text(r#"{"type":"card"}"#)).await.unwrap();
+    assert_eq!(close_reason(ws.next().await), "expected hello");
+
+    let (mut ws, _) = dial(Some(MACHINE_TOKEN)).await.unwrap();
+    ws.send(Message::text(
+        r#"{"type":"hello","protocol":99,"version":"9.9.9","providers":[]}"#,
+    ))
+    .await
+    .unwrap();
+    assert!(close_reason(ws.next().await).contains("link protocol 1"));
+
+    // A real hello with one bad card: the hub keeps only cards with safe ids.
+    let card = |id: &str| {
+        json!({
+            "schema_version": SCHEMA_VERSION,
+            "descriptor": {
+                "id": id, "aliases": [], "binary": id, "available": true,
+                "default_method": "oauth", "supported_methods": ["oauth"], "supports_logout": true
+            },
+            "check": { "state": "idle", "checked_at": null, "report": null },
+            "session": null,
+            "logout": { "state": "idle", "error": null }
+        })
+    };
+    let hello = json!({
+        "type": "hello", "protocol": 1, "version": "0.0.1",
+        "providers": [card("codex"), card("Bad\"Id")]
+    });
+    let (mut first, _) = dial(Some(MACHINE_TOKEN)).await.unwrap();
+    first.send(Message::text(hello.to_string())).await.unwrap();
+    let welcome = first.next().await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(welcome.to_text().unwrap()).unwrap(),
+        json!({ "type": "welcome", "name": "build-box" })
+    );
+    let view = wait_machine(&hub.server, "build-box", |m| m["state"] == "online").await;
+    assert_eq!(view["providers"].as_array().unwrap().len(), 1);
+
+    first
+        .send(Message::text(
+            json!({ "type": "card", "card": card("claude") }).to_string(),
+        ))
+        .await
+        .unwrap();
+    first
+        .send(Message::text(
+            json!({ "type": "card", "card": card("No Good") }).to_string(),
+        ))
+        .await
+        .unwrap();
+    wait_machine(&hub.server, "build-box", |m| {
+        m["providers"].as_array().unwrap().len() == 2
+    })
+    .await;
+
+    // A forwarded request waits for the machine's reply and returns it verbatim.
+    let server = &hub.server;
+    let ask = server.post("/api/machines/build-box/providers/codex/check", json!({}));
+    let answer = async {
+        let request = loop {
+            let msg = first.next().await.unwrap().unwrap();
+            if let Ok(text) = msg.to_text() {
+                let value: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+                if value["type"] == "request" {
+                    break value;
+                }
+            }
+        };
+        assert_eq!(request["path"], "/api/providers/codex/check");
+        let reply =
+            json!({ "type": "reply", "id": request["id"], "status": 202, "body": {"ok": true} });
+        first.send(Message::text(reply.to_string())).await.unwrap();
+        let stray = json!({ "type": "reply", "id": 999_999, "status": 200, "body": null });
+        first.send(Message::text(stray.to_string())).await.unwrap();
+    };
+    let ((status, body), ()) = tokio::join!(ask, answer);
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(body, json!({ "ok": true }));
+
+    // A second connection for the same machine replaces the first.
+    let (mut second, _) = dial(Some(MACHINE_TOKEN)).await.unwrap();
+    second.send(Message::text(hello.to_string())).await.unwrap();
+    assert!(second.next().await.unwrap().unwrap().is_text());
+    let replaced = loop {
+        match first.next().await {
+            Some(Ok(Message::Close(frame))) => break frame.unwrap().reason.to_string(),
+            Some(Ok(_)) => continue,
+            other => panic!("expected a close frame, got {other:?}"),
+        }
+    };
+    assert_eq!(replaced, "replaced by a newer connection");
+    let view = machine_view(&hub.server, "build-box").await;
+    assert_eq!(
+        view["state"], "online",
+        "the old connection must not mark it offline"
+    );
+
+    // Stopping the hub closes machine connections.
+    hub.server.stop().await;
+    let mut closed = false;
+    while let Some(msg) = second.next().await {
+        if matches!(msg, Ok(Message::Close(_)) | Err(_)) {
+            closed = true;
+            break;
+        }
+    }
+    assert!(closed);
+}
+
+#[test]
+fn enroll_hub_and_probe_commands() {
+    let fx = Fixture::new();
+    let token_file = fx.root.join("hub/token");
+    let out = run_cli(
+        &fx,
+        &[
+            "dashboard",
+            "enroll",
+            "build-box",
+            "--token-file",
+            token_file.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let token = fs::read_to_string(&token_file).unwrap();
+    assert_eq!(
+        report["machines_line"],
+        format!("build-box sha256:{}", machines::hash_token(&token))
+    );
+    let again = run_cli_as(
+        &fx,
+        "0",
+        &[
+            "dashboard",
+            "enroll",
+            "build-box",
+            "--token-file",
+            token_file.to_str().unwrap(),
+        ],
+    );
+    let text = String::from_utf8(again.stdout).unwrap();
+    assert!(
+        text.contains("Add this line to the hub's machines file"),
+        "{text}"
+    );
+    assert!(text.contains(report["machines_line"].as_str().unwrap()));
+    let bad = run_cli(
+        &fx,
+        &["dashboard", "enroll", "Bad Name", "--token-file", "x"],
+    );
+    assert_eq!(bad.status.code(), Some(2));
+
+    let machines_file = fx.root.join("machines");
+    fs::write(
+        &machines_file,
+        format!("{}\n", report["machines_line"].as_str().unwrap()),
+    )
+    .unwrap();
+    let refused = run_cli(
+        &fx,
+        &[
+            "dashboard",
+            "hub",
+            "--machines",
+            machines_file.to_str().unwrap(),
+            "--listen",
+            "0.0.0.0:0",
+            "--auth",
+            "none",
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--trusted-user-header"));
+    let empty = fx.root.join("empty");
+    fs::write(&empty, "# nobody yet\n").unwrap();
+    let none = run_cli(
+        &fx,
+        &[
+            "dashboard",
+            "hub",
+            "--machines",
+            empty.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:0",
+            "--connect-listen",
+            "127.0.0.1:0",
+        ],
+    );
+    assert_eq!(none.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&none.stderr).contains("lists no machines"));
+
+    let mut hub = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .args([
+            "dashboard",
+            "hub",
+            "--machines",
+            machines_file.to_str().unwrap(),
+        ])
+        .args(["--listen", "127.0.0.1:0", "--connect-listen", "127.0.0.1:0"])
+        .args(["--token-file", fx.root.join("page-token").to_str().unwrap()])
+        .env("AGENT", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(hub.stdout.take().unwrap()).lines();
+    let mut fields = BTreeMap::new();
+    for line in lines.by_ref().take(8) {
+        let line = line.unwrap();
+        if let Some((k, v)) = line.split_once(':') {
+            fields.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    assert_eq!(fields["status"], "running");
+    assert_eq!(fields["machines"], "build-box");
+    let page_token = fs::read_to_string(fx.root.join("page-token")).unwrap();
+    assert!(fields["url"].ends_with(&format!("#token={}", page_token.trim())));
+
+    let health = format!("http://{}/health", fields["connect_listen"]);
+    let probe = run_cli_as(&fx, "0", &["dashboard", "probe", &health]);
+    assert!(probe.status.success(), "{probe:?}");
+    assert!(String::from_utf8_lossy(&probe.stdout).contains("answered 200"));
+    let probe = run_cli(&fx, &["dashboard", "probe", &health, "--json"]);
+    let body: Value = serde_json::from_slice(&probe.stdout).unwrap();
+    assert_eq!(body["http_status"], 200);
+    let missing = format!("http://{}/nope", fields["connect_listen"]);
+    let probe = run_cli(&fx, &["dashboard", "probe", &missing]);
+    assert_eq!(probe.status.code(), Some(1));
+    assert!(terminate(&mut hub).success());
+
+    // `serve --hub` needs TLS off loopback and an existing token file.
+    let plain = run_cli(
+        &fx,
+        &[
+            "dashboard",
+            "serve",
+            "--hub",
+            "http://hub.example.test",
+            "--hub-token-file",
+            token_file.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(plain.status.code(), Some(2));
+    let no_file = run_cli(
+        &fx,
+        &[
+            "dashboard",
+            "serve",
+            "--hub",
+            "https://hub.example.test",
+            "--hub-token-file",
+            fx.root.join("nope").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(no_file.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&no_file.stderr).contains("dashboard enroll"));
+    let half = run_cli(
+        &fx,
+        &["dashboard", "serve", "--hub", "https://hub.example.test"],
+    );
+    assert_eq!(half.status.code(), Some(2));
+
+    let (mut child, report) = spawn_serve(
+        &fx,
+        &[
+            "--hub",
+            "https://hub.example.test",
+            "--hub-token-file",
+            token_file.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(report["hub"], "https://hub.example.test");
+    let status = run_cli_as(&fx, "0", &["dashboard", "status"]);
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("Hub:        https://hub.example.test")
+    );
+    let status = run_cli_as(&fx, "1", &["dashboard", "status"]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("hub:https://hub.example.test"));
+    assert!(terminate(&mut child).success());
+}
+
+fn run_cli_as(fx: &Fixture, agent: &str, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .env("AGENT", agent)
+        .args(["--runtime-dir", fx.rt.to_str().unwrap()])
+        .args(args)
+        .output()
+        .unwrap()
 }

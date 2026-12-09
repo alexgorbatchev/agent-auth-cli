@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-09 09:30
+last_modified: 2026-12-09 20:30
 status: current
 ---
 
@@ -21,7 +21,11 @@ status: current
 - `agent-auth session cancel <id>`: cancel an active session, terminate its child process group, and remove its socket and metadata.
 - `agent-auth dashboard`: web dashboard command group.
 - `agent-auth dashboard serve`: run the web dashboard in the foreground until `SIGINT` or `SIGTERM` (for launchd, systemd, or containers). Writes a `0600` state file (`dashboard.json`: pid, listen address, public URL, auth mode, start time, token) in the runtime directory and removes it on exit, prints the access URL once at startup, checks every provider once, and watches sessions in the runtime directory. A second instance on the same runtime directory exits `1` with `dashboard_already_running`. `--auth none` off a loopback `--listen` address exits `2` with `invalid_arguments`.
-- `agent-auth dashboard status`: report `running` or `stopped` with listen address, public URL, auth mode, pid, and start time. Never prints the token. Removes a stale state file whose pid is gone.
+  With `--hub <url> --hub-token-file <path>` it also keeps one outbound WebSocket to that hub's connector (`<url>/connect`, bearer token), reports every provider card, and runs the actions the hub forwards. It reconnects with backoff (1 s doubling to 60 s), pings every 30 seconds, and logs connection changes to stderr. `--hub` must be `https://` (or `http://` on a loopback host); a missing or empty token file exits `1` with `invalid_input`.
+- `agent-auth dashboard hub`: serve one page for every machine listed in `--machines`, in the foreground until `SIGINT` or `SIGTERM`. Runs no providers and writes no runtime files. Listens on two addresses: `--listen` for the page and its API, `--connect-listen` for machine connections (`GET /connect` and `GET /health` only). Prints the access URL once at startup. Logs connections, refused tokens, and each forwarded action (`[hub] <user>: <machine> POST <path>`, user from `--trusted-user-header` or `-`) to stderr; request bodies are never logged. An empty machines file exits `1` with `invalid_input`; `--auth none` on a non-loopback `--listen` without `--trusted-user-header` exits `2` with `invalid_arguments`.
+- `agent-auth dashboard enroll <name>`: create the machine's hub token in `--token-file` (`0600`, kept when it already exists) and print the line for the hub's machines file: `<name> sha256:<hex>`. Names are 1 to 63 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit.
+- `agent-auth dashboard probe <url>`: `GET` an `http://` address and exit `0` on a 2xx answer, for container health checks (`agent-auth dashboard probe http://127.0.0.1:7881/health`). Any other answer exits `1` (`protocol_error`, `timeout`, or `io_error`); an `https://` address exits `2`.
+- `agent-auth dashboard status`: report `running` or `stopped` with listen address, public URL, auth mode, pid, start time, and the hub URL when started with `--hub`. Never prints the token. Removes a stale state file whose pid is gone.
 - `agent-auth dashboard url`: print `<public-url or http://listen>/#token=<token>` (`<base>/` with `--auth none`). Exits `1` with `dashboard_not_running` when no dashboard is running.
 - `agent-auth completion`: shell completion command group.
 - `agent-auth completion script <shell>`: print a completion script for `<shell>` (`bash`, `zsh`, `fish`, or `powershell`).
@@ -71,7 +75,19 @@ status: current
 | `--home <dir>` | path | unset; inherits native home | `dashboard serve` | Provider home directory for every status check, sign-in, and sign-out the dashboard runs |
 | `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `dashboard serve` | Provider executable override for one provider (`codex`, `claude`, `agy`, or alias `antigravity`); repeat for each provider |
 
-`dashboard serve` prints one record at startup: `--json` gives `{"schema_version":1,"status":"running","listen","public_url","auth","pid","started_at","url"}`, and `dashboard status --json` gives the same fields without `url` (all `null` with `"status":"stopped"`). `dashboard url --json` gives `{"schema_version":1,"url"}`.
+| `--hub <url>` | value (https URL; http on loopback) | unset | `dashboard serve` | Hub connector address to connect to; requires `--hub-token-file` |
+| `--hub-token-file <path>` | path | unset | `dashboard serve` | This machine's hub token from `dashboard enroll`; requires `--hub` |
+| `--machines <path>` | path | required | `dashboard hub` | Machines file: one `<name> sha256:<hex>` line per machine, `#` comments; read at start |
+| `--listen <addr:port>` | value (socket address) | `127.0.0.1:7880` | `dashboard hub` | Address of the page and its API |
+| `--connect-listen <addr:port>` | value (socket address) | `127.0.0.1:7881` | `dashboard hub` | Address machines connect to; serves only `/connect` and `/health` |
+| `--public-url <url>` | value (http or https URL) | unset | `dashboard hub` | External base URL of the page for printed links and the allowed `Origin`; `https` marks the cookie `Secure` |
+| `--auth <mode>` | string | `token` | `dashboard hub` | `token` requires the page's access token; `none` off loopback also needs `--trusted-user-header` |
+| `--token-file <path>` | path | unset; fresh token per start | `dashboard hub` | Read the page's token from this file, creating it (`0600`) when missing |
+| `--trusted-user-header <name>` | value (header name) | unset | `dashboard hub` | Refuse every page request (`403 dashboard_untrusted_request`) that lacks this non-empty header, which the authenticating proxy in front of the page sets; its value names the user in logs |
+| `--token-file <path>` | path | required | `dashboard enroll` | Where the machine keeps its hub token, created (`0600`) when missing |
+| `--timeout <sec>` | uint64 | `5` | `dashboard probe` | Request timeout in seconds |
+
+`dashboard serve` prints one record at startup: `--json` gives `{"schema_version":1,"status":"running","listen","public_url","auth","pid","started_at","hub"?,"url"}`, and `dashboard status --json` gives the same fields without `url` (all `null` with `"status":"stopped"`; `hub` only when set). `dashboard url --json` gives `{"schema_version":1,"url"}`. `dashboard hub --json` prints `{"schema_version":1,"status":"running","pid","listen","connect_listen","public_url","auth","machines":[name...],"url"}`. `dashboard enroll --json` prints `{"schema_version":1,"name","token_file","machines_line"}`. `dashboard probe --json` prints `{"schema_version":1,"url","http_status"}`.
 
 ## Dashboard API
 
@@ -94,7 +110,18 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `GET /api/events`: Server-Sent Events; each change emits `event: provider` with `data: ProviderCard` (check start/finish, session transitions from any client, logout start/finish) and a `: keepalive` comment every 15 seconds. Clients refetch `GET /api/dashboard` on (re)connect.
 - Provider ids accept aliases (`antigravity` → `agy`); responses use the canonical id. Automatic checks run only once at start, after a sign-in reaches `authenticated`, and after a logout finishes.
 
-Dashboard error codes and HTTP statuses: `dashboard_unauthorized` (401), `dashboard_forbidden_origin` (403), `not_found` (404, unknown API path), `unsupported_provider` and `session_not_found` (404), `invalid_input` and `unsupported_method` (400), `session_active`, `unsupported_operation`, and `callback_port_in_use` (409), `session_expired` (410), `provider_not_found` (422), `timeout` (504), `io_error` (500), other provider failures (502). CLI-only codes: `dashboard_already_running` and `dashboard_not_running` (exit `1`), `invalid_arguments` (exit `2`).
+## Hub API
+
+The hub page uses the same `GET /`, fonts, `POST /api/access`, cookie, and `POST` rules as a machine's dashboard; with `--trusted-user-header` every request on `--listen` also needs that header.
+
+- `GET /api/hub`: `{"schema_version":1,"hub":{"version","auth","started_at"},"machines":[MachineView...]}` in machines-file order.
+- `MachineView`: `{"name","state":"waiting"|"online"|"offline","since":RFC3339|null,"version":string|null,"providers":[ProviderCard...]}`. `waiting` means not connected since the hub started; `offline` keeps the last cards the machine reported. `since` is when it connected (online) or disconnected (offline).
+- `GET /api/events`: Server-Sent Events; each change emits `event: machine` with `data: MachineView`, plus a `: keepalive` comment every 15 seconds. Clients refetch `GET /api/hub` on (re)connect.
+- `POST /api/check` `{}`: `202 {"schema_version":1,"machines":[name...]}`; forwards a check of every provider to each connected machine. Cards arrive as events.
+- `POST /api/machines/{name}/<path>`: forwards `POST /api/<path>` (any machine action route above: `check`, `providers/{id}/check|login|logout`, `sessions/{id}/submit|cancel|dismiss`) to that machine and returns its status and body unchanged. Errors: `404 machine_not_found` (not in the machines file), `503 machine_offline` (not connected), `504 machine_timeout` (no answer within 45 seconds), `404 not_found` for paths that are not action routes.
+- Machine connection (`GET /connect` on `--connect-listen`): a WebSocket upgrade with `Authorization: Bearer <machine token>`; an unknown token gets `401`. Frames are JSON text, at most 1 MiB. The machine sends `{"type":"hello","protocol":1,"version","providers":[ProviderCard...]}` first, then `{"type":"card","card"}` on every change and `{"type":"reply","id","status","body"}` for each request. The hub sends `{"type":"welcome","name"}` and `{"type":"request","id","method":"POST","path","body"}`. A different `protocol` is closed with a reason; a newer connection for the same machine replaces the older one; either side drops a connection silent for 75 seconds. Cards with provider ids outside `[a-z0-9_-]` are ignored.
+
+Dashboard error codes and HTTP statuses: `dashboard_unauthorized` (401), `dashboard_forbidden_origin` and `dashboard_untrusted_request` (403), `machine_not_found` (404), `machine_offline` (503), `machine_timeout` (504), `not_found` (404, unknown API path), `unsupported_provider` and `session_not_found` (404), `invalid_input` and `unsupported_method` (400), `session_active`, `unsupported_operation`, and `callback_port_in_use` (409), `session_expired` (410), `provider_not_found` (422), `timeout` (504), `io_error` (500), other provider failures (502). CLI-only codes: `dashboard_already_running` and `dashboard_not_running` (exit `1`), `invalid_arguments` (exit `2`).
 
 ## Completion flags
 

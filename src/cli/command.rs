@@ -10,6 +10,11 @@ fn parse_public_url(value: &str) -> Result<url::Url, String> {
     Ok(url)
 }
 
+fn parse_header_name(value: &str) -> Result<axum::http::HeaderName, String> {
+    axum::http::HeaderName::from_bytes(value.trim().as_bytes())
+        .map_err(|_| format!("invalid header name {value:?}"))
+}
+
 pub fn help_options() -> HelpOptions {
     HelpOptions {
         disable_completion: true,
@@ -306,6 +311,119 @@ pub fn command(mode: Mode) -> Command {
                                 .action(ArgAction::Append)
                                 .value_parser(crate::dashboard::runtime::parse_provider_bin)
                                 .help("Override one provider CLI executable path (repeatable)"),
+                        )
+                        .arg(
+                            Arg::new("hub")
+                                .long("hub")
+                                .value_name("url")
+                                .requires("hub-token-file")
+                                .value_parser(parse_public_url)
+                                .help("Connect to a hub's connector address (https://, or http:// on loopback)"),
+                        )
+                        .arg(
+                            Arg::new("hub-token-file")
+                                .long("hub-token-file")
+                                .value_name("path")
+                                .requires("hub")
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("This machine's hub token, created by `dashboard enroll`"),
+                        ),
+                )
+                .subcommand(
+                    Command::new("hub")
+                        .about("Serve one page for every enrolled machine until SIGINT or SIGTERM")
+                        .arg(
+                            Arg::new("machines")
+                                .long("machines")
+                                .value_name("path")
+                                .required(true)
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("File of `<name> sha256:<hex>` lines printed by `dashboard enroll`"),
+                        )
+                        .arg(
+                            Arg::new("listen")
+                                .long("listen")
+                                .value_name("addr:port")
+                                .default_value("127.0.0.1:7880")
+                                .value_parser(clap::value_parser!(SocketAddr))
+                                .help("Socket address for the page"),
+                        )
+                        .arg(
+                            Arg::new("connect-listen")
+                                .long("connect-listen")
+                                .value_name("addr:port")
+                                .default_value("127.0.0.1:7881")
+                                .value_parser(clap::value_parser!(SocketAddr))
+                                .help("Socket address machines connect to"),
+                        )
+                        .arg(
+                            Arg::new("public-url")
+                                .long("public-url")
+                                .value_name("url")
+                                .value_parser(parse_public_url)
+                                .help("External base URL of the page for printed links and the allowed Origin"),
+                        )
+                        .arg(
+                            Arg::new("auth")
+                                .long("auth")
+                                .value_name("mode")
+                                .default_value("token")
+                                .value_parser(["token", "none"])
+                                .help("Access control for the page; none off loopback needs --trusted-user-header"),
+                        )
+                        .arg(
+                            Arg::new("token-file")
+                                .long("token-file")
+                                .value_name("path")
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("Read the page's access token from this file, creating it (0600) when missing"),
+                        )
+                        .arg(
+                            Arg::new("trusted-user-header")
+                                .long("trusted-user-header")
+                                .value_name("name")
+                                .value_parser(parse_header_name)
+                                .help("Serve only requests carrying this header, set by the authenticating proxy"),
+                        ),
+                )
+                .subcommand(
+                    Command::new("enroll")
+                        .about("Create a machine's hub token and print the line for the hub's machines file")
+                        .arg(
+                            Arg::new("name")
+                                .value_name("name")
+                                .required(true)
+                                .value_parser(|v: &str| {
+                                    crate::dashboard::machines::validate_name(v).map(|()| v.to_owned())
+                                })
+                                .help("Machine name shown on the hub"),
+                        )
+                        .arg(
+                            Arg::new("token-file")
+                                .long("token-file")
+                                .value_name("path")
+                                .required(true)
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("Where this machine keeps its token, created (0600) when missing"),
+                        ),
+                )
+                .subcommand(
+                    Command::new("probe")
+                        .about("Exit 0 when a local dashboard or hub address answers, for health checks")
+                        .arg(
+                            Arg::new("url")
+                                .value_name("url")
+                                .required(true)
+                                .value_parser(parse_public_url)
+                                .help("http:// address to request, for example http://127.0.0.1:7881/health"),
+                        )
+                        .arg(
+                            Arg::new("timeout")
+                                .long("timeout")
+                                .value_name("sec")
+                                .default_value("5")
+                                .value_parser(clap::value_parser!(u64).range(1..))
+                                .help("Request timeout in seconds"),
                         ),
                 )
                 .subcommand(

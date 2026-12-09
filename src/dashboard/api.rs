@@ -82,6 +82,9 @@ pub struct DashboardStatusReport {
     pub auth: Option<AuthMode>,
     pub pid: Option<u32>,
     pub started_at: Option<String>,
+    /// Hub this dashboard connects to, when it was started with `--hub`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }
@@ -96,6 +99,7 @@ impl DashboardStatusReport {
             auth: None,
             pid: None,
             started_at: None,
+            hub: None,
             url: None,
         }
     }
@@ -109,9 +113,78 @@ impl DashboardStatusReport {
             auth: Some(state.auth),
             pid: Some(state.pid),
             started_at: Some(state.started_at.clone()),
+            hub: state.hub_url.clone(),
             url: None,
         }
     }
+}
+
+/// Whether an enrolled machine is connected to the hub.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineState {
+    /// Has not connected since the hub started.
+    Waiting,
+    Online,
+    Offline,
+}
+
+/// One machine on the hub page: its connection state and its last known provider cards.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MachineView {
+    pub name: String,
+    pub state: MachineState,
+    /// When the machine connected (online) or disconnected (offline).
+    pub since: Option<String>,
+    /// agent-auth version the machine reported.
+    pub version: Option<String>,
+    pub providers: Vec<ProviderCard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HubInfo {
+    pub version: String,
+    pub auth: AuthMode,
+    pub started_at: String,
+}
+
+/// `GET /api/hub`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HubReport {
+    pub schema_version: u32,
+    pub hub: HubInfo,
+    pub machines: Vec<MachineView>,
+}
+
+/// `POST /api/check` on the hub: the machines the check was sent to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HubCheckReport {
+    pub schema_version: u32,
+    pub machines: Vec<String>,
+}
+
+/// CLI output of `dashboard hub` once it is listening.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HubStatusReport {
+    pub schema_version: u32,
+    pub status: String,
+    pub pid: u32,
+    pub listen: String,
+    pub connect_listen: String,
+    pub public_url: Option<String>,
+    pub auth: AuthMode,
+    pub machines: Vec<String>,
+    pub url: String,
+}
+
+/// CLI output of `dashboard enroll`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EnrollReport {
+    pub schema_version: u32,
+    pub name: String,
+    pub token_file: String,
+    /// The line to add to the hub's machines file.
+    pub machines_line: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -199,6 +272,48 @@ impl ApiError {
             "dashboard_forbidden_origin",
             "POST requests need Content-Type: application/json and a same-origin Origin header",
         )
+    }
+
+    pub fn untrusted_request() -> Self {
+        let mut err = Self::new(
+            StatusCode::FORBIDDEN,
+            "dashboard_untrusted_request",
+            "this hub accepts only requests that arrive through its authenticating proxy",
+        );
+        err.body.error.hint =
+            Some("Open the hub through its public address so the proxy can sign you in.".into());
+        err
+    }
+
+    pub fn machine_not_found(name: &str) -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "machine_not_found",
+            format!("no machine named {name} is enrolled on this hub"),
+        )
+    }
+
+    pub fn machine_offline(name: &str) -> Self {
+        let mut err = Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "machine_offline",
+            format!("{name} is not connected to the hub"),
+        );
+        err.body.error.retryable = true;
+        err.body.error.hint = Some(format!(
+            "Start `agent-auth dashboard serve --hub ...` on {name}, or wait for it to reconnect."
+        ));
+        err
+    }
+
+    pub fn machine_timeout(name: &str) -> Self {
+        let mut err = Self::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "machine_timeout",
+            format!("{name} did not answer in time"),
+        );
+        err.body.error.retryable = true;
+        err
     }
 
     pub fn not_found() -> Self {

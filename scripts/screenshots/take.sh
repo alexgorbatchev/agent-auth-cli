@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Retake the README screenshots of the web dashboard.
+# Retake the README screenshots of the web dashboard and the hub.
 #
-# Runs `agent-auth dashboard serve` against the offline stand-in providers in this directory, in
-# an isolated temporary home and runtime directory, and captures pages with agent-browser.
+# Runs `agent-auth dashboard serve` (and `dashboard hub`) against the offline stand-in providers in
+# this directory, in isolated temporary homes and runtime directories, and captures pages with
+# agent-browser.
 # Requires: cargo, python3, curl, agent-browser.
 #
 # Usage: scripts/screenshots/take.sh [output-dir]   (default: docs/screenshots)
@@ -24,58 +25,96 @@ bin="$repo/target/debug/agent-auth"
 # A short path keeps the runtime directory's Unix socket paths under the platform limit.
 work="$(mktemp -d /tmp/agent-auth-shots-XXXXXX)"
 session="agent-auth-shots-$$"
-server_pid=""
+# "pid runtime-dir" per running server; the runtime directory is empty for the hub.
+servers=()
 
-stop_server() {
-  if [ -n "$server_pid" ]; then
+stop_one() {
+  local pid="$1" rt="$2"
+  if [ -n "$rt" ]; then
     # Cancel any sign-in the scenario started so its worker and provider child exit.
-    "$bin" --runtime-dir "$work/rt" --json session list 2>/dev/null \
+    "$bin" --runtime-dir "$rt" --json session list 2>/dev/null \
       | python3 -I -c 'import json,sys; [print(s["session_id"]) for s in json.load(sys.stdin)["sessions"]]' 2>/dev/null \
-      | while read -r sid; do "$bin" --runtime-dir "$work/rt" session cancel "$sid" >/dev/null 2>&1 || true; done
-    kill -TERM "$server_pid" 2>/dev/null || true
-    wait "$server_pid" 2>/dev/null || true
-    server_pid=""
+      | while read -r sid; do "$bin" --runtime-dir "$rt" session cancel "$sid" >/dev/null 2>&1 || true; done
   fi
+  kill -TERM "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+stop_servers() {
+  local entry
+  for entry in ${servers[@]+"${servers[@]}"}; do
+    stop_one ${entry% *} "$(printf '%s' "$entry" | cut -s -d' ' -f2)"
+  done
+  servers=()
 }
 cleanup() {
   agent-browser --session "$session" close >/dev/null 2>&1 || true
-  stop_server
+  stop_servers
   rm -rf "$work"
 }
 trap cleanup EXIT
 
 ab() { agent-browser --session "$session" "$@" >/dev/null; }
-
-# Start a fresh dashboard whose providers are in the state the setup function writes.
-start_dashboard() {
-  local setup="$1"
-  stop_server
-  rm -rf "$work/home" "$work/rt"
-  mkdir -p "$work/home/.codex" "$work/rt"
-  "$setup" "$work/home"
-  local port
-  port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-  AGENT= "$bin" --runtime-dir "$work/rt" dashboard serve --listen "127.0.0.1:$port" --home "$work/home" \
-    --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
-    --provider-bin "agy=$here/fake-agy" >"$work/serve.log" 2>&1 &
-  server_pid=$!
+free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+wait_http() {
+  local url="$1" pid="$2" log="$3"
   for _ in $(seq 1 80); do
-    curl -fs -o /dev/null "http://127.0.0.1:$port/" && break
-    kill -0 "$server_pid" 2>/dev/null || { cat "$work/serve.log" >&2; exit 1; }
+    curl -fs -o /dev/null "$url" && return 0
+    kill -0 "$pid" 2>/dev/null || { cat "$log" >&2; exit 1; }
     sleep 0.25
   done
-  dashboard_url="$(AGENT= "$bin" --runtime-dir "$work/rt" --json dashboard url \
-    | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("url") or d["dashboard"]["url"])')"
+  echo "timed out waiting for $url" >&2
+  exit 1
 }
 
-# Open the dashboard at the given size and colour scheme and wait for its startup checks.
+# Start a machine dashboard whose providers are in the state the setup function writes. Extra
+# arguments go to `dashboard serve`. Sets $dashboard_url and $last_pid.
+start_machine() {
+  local name="$1" setup="$2"
+  shift 2
+  local dir="$work/$name"
+  rm -rf "$dir"
+  mkdir -p "$dir/home/.codex" "$dir/rt"
+  "$setup" "$dir/home"
+  local port
+  port="$(free_port)"
+  AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --listen "127.0.0.1:$port" --home "$dir/home" \
+    --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
+    --provider-bin "agy=$here/fake-agy" "$@" >"$dir/serve.log" 2>&1 &
+  last_pid=$!
+  servers+=("$last_pid $dir/rt")
+  wait_http "http://127.0.0.1:$port/" "$last_pid" "$dir/serve.log"
+  dashboard_url="$(AGENT= "$bin" --runtime-dir "$dir/rt" --json dashboard url \
+    | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["url"])')"
+}
+
+# Start a hub for the named machines and enroll a token for each. Sets $hub_url and $connect_url.
+start_hub() {
+  local name machines="$work/machines"
+  : >"$machines"
+  for name in "$@"; do
+    AGENT=1 "$bin" dashboard enroll "$name" --token-file "$work/$name.token" \
+      | sed -n 's/^machines_line://p' >>"$machines"
+  done
+  local port connect
+  port="$(free_port)"
+  connect="$(free_port)"
+  AGENT=1 "$bin" dashboard hub --machines "$machines" --listen "127.0.0.1:$port" \
+    --connect-listen "127.0.0.1:$connect" >"$work/hub.log" 2>&1 &
+  local pid=$!
+  servers+=("$pid")
+  wait_http "http://127.0.0.1:$connect/health" "$pid" "$work/hub.log"
+  hub_url="$(sed -n 's/^url://p' "$work/hub.log")"
+  connect_url="http://127.0.0.1:$connect"
+}
+
+# Open a page at the given size and colour scheme and wait until `ready` holds.
 open_page() {
-  local scheme="$1" width="$2" height="$3"
+  local url="$1" scheme="$2" width="$3" height="$4" ready="$5"
   agent-browser --session "$session" close >/dev/null 2>&1 || true
   ab --color-scheme "$scheme" open "about:blank"
   ab set viewport "$width" "$height"
-  ab open "$dashboard_url"
-  ab wait --fn '[...document.querySelectorAll(".card")].length === 3 && !document.querySelector(".badge.busy")'
+  ab open "$url"
+  ab wait --fn "$ready"
   ab wait 500
 }
 
@@ -86,17 +125,39 @@ signed_in_mix() {
   printf '%s' '{"type":"chatgpt","email":"dana@example.com","planType":"pro","workspaceName":"Acme"}' >"$home/.codex/auth.json"
   printf '%s' '{"loggedIn":true,"authMethod":"claudeai","email":"dana@example.com","subscriptionType":"max","orgName":"Acme"}' >"$home/.claude-auth.json"
 }
+codex_only() {
+  printf '%s' '{"type":"chatgpt","email":"ci@example.com","planType":"team","workspaceName":"Acme"}' >"$1/.codex/auth.json"
+}
 all_signed_out() { :; }
 
-start_dashboard signed_in_mix
-open_page dark 960 720
-shot dashboard-dark
-open_page light 390 844
-shot dashboard-phone
+three_cards='[...document.querySelectorAll(".card")].length === 3 && !document.querySelector(".badge.busy")'
 
-start_dashboard all_signed_out
-open_page dark 960 720
+start_machine workstation signed_in_mix
+open_page "$dashboard_url" dark 960 720 "$three_cards"
+shot dashboard-dark
+open_page "$dashboard_url" light 390 844 "$three_cards"
+shot dashboard-phone
+stop_servers
+
+start_machine workstation all_signed_out
+open_page "$dashboard_url" dark 960 720 "$three_cards"
 ab select '#card-codex select.menu' device
 ab wait --fn '!!document.querySelector("#card-codex .code")'
 ab wait 300
 shot sign-in-dark
+stop_servers
+
+# The hub with two connected machines and one that went offline after reporting its status.
+start_hub workstation build-server laptop
+start_machine workstation signed_in_mix --hub "$connect_url" --hub-token-file "$work/workstation.token"
+start_machine build-server codex_only --hub "$connect_url" --hub-token-file "$work/build-server.token"
+start_machine laptop signed_in_mix --hub "$connect_url" --hub-token-file "$work/laptop.token"
+laptop_pid="$last_pid"
+nine_cards='[...document.querySelectorAll(".card")].length === 9 && !document.querySelector(".badge.busy")'
+open_page "$hub_url" dark 960 720 "$nine_cards"
+stop_one "$laptop_pid" "$work/laptop/rt"
+ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'
+ab wait 300
+shot hub-dark
+open_page "$hub_url" light 390 844 '!!document.querySelector("#machine-laptop .badge.bad") && !document.querySelector(".badge.busy")'
+shot hub-phone
