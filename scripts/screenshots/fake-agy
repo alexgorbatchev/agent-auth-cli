@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Offline Antigravity stand-in for README screenshots: signed in when ~/.agy-auth.txt exists."""
+import json
+import os
+import sys
+import time
+
+state = os.path.join(os.environ["HOME"], ".agy-auth.txt")
+args = sys.argv[1:]
+
+if len(args) >= 2 and args[0] == "-p" and args[1] == "/usage":
+    if os.path.exists(state):
+        bucket = {"id": "gemini-weekly", "remaining_fraction": 0.9, "reset_time": "2026-12-14T00:00:00Z"}
+        payload = {"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [{"name": "Gemini Models", "buckets": [bucket]}]}}}
+        sys.stdout.write(json.dumps(payload) + "\n")
+        sys.exit(0)
+    # Like the real CLI when signed out: prompt for login and wait until agent-auth stops it.
+    sys.stdout.write("Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth\n")
+    sys.stdout.flush()
+    time.sleep(60)
+    sys.exit(1)
+
+if args[:2] == ["acp", "--login"]:
+    sys.stdout.write("Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?client_id=demo&state=demo\n\n")
+    sys.stdout.write("Then paste the authorization code, or the full URL of the page you land on, and press Enter:\n")
+    sys.stdout.flush()
+    sys.stdin.readline()
+    sys.exit(1)
+
+sys.exit(2)

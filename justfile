@@ -101,3 +101,7 @@ build:
     cargo build --release --locked --bin agent-auth
     mkdir -p bin
     cp target/release/agent-auth bin/agent-auth
+
+# Retake the README dashboard screenshots against offline stand-in providers
+screenshots out="docs/screenshots":
+    scripts/screenshots/take.sh {{out}}

@@ -19,6 +19,7 @@ Rust CLI producing the `agent-auth` binary for non-blocking, split-phase OAuth s
 - Test: `just test`; affected tests only: `just test-affected`
 - Coverage: `just coverage` (enforces >=90% line and function coverage)
 - Full read-only validation: `just check`
+- Retake README dashboard screenshots: `just screenshots` (needs `python3` and `agent-browser`; uses the offline stand-in providers in `scripts/screenshots/`). Retake them in the same change as any visible dashboard UI change.
 
 Development requires Rust 1.89+, `just`, `cargo-llvm-cov`, and the `llvm-tools-preview` component.
 

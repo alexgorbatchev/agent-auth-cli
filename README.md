@@ -75,6 +75,12 @@ Sample Output:
 
 `agent-auth dashboard serve` runs a small web page for people without terminal access. It shows the sign-in status of every provider and lets them sign in, paste codes, cancel, and sign out. Sign-ins started on the page are ordinary session workers, so `agent-auth session list` shows them, and sessions started from the CLI appear on the page.
 
+![Dashboard showing Codex and Claude Code signed in and Antigravity signed out](docs/screenshots/dashboard-dark.png)
+
+![Codex device-code sign-in in progress on the dashboard](docs/screenshots/sign-in-dark.png)
+
+<p align="center"><img src="docs/screenshots/dashboard-phone.png" width="320" alt="Dashboard at phone width in the light theme"></p>
+
 ```sh
 # Run in the foreground (launchd, systemd, or a container); stops on SIGINT or SIGTERM
 agent-auth dashboard serve --token-file ~/.config/agent-auth/dashboard-token
