@@ -1190,6 +1190,24 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
         .unwrap();
     assert!(page.contains(r#"<body data-mode="hub">"#));
 
+    // The event stream sends a byte at once, so proxies that hold headers until the first body
+    // byte don't keep the page waiting for the 15-second keepalive.
+    let mut stream = hub
+        .server
+        .http
+        .get(format!("{}/api/events", hub.server.base))
+        .header(header::COOKIE, hub.server.cookie.clone().unwrap())
+        .send()
+        .await
+        .unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.chunk())
+        .await
+        .expect("the event stream opens with a comment")
+        .unwrap()
+        .unwrap();
+    assert_eq!(&first[..], b": connected\n\n");
+    drop(stream);
+
     let waiting = machine_view(&hub.server, "build-box").await;
     assert_eq!(waiting["state"], "waiting");
     assert!(waiting["providers"].as_array().unwrap().is_empty());

@@ -32,7 +32,7 @@ use axum::{
     middleware,
     response::{
         IntoResponse, Response,
-        sse::{Event, KeepAlive, Sse},
+        sse::{Event, Sse},
     },
     routing::{get, post},
 };
@@ -56,7 +56,6 @@ use tokio::{
 };
 use url::Url;
 
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_PROVIDERS: usize = 32;
 
@@ -508,11 +507,7 @@ async fn events(
             ))
         },
     );
-    Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(KEEPALIVE_INTERVAL)
-            .text("keepalive"),
-    )
+    http::event_stream(stream)
 }
 
 fn log_action(state: &HubState, headers: &HeaderMap, machine: &str, path: &str) {

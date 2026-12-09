@@ -22,15 +22,13 @@ use axum::{
     middleware,
     response::{
         IntoResponse, Response,
-        sse::{Event, KeepAlive, Sse},
+        sse::{Event, Sse},
     },
     routing::{get, post},
 };
-use std::{convert::Infallible, future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{convert::Infallible, future::Future, net::SocketAddr, sync::Arc};
 use tokio::{net::TcpListener, sync::broadcast::error::RecvError};
 use url::Url;
-
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Options for `agent-auth dashboard serve`.
 #[derive(Clone, Debug)]
@@ -216,11 +214,7 @@ async fn events(
             Some((Ok(event), (receiver, shutdown)))
         },
     );
-    Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(KEEPALIVE_INTERVAL)
-            .text("keepalive"),
-    )
+    http::event_stream(stream)
 }
 
 async fn check_all(State(app): State<AppState>) -> Response {

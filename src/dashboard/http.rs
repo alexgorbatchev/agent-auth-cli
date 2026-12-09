@@ -8,11 +8,32 @@ use axum::{
     extract::{FromRef, Path, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::Next,
-    response::{Html, IntoResponse, Response},
+    response::{
+        Html, IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, post},
 };
+use futures_util::{Stream, StreamExt};
 use serde::de::DeserializeOwned;
-use std::sync::Arc;
+use std::{convert::Infallible, sync::Arc, time::Duration};
+
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Server-Sent Events that open with a comment and stay alive with one every 15 seconds. The
+/// opening comment matters behind proxies that hold the response headers until the first body
+/// byte: without it the page would wait for the first keepalive before it shows as live.
+pub fn event_stream<S>(events: S) -> Sse<impl Stream<Item = Result<Event, Infallible>>>
+where
+    S: Stream<Item = Result<Event, Infallible>> + Send + 'static,
+{
+    let opened = futures_util::stream::once(async { Ok(Event::default().comment("connected")) });
+    Sse::new(opened.chain(events)).keep_alive(
+        KeepAlive::new()
+            .interval(KEEPALIVE_INTERVAL)
+            .text("keepalive"),
+    )
+}
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
 /// Maple Mono 7.9 (SIL Open Font License 1.1, see `ui/fonts/LICENSE.txt`), one file per weight.
