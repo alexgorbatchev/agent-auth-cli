@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-10 11:16
+last_modified: 2026-12-10 13:50
 status: current
 ---
 
@@ -102,8 +102,8 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - Every `POST` needs `Content-Type: application/json` and, when an `Origin` header is present, an origin equal to `http://<listen>` or the `--public-url` origin; otherwise `403 dashboard_forbidden_origin`.
 - `GET /api/dashboard`: `{"schema_version":1,"dashboard":{"version","auth","started_at"},"providers":[ProviderCard...]}` in registry order (`codex`, `claude`, `agy`).
 - `ProviderCard`: `{"schema_version":1,"descriptor":ProviderDescriptor,"check":{"state":"idle"|"checking","checked_at":RFC3339|null,"report":ProviderStatusReport|null},"session":SessionSnapshot|null,"logout":{"state":"idle"|"running","error":ErrorDetail|null}}`. `session` is the newest non-terminal sign-in for the provider from any client, else the last terminal one until dismissed.
-- `POST /api/providers/{id}/check` `{}`: `202 ProviderCard`; coalesces onto an in-flight check.
-- `POST /api/check` `{}`: `202 {"schema_version":1,"providers":[ProviderCard...]}`; checks every provider concurrently.
+- `POST /api/providers/{id}/check` `{}`: `202 ProviderCard`; coalesces onto an in-flight check. When `descriptor.available` is `false`, no probe runs and any stale check state is cleared.
+- `POST /api/check` `{}`: `202 {"schema_version":1,"providers":[ProviderCard...]}`; checks every available provider concurrently and skips uninstalled binaries.
 - `POST /api/providers/{id}/login` `{"method":"auto"|"device"|"oauth"}`: `200 SessionSnapshot` from an ordinary detached session worker (visible to `session list`). `409 session_active` with `{"schema_version":1,"error":ErrorDetail,"session":SessionSnapshot}` when the provider already has a non-terminal session.
 - `POST /api/sessions/{id}/submit` `{"input":"..."}`: `200 SessionSnapshot` once the worker accepts the input (`exchanging` or `authenticated`) or rejects it (still `awaiting_input` with `error`). Input is never logged or persisted.
 - `POST /api/sessions/{id}/cancel` `{}`: `200 SessionSnapshot`.

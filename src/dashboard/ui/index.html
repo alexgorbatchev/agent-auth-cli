@@ -753,6 +753,7 @@ select.btn.menu:disabled { opacity: 1; }
   }
 
   function factsFor(card) {
+    if (!card.descriptor.available) return null;
     const acct = card.check.report?.status === "authenticated" ? card.check.report.account : null;
     if (!acct) return null;
     const rows = [
@@ -766,6 +767,7 @@ select.btn.menu:disabled { opacity: 1; }
   }
 
   function checkErrorFor(card) {
+    if (!card.descriptor.available) return null;
     const r = card.check.report;
     if (r?.status !== "error" || !r.error) return null;
     return h("p", { class: "note bad" }, r.error.message, r.error.hint ? h("span", { class: "hint", text: r.error.hint }) : null);
@@ -904,7 +906,7 @@ select.btn.menu:disabled { opacity: 1; }
     // The last-checked time lives in the header beside the badge; the footer only explains a
     // missing CLI.
     const when = d.available ? "" : `The ${displayName(pidOf(id))} command-line tool (${d.binary}) isn't installed on ${where(id)}.`;
-    const signedIn = report?.status === "authenticated";
+    const signedIn = d.available && report?.status === "authenticated";
     const offerSignIn = !sessionActive && !ui.confirmLogout;
     const offerSignOut = signedIn && d.supports_logout && !ui.confirmLogout;
 

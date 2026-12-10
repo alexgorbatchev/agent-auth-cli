@@ -63,6 +63,20 @@ struct ProviderEntry {
 }
 
 impl ProviderEntry {
+    fn finish_check(&mut self, report: Option<ProviderStatusReport>) {
+        self.checking = false;
+        match report {
+            Some(report) => {
+                self.checked_at = Some(now_rfc3339());
+                self.report = Some(report);
+            }
+            None => {
+                self.checked_at = None;
+                self.report = None;
+            }
+        }
+    }
+
     fn displayed_session(&self) -> Option<SessionSnapshot> {
         self.live
             .values()
@@ -179,6 +193,11 @@ impl Dashboard {
             .providers
             .get(id)
             .expect("every registered provider has an entry");
+        let (checked_at, report) = if descriptor.available {
+            (entry.checked_at.clone(), entry.report.clone())
+        } else {
+            (None, None)
+        };
         ProviderCard {
             schema_version: SCHEMA_VERSION,
             descriptor,
@@ -188,8 +207,8 @@ impl Dashboard {
                 } else {
                     CheckState::Idle
                 },
-                checked_at: entry.checked_at.clone(),
-                report: entry.report.clone(),
+                checked_at,
+                report,
             },
             session: entry.displayed_session(),
             logout: LogoutInfo {
@@ -259,18 +278,41 @@ impl Dashboard {
     }
 
     /// Start a status check, coalescing onto one already in flight.
+    ///
+    /// When the provider executable is unavailable, no probe is started and any stale check state
+    /// from an earlier install is cleared instead of recording a `provider_not_found` error.
     pub fn check(self: &Arc<Self>, id: &str) -> std::result::Result<ProviderCard, ApiError> {
         let adapter = self.adapter(id)?;
         let id = adapter.id().to_owned();
         let mut inner = lock(&self.inner);
-        let entry = inner
+        if inner
             .providers
-            .get_mut(&id)
-            .expect("every registered provider has an entry");
-        if entry.checking {
+            .get(&id)
+            .expect("every registered provider has an entry")
+            .checking
+        {
             return Ok(self.build_card(&inner, &id));
         }
-        entry.checking = true;
+        let card = self.build_card(&inner, &id);
+        if !card.descriptor.available {
+            let entry = inner
+                .providers
+                .get_mut(&id)
+                .expect("every registered provider has an entry");
+            let had_check = entry.checked_at.take().is_some();
+            let had_report = entry.report.take().is_some();
+            if !had_check && !had_report {
+                return Ok(card);
+            }
+            drop(inner);
+            self.emit(&card);
+            return Ok(card);
+        }
+        inner
+            .providers
+            .get_mut(&id)
+            .expect("every registered provider has an entry")
+            .checking = true;
         let card = self.build_card(&inner, &id);
         drop(inner);
         self.emit(&card);
@@ -278,11 +320,7 @@ impl Dashboard {
         let this = Arc::clone(self);
         self.spawn_job(async move {
             let report = this.run_status(adapter.as_ref()).await;
-            this.update(adapter.id(), |entry| {
-                entry.checking = false;
-                entry.checked_at = Some(now_rfc3339());
-                entry.report = Some(report);
-            });
+            this.update(adapter.id(), |entry| entry.finish_check(report));
         });
         Ok(card)
     }
@@ -299,18 +337,22 @@ impl Dashboard {
             .collect()
     }
 
-    async fn run_status(&self, adapter: &dyn ProviderAdapter) -> ProviderStatusReport {
+    async fn run_status(&self, adapter: &dyn ProviderAdapter) -> Option<ProviderStatusReport> {
         let result = match self.context(adapter) {
             Ok(ctx) => adapter.status(&ctx, CHECK_TIMEOUT).await,
             Err(err) => Err(err),
         };
-        result.unwrap_or_else(|err| ProviderStatusReport {
-            schema_version: SCHEMA_VERSION,
-            provider: adapter.id().to_owned(),
-            status: ProviderAuthState::Error,
-            account: None,
-            error: Some(err.to_detail(self.home())),
-        })
+        match result {
+            Ok(report) => Some(report),
+            Err(AuthError::ProviderNotFound { .. }) => None,
+            Err(err) => Some(ProviderStatusReport {
+                schema_version: SCHEMA_VERSION,
+                provider: adapter.id().to_owned(),
+                status: ProviderAuthState::Error,
+                account: None,
+                error: Some(err.to_detail(self.home())),
+            }),
+        }
     }
 
     /// Start a provider logout; 409 `unsupported_operation` when the provider has none.
@@ -648,5 +690,48 @@ impl Dashboard {
         if drained.is_err() {
             jobs.shutdown().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn run_status_returns_none_when_binary_is_missing_and_clears_entry() {
+        let tmp = tempfile::Builder::new()
+            .prefix("aas-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let dashboard = Dashboard::new(DashboardSettings {
+            auth: AuthMode::None,
+            runtime_dir: tmp.path().join("rt"),
+            worker_exe: PathBuf::from("/bin/true"),
+            provider_home: Some(tmp.path().join("home")),
+            provider_bins: BTreeMap::from([("codex".into(), tmp.path().join("missing-codex"))]),
+            fold_home: None,
+        })
+        .unwrap();
+        let codex = dashboard.registry.get("codex").unwrap();
+        let report = dashboard.run_status(codex.as_ref()).await;
+        assert_eq!(report, None);
+
+        let mut entry = ProviderEntry {
+            checking: true,
+            checked_at: Some("2026-01-01T00:00:00Z".into()),
+            report: Some(ProviderStatusReport {
+                schema_version: SCHEMA_VERSION,
+                provider: "codex".into(),
+                status: ProviderAuthState::Unauthenticated,
+                account: None,
+                error: None,
+            }),
+            ..ProviderEntry::default()
+        };
+        entry.finish_check(report);
+        assert!(!entry.checking);
+        assert!(entry.checked_at.is_none());
+        assert!(entry.report.is_none());
+        dashboard.stop().await;
     }
 }

@@ -40,6 +40,10 @@ if args[:2] == ["auth", "status"]:
     delay = os.path.join(home, "status-delay")
     if os.path.exists(delay):
         time.sleep(float(open(delay).read().strip()))
+    fail = os.path.join(home, "status-fail")
+    if os.path.exists(fail):
+        sys.stderr.write(open(fail).read())
+        sys.exit(1)
     if os.path.exists(state):
         sys.stdout.write(open(state).read())
     else:
@@ -74,6 +78,43 @@ sys.exit(2)
         .unwrap();
     f.write_all(script.as_bytes()).unwrap();
     path
+}
+
+/// Offline Codex stand-in: answers `app-server --stdio` initialize and account/read requests.
+fn write_fake_codex(path: &Path) {
+    let script = r#"#!/usr/bin/env python3
+import json, os, sys
+
+if sys.argv[1:2] != ["app-server"]:
+    sys.exit(2)
+
+state_dir = os.environ.get("CODEX_HOME") or os.path.join(os.environ["HOME"], ".codex")
+auth_file = os.path.join(state_dir, "auth.json")
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method, req_id = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        resp = {"id": req_id, "result": {"codexHome": state_dir, "platformFamily": "unix", "platformOs": "linux", "userAgent": "fake"}}
+    elif method == "account/read":
+        account = json.load(open(auth_file)) if os.path.exists(auth_file) else None
+        resp = {"id": req_id, "result": {"account": account, "requiresOpenaiAuth": True}}
+    else:
+        continue
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+"#;
+    let mut f = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o755)
+        .open(path)
+        .unwrap();
+    f.write_all(script.as_bytes()).unwrap();
 }
 
 struct Fixture {
@@ -373,6 +414,13 @@ fn idle_check(card: &Value) -> bool {
     card["check"]["state"] == "idle" && !card["check"]["checked_at"].is_null()
 }
 
+fn unavailable_card(card: &Value) -> bool {
+    card["descriptor"]["available"] == false
+        && card["check"]["state"] == "idle"
+        && card["check"]["checked_at"].is_null()
+        && card["check"]["report"].is_null()
+}
+
 #[tokio::test]
 async fn access_token_exchange_guards_and_error_paths() {
     let fx = Fixture::new();
@@ -508,25 +556,24 @@ async fn access_token_exchange_guards_and_error_paths() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "not_found");
 
-    // Missing provider binaries surface as error reports, never as real CLI runs.
-    let codex = server.wait_card("codex", idle_check).await;
-    assert_eq!(codex["check"]["report"]["status"], "error");
-    assert_eq!(
-        codex["check"]["report"]["error"]["code"],
-        "provider_not_found"
-    );
-    assert_eq!(codex["descriptor"]["available"], false);
+    // Missing provider binaries stay idle without bogus error reports or checked_at timestamps.
+    server.wait_card("claude", idle_check).await;
+    let codex = server.card("codex").await;
+    assert!(unavailable_card(&codex), "{codex}");
 
     let (status, body) = server.post("/api/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(body["schema_version"], SCHEMA_VERSION);
     assert_eq!(body["providers"].as_array().unwrap().len(), 3);
+    assert!(unavailable_card(&body["providers"][0]), "{body}");
+    assert!(unavailable_card(&body["providers"][2]), "{body}");
 
     let (status, body) = server
         .post("/api/providers/antigravity/check", json!({}))
         .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(body["descriptor"]["id"], "agy");
+    assert!(unavailable_card(&body), "{body}");
     let (status, body) = server.post("/api/providers/nope/check", json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "unsupported_provider");
@@ -1217,9 +1264,12 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
     let machine = fx.start_linked(AuthMode::Token, Some(named_link)).await;
     let online = wait_machine(&hub.server, "build-box", |m| {
         m["state"] == "online"
-            && m["providers"]
-                .as_array()
-                .is_some_and(|p| p.len() == 3 && p.iter().all(idle_check))
+            && m["providers"].as_array().is_some_and(|p| {
+                p.len() == 3
+                    && idle_check(provider(m, "claude"))
+                    && unavailable_card(provider(m, "codex"))
+                    && unavailable_card(provider(m, "agy"))
+            })
     })
     .await;
     assert_eq!(online["version"], env!("CARGO_PKG_VERSION"));
@@ -1779,5 +1829,478 @@ fn display_names_are_labels_not_machine_identifiers() {
         output.status.code(),
         Some(2),
         "a label requires a hub connection"
+    );
+}
+
+#[tokio::test]
+async fn uninstalled_providers_skip_probes_and_track_install_changes() {
+    let fx = Fixture::new();
+    // Make installed claude fail its initial status check so we also verify real provider errors
+    // still populate check.report and checked_at while uninstalled providers stay quiet.
+    fs::write(fx.home.join("status-fail"), "simulated auth failure\n").unwrap();
+
+    let server = fx.start(AuthMode::None).await;
+    let claude = server.wait_card("claude", idle_check).await;
+    assert_eq!(claude["descriptor"]["available"], true);
+    assert_eq!(claude["check"]["report"]["status"], "error");
+    assert!(
+        claude["check"]["report"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("simulated auth failure"),
+        "{claude}"
+    );
+    assert!(unavailable_card(&server.card("codex").await));
+    assert!(unavailable_card(&server.card("agy").await));
+
+    // Recover claude status and confirm Check all still skips missing binaries.
+    fs::remove_file(fx.home.join("status-fail")).unwrap();
+    let (status, all) = server.post("/api/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert!(unavailable_card(&all["providers"][0]), "{all}");
+    assert!(unavailable_card(&all["providers"][2]), "{all}");
+    let claude = server
+        .wait_card("claude", |c| {
+            c["check"]["state"] == "idle" && c["check"]["report"]["status"] == "unauthenticated"
+        })
+        .await;
+    assert_eq!(claude["descriptor"]["available"], true);
+    assert!(unavailable_card(&server.card("codex").await));
+
+    // Explicit single-provider check on a missing binary stays idle with no bogus error report.
+    let (status, body) = server.post("/api/providers/codex/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert!(unavailable_card(&body), "{body}");
+
+    // Installing codex later makes Check all probe it and populate status + checked_at.
+    let codex_bin = fx.root.join("missing-codex");
+    write_fake_codex(&codex_bin);
+    let (status, all) = server.post("/api/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(all["providers"][0]["descriptor"]["available"], true);
+    let codex = server
+        .wait_card("codex", |c| {
+            c["descriptor"]["available"] == true && idle_check(c)
+        })
+        .await;
+    assert_eq!(codex["check"]["report"]["status"], "unauthenticated");
+
+    // Removing codex immediately hides stale check state on GET /api/dashboard and clears + emits
+    // over SSE when Check all runs.
+    fs::remove_file(&codex_bin).unwrap();
+    let card_before_check = server.card("codex").await;
+    assert!(unavailable_card(&card_before_check), "{card_before_check}");
+
+    let (mut events, sse) = server.events().await;
+    let (status, all) = server.post("/api/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert!(unavailable_card(&all["providers"][0]), "{all}");
+    let cleared = next_event(&mut events, |c| {
+        c["descriptor"]["id"] == "codex" && unavailable_card(c)
+    })
+    .await;
+    assert!(unavailable_card(&cleared), "{cleared}");
+
+    // Reinstall, check, remove again, and verify single-provider check also clears and emits.
+    write_fake_codex(&codex_bin);
+    let (status, _) = server.post("/api/providers/codex/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    server
+        .wait_card("codex", |c| {
+            c["descriptor"]["available"] == true && idle_check(c)
+        })
+        .await;
+    fs::remove_file(&codex_bin).unwrap();
+    let (status, cleared_single) = server.post("/api/providers/codex/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert!(unavailable_card(&cleared_single), "{cleared_single}");
+    next_event(&mut events, |c| {
+        c["descriptor"]["id"] == "codex" && unavailable_card(c)
+    })
+    .await;
+
+    server.stop().await;
+    tokio::time::timeout(Duration::from_secs(5), sse)
+        .await
+        .expect("event stream closes on shutdown")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn dashboard_ui_hides_errors_and_stale_state_for_uninstalled_providers() {
+    let hub = start_hub(
+        vec![enrolled("legacy-host", MACHINE_TOKEN)],
+        AuthMode::None,
+        None,
+    )
+    .await;
+    let hub_html = hub
+        .server
+        .http
+        .get(format!("{}/", hub.server.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    hub.server.stop().await;
+
+    let fx = Fixture::new();
+    let machine = fx.start(AuthMode::None).await;
+    let machine_html = machine
+        .http
+        .get(format!("{}/", machine.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    machine.stop().await;
+
+    let script = r##"
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+
+function extractScript(html) {
+  const m = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(m, "expected inline script");
+  return m[1];
+}
+
+function makeDom(mode) {
+  class Node {
+    constructor() { this.parentNode = null; this.childNodes = []; }
+    get isConnected() { let n = this; while (n) { if (n === doc.body) return true; n = n.parentNode; } return false; }
+    remove() {
+      if (!this.parentNode) return;
+      const i = this.parentNode.childNodes.indexOf(this);
+      if (i >= 0) this.parentNode.childNodes.splice(i, 1);
+      this.parentNode = null;
+    }
+  }
+  class TextNode extends Node {
+    constructor(text) { super(); this.textContent = String(text); }
+  }
+  class ClassList {
+    constructor(el) { this.el = el; }
+    _set() { return new Set((this.el.className || "").split(/\s+/).filter(Boolean)); }
+    _write(s) { this.el.className = [...s].join(" "); }
+    add(...names) { const s = this._set(); names.forEach((n) => s.add(n)); this._write(s); }
+    toggle(name, force) {
+      const s = this._set();
+      const on = force === undefined ? !s.has(name) : Boolean(force);
+      if (on) s.add(name); else s.delete(name);
+      this._write(s);
+      return on;
+    }
+    contains(name) { return this._set().has(name); }
+  }
+  class Element extends Node {
+    constructor(tag) {
+      super();
+      this.tagName = tag.toUpperCase();
+      this.attrs = new Map();
+      this.dataset = {};
+      this.className = "";
+      this.classList = new ClassList(this);
+      this.hidden = false;
+      this.disabled = false;
+      this.value = "";
+      this.selected = false;
+      this._innerHTML = "";
+    }
+    get id() { return this.attrs.get("id") || ""; }
+    set id(v) { this.attrs.set("id", String(v)); }
+    get children() { return this.childNodes.filter((c) => c instanceof Element); }
+    set innerHTML(v) { this._innerHTML = String(v); this.childNodes = []; }
+    get innerHTML() { return this._innerHTML; }
+    get textContent() {
+      return this.childNodes.map((c) => c.textContent).join("");
+    }
+    set textContent(v) {
+      this.childNodes = [new TextNode(v)];
+      this.childNodes[0].parentNode = this;
+    }
+    setAttribute(k, v) {
+      const s = String(v);
+      this.attrs.set(k, s);
+      if (k === "disabled") this.disabled = true;
+      if (k === "hidden") this.hidden = true;
+      if (k === "value") this.value = s;
+      if (k.startsWith("data-")) {
+        const key = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[key] = s;
+      }
+    }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    addEventListener() {}
+    focus() {}
+    append(...nodes) {
+      for (const n of nodes) {
+        const node = n instanceof Node ? n : new TextNode(n);
+        node.remove();
+        node.parentNode = this;
+        this.childNodes.push(node);
+      }
+    }
+    insertBefore(node, ref) {
+      node.remove();
+      node.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) this.childNodes.splice(idx, 0, node);
+      else this.childNodes.push(node);
+      return node;
+    }
+    replaceChildren(...nodes) {
+      for (const c of this.childNodes) c.parentNode = null;
+      this.childNodes = [];
+      this.append(...nodes);
+    }
+    replaceWith(node) {
+      if (!this.parentNode) return;
+      const p = this.parentNode;
+      const idx = p.childNodes.indexOf(this);
+      node.remove();
+      node.parentNode = p;
+      p.childNodes[idx] = node;
+      this.parentNode = null;
+    }
+    before(node) {
+      if (!this.parentNode) return;
+      this.parentNode.insertBefore(node, this);
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur) { if (matches(cur, sel)) return cur; cur = cur.parentNode instanceof Element ? cur.parentNode : null; }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const parts = sel.split(",").map((s) => s.trim());
+      const walk = (el) => {
+        for (const c of el.children) {
+          if (parts.some((p) => matches(c, p))) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  }
+  function matches(el, sel) {
+    if (sel.startsWith("#")) return el.id === sel.slice(1);
+    if (sel.startsWith(".")) {
+      return sel.slice(1).split(".").every((cls) => el.classList.contains(cls));
+    }
+    const attr = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+    if (attr) {
+      const val = el.getAttribute(attr[1]);
+      return attr[2] === undefined ? val !== null : val === attr[2];
+    }
+    return el.tagName.toLowerCase() === sel.toLowerCase();
+  }
+  const body = new Element("body");
+  if (mode === "hub") body.dataset.mode = "hub";
+  const sub = new Element("span"); sub.id = "sub";
+  const conn = new Element("span"); conn.id = "conn";
+  const connText = new Element("span"); connText.id = "conn-text";
+  const checkAll = new Element("button"); checkAll.id = "check-all";
+  const root = new Element("div"); root.id = "root";
+  const toasts = new Element("div"); toasts.id = "toasts";
+  body.append(sub, conn, connText, checkAll, root, toasts);
+
+  const doc = {
+    body,
+    title: "",
+    activeElement: null,
+    createElement: (tag) => new Element(tag),
+    createTextNode: (t) => new TextNode(t),
+    getElementById: (id) => body.querySelector(`#${id}`),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+  };
+  return { doc, Node, Element };
+}
+
+async function runPage(html, mode, payload) {
+  const { doc, Node } = makeDom(mode);
+  class FakeEventSource {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() {}
+  }
+  const sandbox = {
+    document: doc,
+    Node,
+    URL,
+    location: { hash: "", pathname: "/", search: "" },
+    history: { replaceState() {} },
+    EventSource: FakeEventSource,
+    navigator: { clipboard: { writeText: async () => {} } },
+    setInterval: () => 0,
+    setTimeout: () => 0,
+    requestAnimationFrame: (fn) => fn(),
+    fetch: async () => ({
+      status: 200,
+      ok: true,
+      json: async () => payload,
+    }),
+  };
+  vm.runInNewContext(extractScript(html), sandbox);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  return doc;
+}
+
+function card(id, available, report, checked_at = "2026-12-10T14:26:26Z") {
+  return {
+    schema_version: 1,
+    descriptor: {
+      id, aliases: [], binary: id, available,
+      default_method: id === "codex" ? "device" : "oauth",
+      supported_methods: id === "codex" ? ["device", "oauth"] : ["oauth"],
+      supports_logout: true,
+    },
+    check: { state: "idle", checked_at, report },
+    session: null,
+    logout: { state: "idle", error: null },
+  };
+}
+
+const providerNotFound = {
+  schema_version: 1,
+  provider: "codex",
+  status: "error",
+  account: null,
+  error: {
+    code: "provider_not_found",
+    message: "provider codex binary codex not found on PATH",
+    retryable: false,
+    hint: "Install the provider CLI on PATH or pass --provider-bin <path>.",
+  },
+};
+const authed = (provider, email) => ({
+  schema_version: 1,
+  provider,
+  status: "authenticated",
+  account: { email, plan: "max", auth_method: "oauth", workspace: null },
+  error: null,
+});
+const timeoutErr = {
+  schema_version: 1,
+  provider: "claude",
+  status: "error",
+  account: null,
+  error: {
+    code: "timeout",
+    message: "status check timed out",
+    retryable: true,
+    hint: "Retry the check.",
+  },
+};
+
+(async () => {
+  const [hubHtml, machineHtml] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+
+  // 1. Hub mode: legacy 1.3.0 machine with available:false + provider_not_found error stays quiet,
+  //    stale authenticated data on an uninstalled card is hidden, and real errors on installed cards stay visible.
+  const hubDoc = await runPage(hubHtml, "hub", {
+    schema_version: 1,
+    hub: { version: "1.4.1", auth: "none", started_at: "2026-12-10T20:00:00Z" },
+    machines: [
+      {
+        name: "legacy-host",
+        display_name: null,
+        state: "online",
+        since: "2026-12-10T20:00:00Z",
+        version: "1.3.0",
+        providers: [
+          card("codex", false, providerNotFound),
+          card("claude", true, authed("claude", "user@example.com")),
+          card("agy", true, authed("agy", "user@example.com")),
+        ],
+      },
+      {
+        name: "mixed-host",
+        display_name: null,
+        state: "online",
+        since: "2026-12-10T20:00:00Z",
+        version: "1.4.1",
+        providers: [
+          card("codex", false, authed("codex", "stale@example.com")),
+          card("claude", true, timeoutErr),
+        ],
+      },
+    ],
+  });
+
+  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-legacy-host"), "legacy host with uninstalled codex should be healthy");
+  const legacyCodex = hubDoc.getElementById("card-legacy-host--codex");
+  assert.equal(legacyCodex.querySelector(".badge").textContent, "Not installed");
+  assert.equal(legacyCodex.querySelector(".note.bad"), null, "uninstalled card must not render error note");
+  assert.equal(legacyCodex.querySelector(".checked"), null, "uninstalled card must not render checked timestamp");
+  assert.ok(!legacyCodex.textContent.includes("not found on PATH"), legacyCodex.textContent);
+  assert.ok(legacyCodex.querySelector(".when").textContent.includes("isn't installed on legacy-host"));
+  assert.equal(legacyCodex.querySelectorAll("button, select").every((c) => c.disabled), true);
+
+  assert.ok(hubDoc.getElementById("grid-attention").querySelector("#machine-mixed-host"), "host with real claude error needs attention");
+  const staleCodex = hubDoc.getElementById("card-mixed-host--codex");
+  assert.equal(staleCodex.querySelector(".badge").textContent, "Not installed");
+  assert.equal(staleCodex.querySelector(".facts"), null, "uninstalled card must not render stale account facts");
+  assert.equal(staleCodex.querySelector(".danger"), null, "uninstalled card must not offer Sign out");
+  assert.ok(!staleCodex.textContent.includes("stale@example.com"), staleCodex.textContent);
+  assert.ok(!staleCodex.textContent.includes("Sign in again"), staleCodex.textContent);
+
+  const realErrClaude = hubDoc.getElementById("card-mixed-host--claude");
+  assert.equal(realErrClaude.querySelector(".badge").textContent, "Check failed");
+  const errNote = realErrClaude.querySelector(".note.bad");
+  assert.ok(errNote, "available provider error must render");
+  assert.ok(errNote.textContent.includes("status check timed out"), errNote.textContent);
+  assert.ok(errNote.textContent.includes("Retry the check."), errNote.textContent);
+
+  // 2. Standalone machine mode: same behavior for uninstalled vs installed errors.
+  const machineDoc = await runPage(machineHtml, "machine", {
+    schema_version: 1,
+    dashboard: { version: "1.4.1", auth: "none", started_at: "2026-12-10T20:00:00Z" },
+    providers: [
+      card("codex", false, providerNotFound),
+      card("claude", true, timeoutErr),
+    ],
+  });
+  const localCodex = machineDoc.getElementById("card-codex");
+  assert.equal(localCodex.querySelector(".badge").textContent, "Not installed");
+  assert.equal(localCodex.querySelector(".note.bad"), null);
+  assert.equal(localCodex.querySelector(".checked"), null);
+  const localClaude = machineDoc.getElementById("card-claude");
+  assert.equal(localClaude.querySelector(".badge").textContent, "Check failed");
+  assert.ok(localClaude.querySelector(".note.bad").textContent.includes("status check timed out"));
+})().catch((err) => { console.error(err); process.exit(1); });
+"##;
+
+    let mut child = Command::new("node")
+        .args(["-e", script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run node to execute dashboard UI script");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            serde_json::to_string(&[hub_html, machine_html])
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "UI test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
 }
