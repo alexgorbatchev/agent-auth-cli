@@ -81,6 +81,7 @@ struct Slot {
     state: MachineState,
     since: Option<String>,
     version: Option<String>,
+    display_name: Option<String>,
     providers: Vec<ProviderCard>,
     conn: Option<Conn>,
 }
@@ -129,6 +130,7 @@ impl Hub {
                         state: MachineState::Waiting,
                         since: None,
                         version: None,
+                        display_name: None,
                         providers: Vec::new(),
                         conn: None,
                     },
@@ -154,6 +156,7 @@ impl Hub {
             state: slot.state,
             since: slot.since.clone(),
             version: slot.version.clone(),
+            display_name: slot.display_name.clone(),
             providers: slot.providers.clone(),
         }
     }
@@ -182,6 +185,7 @@ impl Hub {
         &self,
         name: &str,
         version: String,
+        display_name: Option<String>,
         providers: Vec<ProviderCard>,
         tx: mpsc::Sender<HubMessage>,
     ) -> u64 {
@@ -190,6 +194,8 @@ impl Hub {
             slot.state = MachineState::Online;
             slot.since = Some(now_rfc3339());
             slot.version = Some(version);
+            slot.display_name =
+                display_name.and_then(|n| super::machines::parse_display_name(&n).ok());
             slot.providers = sanitize(providers);
             slot.conn = Some(Conn {
                 generation,
@@ -224,11 +230,16 @@ impl Hub {
         };
         match msg {
             MachineMessage::Hello {
-                version, providers, ..
+                version,
+                display_name,
+                providers,
+                ..
             } => {
                 self.update(name, |slot| {
                     if is_current(slot) {
                         slot.version = Some(version);
+                        slot.display_name =
+                            display_name.and_then(|n| super::machines::parse_display_name(&n).ok());
                         slot.providers = sanitize(providers);
                     }
                 });
@@ -609,6 +620,7 @@ async fn machine_session(hub: Arc<Hub>, name: String, socket: WebSocket) {
     let Some(MachineMessage::Hello {
         protocol,
         version,
+        display_name,
         providers,
     }) = hello
     else {
@@ -628,7 +640,7 @@ async fn machine_session(hub: Arc<Hub>, name: String, socket: WebSocket) {
 
     let (tx, mut outgoing) = mpsc::channel::<HubMessage>(64);
     eprintln!("[hub] {name} connected (agent-auth {version})");
-    let generation = hub.attach(&name, version, providers, tx);
+    let generation = hub.attach(&name, version, display_name, providers, tx);
     let welcome = HubMessage::Welcome { name: name.clone() };
     let mut shutdown = hub.shutdown.subscribe();
     let mut next = Some(welcome);

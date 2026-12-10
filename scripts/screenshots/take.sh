@@ -24,7 +24,7 @@ bin="$repo/target/debug/agent-auth"
 
 # A short path keeps the runtime directory's Unix socket paths under the platform limit.
 work="$(mktemp -d /tmp/agent-auth-shots-XXXXXX)"
-session="agent-auth-shots-$$"
+session="$(agent-browser session id --scope worktree --prefix screenshots)"
 # "pid runtime-dir" per running server; the runtime directory is empty for the hub.
 servers=()
 
@@ -128,6 +128,10 @@ signed_in_mix() {
 codex_only() {
   printf '%s' '{"type":"chatgpt","email":"ci@example.com","planType":"team","workspaceName":"Acme"}' >"$1/.codex/auth.json"
 }
+all_signed_in() {
+  signed_in_mix "$1"
+  touch "$1/.agy-auth.txt"
+}
 all_signed_out() { :; }
 
 three_cards='[...document.querySelectorAll(".card")].length === 3 && !document.querySelector(".badge.busy")'
@@ -148,16 +152,35 @@ shot sign-in-dark
 stop_servers
 
 # The hub with two connected machines and one that went offline after reporting its status.
-start_hub workstation build-server laptop
-start_machine workstation signed_in_mix --hub "$connect_url" --hub-token-file "$work/workstation.token"
-start_machine build-server codex_only --hub "$connect_url" --hub-token-file "$work/build-server.token"
-start_machine laptop signed_in_mix --hub "$connect_url" --hub-token-file "$work/laptop.token"
+start_hub workstation build-server laptop dev-sandbox home-server mac-mini preview-runner qa-runner work-laptop gpu-worker
+start_machine workstation all_signed_in --display-name "Desktop" --hub "$connect_url" --hub-token-file "$work/workstation.token"
+start_machine build-server codex_only --display-name "Build runner" --hub "$connect_url" --hub-token-file "$work/build-server.token"
+start_machine laptop signed_in_mix --display-name "Travel laptop" --hub "$connect_url" --hub-token-file "$work/laptop.token"
 laptop_pid="$last_pid"
-nine_cards='[...document.querySelectorAll(".card")].length === 9 && !document.querySelector(".badge.busy")'
+for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac mini" "preview-runner:Preview runner" "qa-runner:QA runner" "work-laptop:Work laptop" "gpu-worker:GPU worker"; do
+  name="${entry%%:*}"
+  start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
+done
+nine_cards='[...document.querySelectorAll(".card")].length === 30 && !document.querySelector(".badge.busy")'
 open_page "$hub_url" dark 960 720 "$nine_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'
 ab wait 300
 shot hub-dark
+ab click '#machine-build-server summary'
+ab wait --fn 'document.querySelector("#machine-build-server").open'
+shot hub-details-dark
+ab click '#machine-build-server summary'
+ab wait --fn '!document.querySelector("#machine-build-server").open'
+ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 8 || document.querySelectorAll("#grid-attention > .machine").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop summary .ok")) throw new Error("offline host shows green state");'
 open_page "$hub_url" light 390 844 '!!document.querySelector("#machine-laptop .badge.bad") && !document.querySelector(".badge.busy")'
 shot hub-phone
+
+# Exercise disclosure and live movement between groups without losing the open host.
+ab eval 'if ([...document.querySelectorAll("summary")].some(s => s.textContent.includes("null"))) throw new Error("null rendered in summary"); for (const grid of document.querySelectorAll(".machine-grid")) { const names = [...grid.querySelectorAll("summary strong")].map(n => n.textContent); if (JSON.stringify(names) !== JSON.stringify([...names].sort((a,b) => a.localeCompare(b)))) throw new Error("hosts not alphabetical"); }'
+ab click '#machine-workstation summary'
+ab click '#card-workstation--codex button[data-focus="logout"]'
+ab wait --fn '!!document.querySelector("#card-workstation--codex .danger.solid")'
+ab click '#card-workstation--codex .danger.solid'
+ab wait --fn 'document.querySelector("#grid-attention > #machine-workstation") && document.querySelector("#machine-workstation").open && document.querySelector("#machine-workstation summary").textContent.includes("signed out")'
+ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 7) throw new Error("healthy count not updated"); if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'

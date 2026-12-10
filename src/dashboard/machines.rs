@@ -54,6 +54,15 @@ pub fn hash_token(token: &str) -> String {
         .collect()
 }
 
+/// A human label is presentation only; enrollment names still identify and authorize machines.
+pub fn parse_display_name(value: &str) -> std::result::Result<String, String> {
+    let name = value.trim();
+    if name.is_empty() || name.chars().count() > 80 || value.chars().any(char::is_control) {
+        return Err("display name must contain 1–80 characters and no control characters".into());
+    }
+    Ok(name.to_owned())
+}
+
 /// Parse a machines file: one `<name> sha256:<hex>` per line, `#` comments, blank lines ignored.
 pub fn parse_machines(body: &str) -> std::result::Result<Vec<MachineEntry>, String> {
     let mut entries = Vec::new();

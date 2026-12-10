@@ -1212,9 +1212,9 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
     assert_eq!(waiting["state"], "waiting");
     assert!(waiting["providers"].as_array().unwrap().is_empty());
 
-    let machine = fx
-        .start_linked(AuthMode::Token, Some(link(&hub, MACHINE_TOKEN)))
-        .await;
+    let mut named_link = link(&hub, MACHINE_TOKEN);
+    named_link.display_name = Some("Build worker 東京".into());
+    let machine = fx.start_linked(AuthMode::Token, Some(named_link)).await;
     let online = wait_machine(&hub.server, "build-box", |m| {
         m["state"] == "online"
             && m["providers"]
@@ -1223,6 +1223,8 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
     })
     .await;
     assert_eq!(online["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(online["display_name"], "Build worker 東京");
+    assert_eq!(online["name"], "build-box");
     assert_eq!(
         provider(&online, "claude")["check"]["report"]["status"],
         "unauthenticated"
@@ -1315,6 +1317,7 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
     machine.stop().await;
     let offline = wait_machine(&hub.server, "build-box", |m| m["state"] == "offline").await;
     assert_eq!(offline["providers"].as_array().unwrap().len(), 3);
+    assert_eq!(offline["display_name"], "Build worker 東京");
     let (status, body) = hub
         .server
         .post("/api/machines/build-box/check", json!({}))
@@ -1458,6 +1461,23 @@ async fn hub_link_protocol_edges() {
     );
     let view = wait_machine(&hub.server, "build-box", |m| m["state"] == "online").await;
     assert_eq!(view["providers"].as_array().unwrap().len(), 1);
+    assert!(view["display_name"].is_null());
+    let mut renamed = hello.clone();
+    renamed["display_name"] = json!("  Friendly worker  ");
+    first
+        .send(Message::text(renamed.to_string()))
+        .await
+        .unwrap();
+    wait_machine(&hub.server, "build-box", |m| {
+        m["display_name"] == "Friendly worker"
+    })
+    .await;
+    renamed["display_name"] = json!("invalid\nlabel");
+    first
+        .send(Message::text(renamed.to_string()))
+        .await
+        .unwrap();
+    wait_machine(&hub.server, "build-box", |m| m["display_name"].is_null()).await;
 
     first
         .send(Message::text(
@@ -1712,6 +1732,8 @@ fn enroll_hub_and_probe_commands() {
             "https://hub.example.test",
             "--hub-token-file",
             token_file.to_str().unwrap(),
+            "--display-name",
+            "Build worker",
         ],
     );
     assert_eq!(report["hub"], "https://hub.example.test");
@@ -1731,4 +1753,31 @@ fn run_cli_as(fx: &Fixture, agent: &str, args: &[&str]) -> std::process::Output 
         .args(args)
         .output()
         .unwrap()
+}
+
+#[test]
+fn display_names_are_labels_not_machine_identifiers() {
+    use agent_auth_cli::dashboard::machines::parse_display_name;
+    assert_eq!(
+        parse_display_name("  GPU worker 東京  ").unwrap(),
+        "GPU worker 東京"
+    );
+    assert!(parse_display_name(&"a".repeat(80)).is_ok());
+    for invalid in ["", "  ", "a\nb", "a\tb", &"a".repeat(81)] {
+        assert!(parse_display_name(invalid).is_err());
+    }
+    let fx = Fixture::new();
+    for value in ["", " ", "a\nb", &"a".repeat(81)] {
+        let output = run_cli(&fx, &["dashboard", "serve", "--display-name", value]);
+        assert_eq!(output.status.code(), Some(2));
+    }
+    let output = run_cli(
+        &fx,
+        &["dashboard", "serve", "--display-name", "Build worker"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "a label requires a hub connection"
+    );
 }

@@ -28,6 +28,8 @@ pub enum MachineMessage {
     Hello {
         protocol: u32,
         version: String,
+        #[serde(default)]
+        display_name: Option<String>,
         providers: Vec<ProviderCard>,
     },
     /// One provider card changed.

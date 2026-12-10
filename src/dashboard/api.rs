@@ -133,6 +133,7 @@ pub enum MachineState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MachineView {
     pub name: String,
+    pub display_name: Option<String>,
     pub state: MachineState,
     /// When the machine connected (online) or disconnected (offline).
     pub since: Option<String>,

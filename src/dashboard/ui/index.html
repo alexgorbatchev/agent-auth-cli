@@ -230,7 +230,30 @@ select.btn.menu:disabled { opacity: 1; }
 .gate input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 
 /* Hub page: one section per machine, each holding that machine's provider cards. */
-.machines { display: grid; gap: 28px; }
+.machines { display: grid; gap: 22px; }
+.machine-group > h2 { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.machine-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; align-items: start; }
+.machine { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.machine.needs-attention { border-top: 3px solid var(--warn); }
+.machine > summary { cursor: pointer; padding: 12px; list-style: none; }
+.machine > summary::-webkit-details-marker { display: none; }
+.machine > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius); }
+.machine-identity { display: flex; gap: 10px; justify-content: space-between; align-items: start; }
+.machine-identity strong { font-size: 14px; overflow-wrap: anywhere; }
+.machine-chevron { color: var(--muted); }
+.machine[open] .machine-chevron { transform: rotate(90deg); }
+.machine-providers { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; font-size: 12px; }
+.machine-provider.ok { color: var(--ok); }
+.machine-provider.warn { color: var(--warn); }
+.machine-provider.bad { color: var(--bad); }
+.machine-provider { color: var(--muted); }
+.machine-issues { color: var(--warn); margin-top: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.machine[open] { grid-column: 1 / -1; }
+.machine-details { padding: 4px 12px 12px; }
+.machine-details .machine-head { flex-wrap: wrap; }
+.machine-details .machine-head h2 { white-space: normal; overflow-wrap: anywhere; }
+.machine-details .machine-head .meta { white-space: normal; }
+.machine-details .cards { margin-top: 12px; }
 .machine-head { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; min-height: 32px; }
 .machine-head h2 { font-size: 15px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .machine-head .meta { color: var(--faint); font-size: 12px; white-space: nowrap; margin-right: auto; }
@@ -455,6 +478,13 @@ select.btn.menu:disabled { opacity: 1; }
     }
     if (card.logout.state === "running" || card.logout.error) ui.confirmLogout = false;
     renderCard(key);
+    if (machine) {
+      const m = state.machines.get(machine);
+      if (m) {
+        m.providers = m.providers.map((p) => p.descriptor.id === pid ? card : p);
+        refreshOverview();
+      }
+    }
   }
 
   // Update the card behind `key` with a newer copy returned by an action.
@@ -487,7 +517,9 @@ select.btn.menu:disabled { opacity: 1; }
     state.where.clear();
     state.machines.clear();
     root.className = "machines";
-    root.replaceChildren();
+    root.replaceChildren(...["attention", "healthy"].map((group) =>
+      h("section", { class: "machine-group", id: `group-${group}` },
+        h("h2"), h("div", { class: "machine-grid", id: `grid-${group}` }))));
     for (const view of data.machines) putMachine(view);
     const n = data.machines.length;
     $("sub").textContent = `v${data.hub.version} · sign-in status for ${n} ${n === 1 ? "machine" : "machines"}`;
@@ -501,6 +533,7 @@ select.btn.menu:disabled { opacity: 1; }
     state.machines.set(view.name, view);
     renderMachine(view.name);
     for (const card of view.providers) putCard(card, view.name);
+    refreshOverview();
   }
 
   // ---------- live stream ----------
@@ -941,25 +974,79 @@ select.btn.menu:disabled { opacity: 1; }
       }, "Check all"));
   }
 
-  // Create or refresh a machine's section; its cards render into the section's card list.
+  function hostLabel(m) { return m.display_name || m.name; }
+
+  function providerSummary(m, card) {
+    if (m.state !== "online") return { cls: "", mark: "?", text: "Unknown while host is disconnected", trouble: true };
+    if (!card.descriptor.available) return { cls: "", mark: "—", text: "Not installed", trouble: false };
+    if (card.logout.error) return { cls: "bad", mark: "!", text: "Sign-out failed", trouble: true };
+    if (card.session && ACTIVE.has(card.session.status)) return { cls: "warn", mark: "↻", text: "Signing in", trouble: true };
+    if (card.session?.status === "failed") return { cls: "bad", mark: "!", text: "Sign-in failed", trouble: true };
+    const status = card.check.report?.status;
+    if (status === "authenticated") return { cls: "ok", mark: "✓", text: "Signed in", trouble: false };
+    if (status === "unauthenticated") return { cls: "warn", mark: "!", text: "Signed out", trouble: true };
+    if (status === "error") return { cls: "bad", mark: "!", text: "Check failed", trouble: true };
+    return { cls: "warn", mark: "?", text: card.check.state === "checking" ? "Checking" : "Not checked", trouble: true };
+  }
+
+  function hostSummary(m) {
+    const providers = m.providers.map((card) => ({ card, ...providerSummary(m, card) }));
+    const issues = m.state !== "online" ? [m.state === "offline" ? "Offline · provider states unknown" : "Not connected yet"]
+      : providers.filter((p) => p.trouble).map((p) => `${displayName(p.card.descriptor.id)}: ${p.text.toLowerCase()}`);
+    if (m.state === "online" && !providers.length) issues.push("No provider status reported");
+    return { providers, issues };
+  }
+
+  function refreshOverview() {
+    if (!HUB || state.gated || !document.getElementById("grid-attention")) return;
+    const groups = { attention: [], healthy: [] };
+    for (const m of state.machines.values()) {
+      const { providers, issues } = hostSummary(m);
+      const section = document.getElementById(`machine-${m.name}`);
+      if (!section) continue;
+      section.classList.toggle("needs-attention", issues.length > 0);
+      section.querySelector("summary").replaceChildren(
+        h("span", { class: "machine-identity" }, h("strong", { text: hostLabel(m) }), h("span", { class: "machine-chevron", "aria-hidden": "true", text: "›" })),
+        h("span", { class: "machine-providers" }, providers.map((p) => {
+          const name = p.card.descriptor.id === "agy" ? "Agy" : displayName(p.card.descriptor.id);
+          return h("span", { class: `machine-provider ${p.cls}`, title: `${displayName(p.card.descriptor.id)}: ${p.text}` },
+            h("span", { "aria-hidden": "true", text: `${p.mark} ${name}` }),
+            h("span", { class: "sr", text: `${displayName(p.card.descriptor.id)}: ${p.text}` }));
+        })),
+        issues.length ? h("div", { class: "machine-issues", text: issues.join(" · ") }) : "");
+      groups[issues.length ? "attention" : "healthy"].push(m);
+    }
+    const focused = document.activeElement;
+    for (const [group, machines] of Object.entries(groups)) {
+      machines.sort((a, b) => hostLabel(a).localeCompare(hostLabel(b)) || a.name.localeCompare(b.name));
+      const grid = document.getElementById(`grid-${group}`);
+      machines.forEach((m, i) => {
+        const node = document.getElementById(`machine-${m.name}`);
+        if (grid.children[i] !== node) grid.insertBefore(node, grid.children[i] || null);
+      });
+      const container = document.getElementById(`group-${group}`);
+      container.hidden = !machines.length;
+      container.querySelector("h2").textContent = `${group === "attention" ? "Needs attention" : "Healthy"} · ${machines.length}`;
+    }
+    if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+  }
+
+  // Native disclosure retains open state and keyboard access while live cards update.
   function renderMachine(name) {
     const m = state.machines.get(name);
     let section = document.getElementById(`machine-${name}`);
     if (!section) {
-      section = h("section", { class: "machine", id: `machine-${name}`, "aria-labelledby": `machine-title-${name}` },
-        h("div", { class: "machine-head" }),
-        h("div", { class: "cards", id: `cards-${name}` }));
-      root.append(section);
+      section = h("details", { class: "machine", id: `machine-${name}` },
+        h("summary"),
+        h("div", { class: "machine-details" }, h("div", { class: "machine-head" }),
+          h("div", { class: "cards", id: `cards-${name}` })));
+      document.getElementById("grid-attention").append(section);
     }
     section.querySelector(".machine-head").replaceWith(machineHead(m));
     section.querySelector(".machine-note")?.remove();
     if (!m.providers.length) {
-      section.querySelector(".cards").before(h("p", { class: "machine-note" },
-        `${m.name} hasn't connected yet. On that machine, run `,
-        h("code", { text: "agent-auth dashboard serve --hub <connector address> --hub-token-file <token file>" }),
-        "."));
+      section.querySelector(".cards").before(h("p", { class: "machine-note", text: "Waiting for this host to report its providers." }));
     }
-    // Cards of a machine that dropped off keep their last status but can't be acted on.
     for (const key of state.order) if (machineOf(key) === name) renderCard(key);
   }
 

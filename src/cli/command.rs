@@ -321,6 +321,14 @@ pub fn command(mode: Mode) -> Command {
                                 .help("Connect to a hub's connector address (https://, or http:// on loopback)"),
                         )
                         .arg(
+                            Arg::new("display-name")
+                                .long("display-name")
+                                .value_name("name")
+                                .requires("hub")
+                                .value_parser(crate::dashboard::machines::parse_display_name)
+                                .help("Human-readable host label on the hub (1–80 characters; defaults to enrolled name)"),
+                        )
+                        .arg(
                             Arg::new("hub-token-file")
                                 .long("hub-token-file")
                                 .value_name("path")

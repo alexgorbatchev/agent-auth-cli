@@ -100,9 +100,9 @@ The HTTP API is documented in [the skill's command reference](skills/agent-auth/
 
 ## One page for several machines
 
-`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. A machine that is asleep or unreachable shows as offline with the last status it reported.
+`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. Compact cards put hosts needing attention above healthy hosts, alphabetized by display name. Expand a host for provider details and sign-in controls. An unreachable host shows unknown current provider states; its details retain the last reported status.
 
-![Hub showing two connected machines and one offline machine](docs/screenshots/hub-dark.png)
+![Compact hub showing ten hosts grouped by health](docs/screenshots/hub-dark.png)
 
 ```sh
 # On each machine: create its token and print its line for the hub's machines file
@@ -112,7 +112,7 @@ agent-auth dashboard enroll workstation --token-file ~/.config/agent-auth/hub-to
 agent-auth dashboard hub --machines ~/.config/agent-auth/machines --token-file ~/.config/agent-auth/hub-page-token
 
 # On each machine: run its dashboard connected to the hub's connector address
-agent-auth dashboard serve --hub https://hub-connect.example.com --hub-token-file ~/.config/agent-auth/hub-token
+agent-auth dashboard serve --hub https://hub-connect.example.com --hub-token-file ~/.config/agent-auth/hub-token --display-name "Workstation"
 ```
 
 - The hub listens on two addresses: `--listen` (default `127.0.0.1:7880`) for the page and `--connect-listen` (default `127.0.0.1:7881`) for machines. The connector serves only the machine connection and `/health`, so it can be exposed without the page's sign-in while the page stays behind it.
@@ -204,6 +204,7 @@ The hub API and the machine connection protocol are documented in [the skill's c
 | `--provider-bin <name=path>` | | lookup on `PATH` | Override one provider executable (repeatable) |
 | `--hub <url>` | | unset | Hub connector address to connect to (`https://`, or `http://` on loopback) |
 | `--hub-token-file <path>` | | unset | This machine's hub token from `dashboard enroll` |
+| `--display-name <name>` | | enrolled name | Human-readable hub label (1–80 characters, no control characters); requires `--hub`. Enrollment and routing stay unchanged |
 
 `agent-auth dashboard hub`
 

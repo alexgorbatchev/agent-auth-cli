@@ -451,7 +451,9 @@ async fn execute_inner(
                     leaf.get_one::<PathBuf>("hub-token-file"),
                 ) {
                     (Some(url), Some(path)) => {
-                        Some(HubLink::new(url, machines::read_token(path)?)?)
+                        let mut link = HubLink::new(url, machines::read_token(path)?)?;
+                        link.display_name = leaf.get_one::<String>("display-name").cloned();
+                        Some(link)
                     }
                     _ => None,
                 };

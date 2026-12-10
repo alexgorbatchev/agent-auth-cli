@@ -40,6 +40,7 @@ pub struct HubLink {
     base: String,
     connect_url: String,
     token: String,
+    pub display_name: Option<String>,
 }
 
 impl fmt::Debug for HubLink {
@@ -81,6 +82,7 @@ impl HubLink {
             connect_url: format!("{scheme}{rest}{CONNECT_PATH}"),
             base,
             token,
+            display_name: None,
         })
     }
 
@@ -174,6 +176,7 @@ async fn session(
     let hello = MachineMessage::Hello {
         protocol: LINK_PROTOCOL,
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        display_name: link.display_name.clone(),
         providers: dashboard.cards(),
     };
     sink.send(frame(&hello))
@@ -225,6 +228,7 @@ async fn session(
                 Err(RecvError::Lagged(_)) => Some(MachineMessage::Hello {
                     protocol: LINK_PROTOCOL,
                     version: env!("CARGO_PKG_VERSION").to_owned(),
+                    display_name: link.display_name.clone(),
                     providers: dashboard.cards(),
                 }),
                 Err(RecvError::Closed) => return Ok(()),
