@@ -151,7 +151,7 @@ ab wait 300
 shot sign-in-dark
 stop_servers
 
-# The hub with two connected machines and one that went offline after reporting its status.
+# Ten hosts: one with signed-out providers, one offline, and eight healthy.
 start_hub workstation build-server laptop dev-sandbox home-server mac-mini preview-runner qa-runner work-laptop gpu-worker
 start_machine workstation all_signed_in --display-name "Desktop" --hub "$connect_url" --hub-token-file "$work/workstation.token"
 start_machine build-server codex_only --display-name "Build runner" --hub "$connect_url" --hub-token-file "$work/build-server.token"
@@ -161,8 +161,8 @@ for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac m
   name="${entry%%:*}"
   start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
 done
-nine_cards='[...document.querySelectorAll(".card")].length === 30 && !document.querySelector(".badge.busy")'
-open_page "$hub_url" dark 960 720 "$nine_cards"
+thirty_cards='[...document.querySelectorAll(".card")].length === 30 && !document.querySelector(".badge.busy")'
+open_page "$hub_url" dark 960 720 "$thirty_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'
 ab wait 300
@@ -182,5 +182,8 @@ ab click '#machine-workstation summary'
 ab click '#card-workstation--codex button[data-focus="logout"]'
 ab wait --fn '!!document.querySelector("#card-workstation--codex .danger.solid")'
 ab click '#card-workstation--codex .danger.solid'
-ab wait --fn 'document.querySelector("#grid-attention > #machine-workstation") && document.querySelector("#machine-workstation").open && document.querySelector("#machine-workstation summary").textContent.includes("signed out")'
+ab wait --fn 'document.querySelector("#grid-attention > #machine-workstation") && document.querySelector("#machine-workstation").open && !!document.querySelector("#machine-workstation summary .machine-provider.warn")'
 ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 7) throw new Error("healthy count not updated"); if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
+
+# Overview keeps details out of sight, uses CSS SVG icons, and preserves badge geometry.
+ab eval 'for (const host of document.querySelectorAll("#grid-healthy > .machine")) { if (host.querySelector("summary .machine-provider") || host.querySelectorAll("summary .host-icon-check").length !== 1) throw new Error("healthy summary is not minimal"); } for (const badge of document.querySelectorAll("summary .machine-provider")) { const css = getComputedStyle(badge); if (css.borderRadius !== "999px" || css.fontSize !== "10px" || css.borderTopWidth !== "1px") throw new Error("badge styling changed"); if (!getComputedStyle(badge.querySelector(".host-icon")).maskImage.includes("data:image/svg+xml")) throw new Error("status icon is not CSS SVG"); } const host = document.querySelector("#machine-build-server"); if (getComputedStyle(host).borderRadius !== "1.5px" || getComputedStyle(host).borderLeftWidth !== "0px") throw new Error("host styling changed"); if (host.querySelector("summary .machine-issues")) throw new Error("sign-out details shown in overview");'

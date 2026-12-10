@@ -100,7 +100,7 @@ The HTTP API is documented in [the skill's command reference](skills/agent-auth/
 
 ## One page for several machines
 
-`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. Compact cards put hosts needing attention above healthy hosts, alphabetized by display name. Expand a host for provider details and sign-in controls. An unreachable host shows unknown current provider states; its details retain the last reported status.
+`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. Compact cards put hosts needing attention above healthy hosts, alphabetized by display name. Healthy hosts show one check beside their name; hosts needing attention show provider badges. Expand a host for explanations, provider details, and sign-in controls. An unreachable host shows unknown current provider states; its details retain the last reported status.
 
 ![Compact hub showing ten hosts grouped by health](docs/screenshots/hub-dark.png)
 

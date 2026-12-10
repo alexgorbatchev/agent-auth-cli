@@ -4,7 +4,7 @@ description: Use when operating agent-auth to check provider authentication stat
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-10 09:48
+  last_modified: 2026-12-10 11:16
   status: current
 ---
 
@@ -62,7 +62,7 @@ See [commands](references/commands.md#dashboard-api) for flags, error codes, and
    agent-auth dashboard serve --hub https://<connector-host> --hub-token-file <path>
    ```
 
-Pass `--display-name "Build worker"` on the machine to provide a human-readable label. It defaults to the enrolled name; labels do not change enrollment or API routing. The hub groups compact host cards into Needs attention and Healthy, sorted by label, with full provider controls available by expanding a host.
+Pass `--display-name "Build worker"` on the machine to provide a human-readable label. It defaults to the enrolled name; labels do not change enrollment or API routing. The hub groups compact host cards into Needs attention and Healthy, sorted by label, with full provider controls available by expanding a host. Healthy host summaries show one check beside the name. Hosts needing attention show provider status badges; expand the host for sign-out explanations and provider controls.
 
 The hub listens on two addresses: `--listen` for the page and `--connect-listen` for machines. Route only the connector address to machines, without the page's sign-in proxy. Behind an authenticating proxy, run the page with `--auth none --trusted-user-header <header the proxy sets>` so requests that bypass the proxy are refused. Use `agent-auth dashboard probe http://127.0.0.1:<connect port>/health` as a container health check. See [commands](references/commands.md#hub-api) for the hub API and the machine link protocol.
 

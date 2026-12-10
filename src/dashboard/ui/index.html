@@ -233,21 +233,32 @@ select.btn.menu:disabled { opacity: 1; }
 .machines { display: grid; gap: 22px; }
 .machine-group > h2 { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .machine-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 10px; align-items: start; }
-.machine { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.machine { min-width: 0; border: 0; border-radius: 1.5px; background: var(--surface); }
 .machine.needs-attention { border-top: 3px solid var(--warn); }
 .machine > summary { cursor: pointer; padding: 12px; list-style: none; }
 .machine > summary::-webkit-details-marker { display: none; }
-.machine > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius); }
-.machine-identity { display: flex; gap: 10px; justify-content: space-between; align-items: start; }
+.machine > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 1.5px; }
+.machine-identity { display: flex; gap: 7px; align-items: baseline; }
 .machine-identity strong { font-size: 14px; overflow-wrap: anywhere; }
-.machine-chevron { color: var(--muted); }
+.machine-chevron { color: var(--muted); margin-left: auto; align-self: center; }
 .machine[open] .machine-chevron { transform: rotate(90deg); }
-.machine-providers { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; font-size: 12px; }
+.machine-providers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .machine-provider.ok { color: var(--ok); }
 .machine-provider.warn { color: var(--warn); }
 .machine-provider.bad { color: var(--bad); }
-.machine-provider { color: var(--muted); }
-.machine-issues { color: var(--warn); margin-top: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.machine-provider { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 10px; line-height: 16px; color: var(--muted); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: color-mix(in srgb, currentColor 6%, var(--surface)); }
+.machine-connection { font-size: 10px; color: var(--muted); }
+.machine-healthy { color: var(--ok); }
+
+/* Embedded masks inherit the status color without loading external assets. */
+.host-icon { display: inline-block; width: 14px; height: 14px; flex: 0 0 auto; align-self: center; background-color: currentColor; mask: var(--host-icon) center / contain no-repeat; }
+.machine-provider .host-icon { width: 11px; height: 11px; }
+.host-icon-check { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m5%2012%204%204L19%206%22%2F%3E%3C%2Fsvg%3E"); }
+.host-icon-warning { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%203%2010%2018H2L12%203Z%22%2F%3E%3Cpath%20d%3D%22M12%209v4m0%204h.01%22%2F%3E%3C%2Fsvg%3E"); }
+.host-icon-unknown { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%229%22%2F%3E%3Cpath%20d%3D%22M9.5%209a2.5%202.5%200%200%201%205%20.5c0%201.5-2.5%201.5-2.5%203M12%2017h.01%22%2F%3E%3C%2Fsvg%3E"); }
+.host-icon-minus { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012h14%22%2F%3E%3C%2Fsvg%3E"); }
+.host-icon-refresh { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M20%207v5h-5M4%2017v-5h5%22%2F%3E%3Cpath%20d%3D%22M6%207a7%207%200%200%201%2012-1l2%203M4%2015l2%203a7%207%200%200%200%2012-1%22%2F%3E%3C%2Fsvg%3E"); }
+.host-icon-chevron { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m9%205%207%207-7%207%22%2F%3E%3C%2Fsvg%3E"); }
 .machine[open] { grid-column: 1 / -1; }
 .machine-details { padding: 4px 12px 12px; }
 .machine-details .machine-head { flex-wrap: wrap; }
@@ -977,16 +988,16 @@ select.btn.menu:disabled { opacity: 1; }
   function hostLabel(m) { return m.display_name || m.name; }
 
   function providerSummary(m, card) {
-    if (m.state !== "online") return { cls: "", mark: "?", text: "Unknown while host is disconnected", trouble: true };
-    if (!card.descriptor.available) return { cls: "", mark: "—", text: "Not installed", trouble: false };
-    if (card.logout.error) return { cls: "bad", mark: "!", text: "Sign-out failed", trouble: true };
-    if (card.session && ACTIVE.has(card.session.status)) return { cls: "warn", mark: "↻", text: "Signing in", trouble: true };
-    if (card.session?.status === "failed") return { cls: "bad", mark: "!", text: "Sign-in failed", trouble: true };
+    if (m.state !== "online") return { cls: "", icon: "unknown", text: "Unknown while host is disconnected", trouble: true };
+    if (!card.descriptor.available) return { cls: "", icon: "minus", text: "Not installed", trouble: false };
+    if (card.logout.error) return { cls: "bad", icon: "warning", text: "Sign-out failed", trouble: true };
+    if (card.session && ACTIVE.has(card.session.status)) return { cls: "warn", icon: "refresh", text: "Signing in", trouble: true };
+    if (card.session?.status === "failed") return { cls: "bad", icon: "warning", text: "Sign-in failed", trouble: true };
     const status = card.check.report?.status;
-    if (status === "authenticated") return { cls: "ok", mark: "✓", text: "Signed in", trouble: false };
-    if (status === "unauthenticated") return { cls: "warn", mark: "!", text: "Signed out", trouble: true };
-    if (status === "error") return { cls: "bad", mark: "!", text: "Check failed", trouble: true };
-    return { cls: "warn", mark: "?", text: card.check.state === "checking" ? "Checking" : "Not checked", trouble: true };
+    if (status === "authenticated") return { cls: "ok", icon: "check", text: "Signed in", trouble: false };
+    if (status === "unauthenticated") return { cls: "warn", icon: "warning", text: "Signed out", trouble: true };
+    if (status === "error") return { cls: "bad", icon: "warning", text: "Check failed", trouble: true };
+    return { cls: "warn", icon: "unknown", text: card.check.state === "checking" ? "Checking" : "Not checked", trouble: true };
   }
 
   function hostSummary(m) {
@@ -1005,15 +1016,26 @@ select.btn.menu:disabled { opacity: 1; }
       const section = document.getElementById(`machine-${m.name}`);
       if (!section) continue;
       section.classList.toggle("needs-attention", issues.length > 0);
-      section.querySelector("summary").replaceChildren(
-        h("span", { class: "machine-identity" }, h("strong", { text: hostLabel(m) }), h("span", { class: "machine-chevron", "aria-hidden": "true", text: "›" })),
-        h("span", { class: "machine-providers" }, providers.map((p) => {
+      const icon = (name, extra = "") => h("span", { class: `host-icon host-icon-${name} ${extra}`, "aria-hidden": "true" });
+      const identity = h("span", { class: "machine-identity" },
+        !issues.length ? icon("check", "machine-healthy") : null,
+        h("strong", { text: hostLabel(m) }),
+        !issues.length ? h("span", { class: "sr", text: "Healthy" }) : null,
+        m.state !== "online" ? h("span", { class: "machine-connection", text: m.state === "offline" ? "Offline" : "Not connected" }) : null,
+        icon("chevron", "machine-chevron"));
+      const children = [identity];
+      if (issues.length && providers.length) {
+        children.push(h("span", { class: "machine-providers" }, providers.map((p) => {
           const name = p.card.descriptor.id === "agy" ? "Agy" : displayName(p.card.descriptor.id);
           return h("span", { class: `machine-provider ${p.cls}`, title: `${displayName(p.card.descriptor.id)}: ${p.text}` },
-            h("span", { "aria-hidden": "true", text: `${p.mark} ${name}` }),
+            icon(p.icon), h("span", { "aria-hidden": "true", text: name }),
             h("span", { class: "sr", text: `${displayName(p.card.descriptor.id)}: ${p.text}` }));
-        })),
-        issues.length ? h("div", { class: "machine-issues", text: issues.join(" · ") }) : "");
+        })));
+      }
+      if (m.state === "online" && !providers.length) {
+        children.push(h("span", { class: "machine-connection", text: "No provider status" }));
+      }
+      section.querySelector("summary").replaceChildren(...children);
       groups[issues.length ? "attention" : "healthy"].push(m);
     }
     const focused = document.activeElement;
