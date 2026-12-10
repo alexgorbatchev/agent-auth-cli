@@ -441,8 +441,43 @@ async fn access_token_exchange_guards_and_error_paths() {
             .unwrap()
             .contains("connect-src 'self'")
     );
+    assert!(
+        page.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("img-src 'self' data:")
+    );
     let html = page.text().await.unwrap();
     assert!(html.contains("agent-auth dashboard"));
+    assert!(html.contains(r#"href="/favicon.svg""#));
+    assert!(html.contains(r#"href="/favicon.ico""#));
+
+    // Embedded favicons are served without the access cookie and match their advertised types.
+    let svg = server
+        .http
+        .get(format!("{}/favicon.svg", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(svg.status(), StatusCode::OK);
+    assert!(
+        svg.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("image/svg+xml")
+    );
+    assert!(svg.text().await.unwrap().contains("<svg"));
+
+    let ico = server
+        .http
+        .get(format!("{}/favicon.ico", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ico.status(), StatusCode::OK);
+    assert_eq!(ico.headers()[header::CONTENT_TYPE], "image/x-icon");
+    let ico_bytes = ico.bytes().await.unwrap();
+    assert!(ico_bytes.starts_with(&[0, 0, 1, 0]), "valid ICO header");
 
     // Every font the page references is embedded, served without the access cookie, and allowed
     // by the page's font-src.
@@ -1405,7 +1440,13 @@ async fn hub_refuses_unknown_tokens_and_keeps_machine_routes_apart() {
     let connect = &hub.connect;
     let resp = http.get(format!("{connect}/health")).send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    for path in ["/", "/api/hub", "/api/machines/build-box/check"] {
+    for path in [
+        "/",
+        "/favicon.svg",
+        "/favicon.ico",
+        "/api/hub",
+        "/api/machines/build-box/check",
+    ] {
         let resp = http.get(format!("{connect}{path}")).send().await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
     }
@@ -1927,7 +1968,7 @@ async fn uninstalled_providers_skip_probes_and_track_install_changes() {
 }
 
 #[tokio::test]
-async fn dashboard_ui_hides_errors_and_stale_state_for_uninstalled_providers() {
+async fn dashboard_ui_hides_uninstalled_providers_and_handles_empty_states() {
     let hub = start_hub(
         vec![enrolled("legacy-host", MACHINE_TOKEN)],
         AuthMode::None,
@@ -2126,9 +2167,13 @@ function makeDom(mode) {
 
 async function runPage(html, mode, payload) {
   const { doc, Node } = makeDom(mode);
+  const listeners = new Map();
   class FakeEventSource {
     constructor() { this.readyState = 1; }
-    addEventListener() {}
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    }
     close() {}
   }
   const sandbox = {
@@ -2151,7 +2196,10 @@ async function runPage(html, mode, payload) {
   vm.runInNewContext(extractScript(html), sandbox);
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  return doc;
+  const emit = (type, data) => {
+    for (const fn of listeners.get(type) || []) fn({ data: JSON.stringify(data) });
+  };
+  return { doc, emit };
 }
 
 function card(id, available, report, checked_at = "2026-12-10T14:26:26Z") {
@@ -2188,6 +2236,13 @@ const authed = (provider, email) => ({
   account: { email, plan: "max", auth_method: "oauth", workspace: null },
   error: null,
 });
+const unauthed = (provider) => ({
+  schema_version: 1,
+  provider,
+  status: "unauthenticated",
+  account: null,
+  error: null,
+});
 const timeoutErr = {
   schema_version: 1,
   provider: "claude",
@@ -2204,11 +2259,10 @@ const timeoutErr = {
 (async () => {
   const [hubHtml, machineHtml] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 
-  // 1. Hub mode: legacy 1.3.0 machine with available:false + provider_not_found error stays quiet,
-  //    stale authenticated data on an uninstalled card is hidden, and real errors on installed cards stay visible.
-  const hubDoc = await runPage(hubHtml, "hub", {
+  // 1. Hub mode: uninstalled providers are hidden from both summary pills and expanded cards.
+  const { doc: hubDoc, emit: emitHub } = await runPage(hubHtml, "hub", {
     schema_version: 1,
-    hub: { version: "1.4.1", auth: "none", started_at: "2026-12-10T20:00:00Z" },
+    hub: { version: "1.4.2", auth: "none", started_at: "2026-12-10T20:00:00Z" },
     machines: [
       {
         name: "legacy-host",
@@ -2227,55 +2281,99 @@ const timeoutErr = {
         display_name: null,
         state: "online",
         since: "2026-12-10T20:00:00Z",
-        version: "1.4.1",
+        version: "1.4.2",
         providers: [
-          card("codex", false, authed("codex", "stale@example.com")),
+          card("codex", false, providerNotFound),
           card("claude", true, timeoutErr),
+          card("agy", true, unauthed("agy")),
+        ],
+      },
+      {
+        name: "empty-host",
+        display_name: null,
+        state: "online",
+        since: "2026-12-10T20:00:00Z",
+        version: "1.4.2",
+        providers: [
+          card("codex", false, null, null),
+          card("claude", false, null, null),
+          card("agy", false, null, null),
         ],
       },
     ],
   });
 
-  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-legacy-host"), "legacy host with uninstalled codex should be healthy");
-  const legacyCodex = hubDoc.getElementById("card-legacy-host--codex");
-  assert.equal(legacyCodex.querySelector(".badge").textContent, "Not installed");
-  assert.equal(legacyCodex.querySelector(".note.bad"), null, "uninstalled card must not render error note");
-  assert.equal(legacyCodex.querySelector(".checked"), null, "uninstalled card must not render checked timestamp");
-  assert.ok(!legacyCodex.textContent.includes("not found on PATH"), legacyCodex.textContent);
-  assert.ok(legacyCodex.querySelector(".when").textContent.includes("isn't installed on legacy-host"));
-  assert.equal(legacyCodex.querySelectorAll("button, select").every((c) => c.disabled), true);
+  // Healthy host with uninstalled codex hides codex everywhere.
+  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-legacy-host"));
+  assert.equal(hubDoc.getElementById("card-legacy-host--codex"), null, "uninstalled codex card must not render");
+  assert.ok(!hubDoc.getElementById("machine-legacy-host").textContent.includes("Codex"));
+  assert.ok(hubDoc.getElementById("card-legacy-host--claude"));
+  assert.ok(hubDoc.getElementById("card-legacy-host--agy"));
 
-  assert.ok(hubDoc.getElementById("grid-attention").querySelector("#machine-mixed-host"), "host with real claude error needs attention");
-  const staleCodex = hubDoc.getElementById("card-mixed-host--codex");
-  assert.equal(staleCodex.querySelector(".badge").textContent, "Not installed");
-  assert.equal(staleCodex.querySelector(".facts"), null, "uninstalled card must not render stale account facts");
-  assert.equal(staleCodex.querySelector(".danger"), null, "uninstalled card must not offer Sign out");
-  assert.ok(!staleCodex.textContent.includes("stale@example.com"), staleCodex.textContent);
-  assert.ok(!staleCodex.textContent.includes("Sign in again"), staleCodex.textContent);
-
+  // Attention host with uninstalled codex omits codex pill and card, keeps real claude error.
+  const mixedHost = hubDoc.getElementById("machine-mixed-host");
+  assert.ok(hubDoc.getElementById("grid-attention").querySelector("#machine-mixed-host"));
+  const pills = mixedHost.querySelector("summary").querySelectorAll(".machine-provider");
+  assert.equal(pills.length, 2, "only installed providers appear in summary pills");
+  assert.ok(!mixedHost.textContent.includes("Codex"), "codex must not appear in summary or cards");
+  assert.equal(hubDoc.getElementById("card-mixed-host--codex"), null);
   const realErrClaude = hubDoc.getElementById("card-mixed-host--claude");
   assert.equal(realErrClaude.querySelector(".badge").textContent, "Check failed");
-  const errNote = realErrClaude.querySelector(".note.bad");
-  assert.ok(errNote, "available provider error must render");
-  assert.ok(errNote.textContent.includes("status check timed out"), errNote.textContent);
-  assert.ok(errNote.textContent.includes("Retry the check."), errNote.textContent);
+  assert.ok(realErrClaude.querySelector(".note.bad").textContent.includes("status check timed out"));
 
-  // 2. Standalone machine mode: same behavior for uninstalled vs installed errors.
-  const machineDoc = await runPage(machineHtml, "machine", {
+  // Host with zero installed providers stays healthy and renders a clean empty note.
+  const emptyHost = hubDoc.getElementById("machine-empty-host");
+  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-empty-host"));
+  assert.ok(!emptyHost.querySelector("summary").textContent.includes("No provider status"));
+  assert.equal(emptyHost.querySelectorAll(".card").length, 0);
+  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("No supported provider CLIs are installed"));
+
+  // Live SSE update removes an uninstalled provider card and shows it again if reinstalled.
+  emitHub("machine", {
+    name: "empty-host",
+    display_name: null,
+    state: "online",
+    since: "2026-12-10T20:00:00Z",
+    version: "1.4.2",
+    providers: [
+      card("codex", true, authed("codex", "dev@example.com")),
+      card("claude", false, null, null),
+      card("agy", false, null, null),
+    ],
+  });
+  assert.ok(hubDoc.getElementById("card-empty-host--codex"), "reinstalled codex card appears");
+  assert.equal(emptyHost.querySelector(".machine-note"), null, "empty note clears once installed");
+
+  emitHub("machine", {
+    name: "empty-host",
+    display_name: null,
+    state: "online",
+    since: "2026-12-10T20:00:00Z",
+    version: "1.4.2",
+    providers: [
+      card("codex", false, null, null),
+      card("claude", false, null, null),
+      card("agy", false, null, null),
+    ],
+  });
+  assert.equal(hubDoc.getElementById("card-empty-host--codex"), null, "uninstalled codex card is removed");
+  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("No supported provider CLIs are installed"));
+
+  // 2. Standalone machine mode: hides uninstalled providers and shows empty note when none installed.
+  const { doc: machineDoc, emit: emitMachine } = await runPage(machineHtml, "machine", {
     schema_version: 1,
-    dashboard: { version: "1.4.1", auth: "none", started_at: "2026-12-10T20:00:00Z" },
+    dashboard: { version: "1.4.2", auth: "none", started_at: "2026-12-10T20:00:00Z" },
     providers: [
       card("codex", false, providerNotFound),
       card("claude", true, timeoutErr),
     ],
   });
-  const localCodex = machineDoc.getElementById("card-codex");
-  assert.equal(localCodex.querySelector(".badge").textContent, "Not installed");
-  assert.equal(localCodex.querySelector(".note.bad"), null);
-  assert.equal(localCodex.querySelector(".checked"), null);
-  const localClaude = machineDoc.getElementById("card-claude");
-  assert.equal(localClaude.querySelector(".badge").textContent, "Check failed");
-  assert.ok(localClaude.querySelector(".note.bad").textContent.includes("status check timed out"));
+  assert.equal(machineDoc.getElementById("card-codex"), null);
+  assert.ok(machineDoc.getElementById("card-claude").querySelector(".note.bad").textContent.includes("status check timed out"));
+
+  emitMachine("provider", card("claude", false, null, null));
+  assert.equal(machineDoc.getElementById("card-claude"), null);
+  assert.ok(machineDoc.getElementById("root").querySelector(".machine-note").textContent.includes("No supported provider CLIs are installed on this machine."));
 })().catch((err) => { console.error(err); process.exit(1); });
 "##;
 

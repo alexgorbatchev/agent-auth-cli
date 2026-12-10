@@ -36,6 +36,8 @@ where
 }
 
 const INDEX_HTML: &str = include_str!("ui/index.html");
+const FAVICON_SVG: &str = include_str!("ui/favicon.svg");
+const FAVICON_ICO: &[u8] = include_bytes!("ui/favicon.ico");
 /// Maple Mono 7.9 (SIL Open Font License 1.1, see `ui/fonts/LICENSE.txt`), one file per weight.
 /// The version is part of each name so the immutable cache never serves a stale font.
 const FONTS: &[(&str, &[u8])] = &[
@@ -59,7 +61,7 @@ const FONTS: &[(&str, &[u8])] = &[
 const FONT_LICENSE: &str = include_str!("ui/fonts/LICENSE.txt");
 const COOKIE_NAME: &str = "agent_auth_dashboard";
 const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
-    style-src 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'; \
+    style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; \
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Which page the UI renders: one machine's providers, or every machine connected to a hub.
@@ -162,6 +164,8 @@ where
 {
     Router::new()
         .route("/", get(index))
+        .route("/favicon.svg", get(favicon_svg))
+        .route("/favicon.ico", get(favicon_ico))
         .route("/fonts/LICENSE.txt", get(font_license))
         .route("/fonts/{name}", get(font))
         .route("/api/access", post(access))
@@ -219,6 +223,28 @@ async fn index(State(gate): State<Gate>) -> impl IntoResponse {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Html(gate.page.to_string()),
+    )
+}
+
+async fn favicon_svg() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        FAVICON_SVG,
+    )
+}
+
+async fn favicon_ico() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/x-icon"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        FAVICON_ICO,
     )
 }
 

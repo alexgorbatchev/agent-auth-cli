@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-10 13:50
+last_modified: 2026-12-10 14:35
 status: current
 ---
 
@@ -95,7 +95,8 @@ status: current
 
 All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `ProviderStatusReport`, `SessionSnapshot`, and `ErrorDetail`. Errors return a non-2xx status with `{"schema_version":1,"error":{code,message,retryable,hint}}`.
 
-- `GET /`: the embedded single-file UI. Its Content-Security-Policy allows only inline script and style, same-origin requests, and same-origin fonts.
+- `GET /`: the embedded single-file UI. Its Content-Security-Policy allows only inline script and style, same-origin requests, same-origin fonts, and same-origin or data images.
+- `GET /favicon.svg` and `GET /favicon.ico`: embedded dashboard favicons, served without the access cookie and cached (`max-age=86400`).
 - `GET /fonts/<name>.woff2`: the embedded Maple Mono 7.9 weights the UI uses (`maple-mono-7.9-400` to `-700`), served without the access cookie and cached as immutable; `GET /fonts/LICENSE.txt` serves the font license. Unknown names return 404.
 - `POST /api/access` `{"token":"..."}`: exchanges the token for an `HttpOnly`, `SameSite=Strict` cookie (`204`); wrong token `401 dashboard_unauthorized`. With `--auth none` always `204`.
 - Every other `/api/*` request without a valid cookie: `401 dashboard_unauthorized`.
@@ -134,4 +135,4 @@ Dashboard error codes and HTTP statuses: `dashboard_unauthorized` (401), `dashbo
 - `AGENT`: `1`, `true`, or `yes` (case-insensitive) enables compact `key:value` agent output and the agent help skill alert.
 - `AGENT_AUTH_RUNTIME_DIR`: overrides the default per-user runtime directory for Unix domain sockets (`0700`).
 
-The hub overview shows compact host cards grouped into Needs attention and Healthy, alphabetized by display name with enrolled name as a tie-breaker. Healthy host summaries show one check beside the name. Hosts needing attention show provider status badges; expand the host for sign-out explanations and provider controls. Disconnected hosts show unknown current provider states; unavailable provider executables are marked Not installed without making an otherwise healthy host unhealthy. Expand a host for the enrolled name, connection details, provider accounts, and sign-in controls. Display names are optional in hello messages; invalid remote labels are ignored.
+The hub overview shows compact host cards grouped into Needs attention and Healthy, alphabetized by display name with enrolled name as a tie-breaker. Healthy host summaries show one check beside the name. Hosts needing attention show provider status badges; expand the host for sign-out explanations and provider controls. Disconnected hosts show unknown current provider states; unavailable provider executables are hidden from host summaries and card lists without making an otherwise healthy host unhealthy. Expand a host for the enrolled name, connection details, provider accounts, and sign-in controls. Display names are optional in hello messages; invalid remote labels are ignored.

@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>agent-auth dashboard</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="preload" href="/fonts/maple-mono-7.9-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/maple-mono-7.9-600.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -156,12 +158,8 @@ main { padding: 20px 0 48px; }
 .note .hint { color: var(--muted); display: block; }
 
 .card-foot {
-  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "when" "slots";
-  align-items: center; gap: 8px; padding: 12px 16px 14px; margin-top: 12px;
+  display: flex; align-items: center; gap: 8px; padding: 12px 16px 14px; margin-top: 12px;
 }
-.card-foot .when { grid-area: when; color: var(--faint); font-size: 12px; }
-.card-foot .when:empty { display: none; }
-.card-foot .slots { grid-area: slots; justify-self: start; }
 /* A native select styled as the Sign in button; its options are the sign-in methods. */
 select.btn.menu { appearance: none; -webkit-appearance: none; text-align: center; text-align-last: center; }
 select.btn.menu option { background: var(--surface); color: var(--text); }
@@ -256,7 +254,6 @@ select.btn.menu:disabled { opacity: 1; }
 .host-icon-check { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m5%2012%204%204L19%206%22%2F%3E%3C%2Fsvg%3E"); }
 .host-icon-warning { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%203%2010%2018H2L12%203Z%22%2F%3E%3Cpath%20d%3D%22M12%209v4m0%204h.01%22%2F%3E%3C%2Fsvg%3E"); }
 .host-icon-unknown { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%229%22%2F%3E%3Cpath%20d%3D%22M9.5%209a2.5%202.5%200%200%201%205%20.5c0%201.5-2.5%201.5-2.5%203M12%2017h.01%22%2F%3E%3C%2Fsvg%3E"); }
-.host-icon-minus { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%2012h14%22%2F%3E%3C%2Fsvg%3E"); }
 .host-icon-refresh { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M20%207v5h-5M4%2017v-5h5%22%2F%3E%3Cpath%20d%3D%22M6%207a7%207%200%200%201%2012-1l2%203M4%2015l2%203a7%207%200%200%200%2012-1%22%2F%3E%3C%2Fsvg%3E"); }
 .host-icon-chevron { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m9%205%207%207-7%207%22%2F%3E%3C%2Fsvg%3E"); }
 .machine[open] { grid-column: 1 / -1; }
@@ -488,14 +485,16 @@ select.btn.menu:disabled { opacity: 1; }
       ui.inputError = card.session.error;
     }
     if (card.logout.state === "running" || card.logout.error) ui.confirmLogout = false;
-    renderCard(key);
     if (machine) {
       const m = state.machines.get(machine);
       if (m) {
-        m.providers = m.providers.map((p) => p.descriptor.id === pid ? card : p);
-        refreshOverview();
+        const idx = m.providers.findIndex((p) => p.descriptor.id === pid);
+        if (idx >= 0) m.providers[idx] = card;
+        else m.providers.push(card);
       }
     }
+    renderCard(key);
+    if (machine) refreshOverview();
   }
 
   // Update the card behind `key` with a newer copy returned by an action.
@@ -515,6 +514,7 @@ select.btn.menu:disabled { opacity: 1; }
     state.where.clear();
     root.replaceChildren();
     for (const card of data.providers) putCard(card);
+    syncEmptyState(null);
     $("sub").textContent = `v${data.dashboard.version} · sign-in status for this machine`;
     showControls();
     document.title = "agent-auth dashboard";
@@ -737,9 +737,7 @@ select.btn.menu:disabled { opacity: 1; }
   }
 
   function badgeFor(card) {
-    const d = card.descriptor;
     const report = card.check.report;
-    if (!d.available) return h("span", { class: "badge" }, "Not installed");
     if (card.session && ACTIVE.has(card.session.status)) return h("span", { class: "badge busy" }, h("span", { class: "spin" }), "Signing in");
     if (card.check.state === "checking" && !report) return h("span", { class: "badge busy" }, h("span", { class: "spin" }), "Checking");
     if (!report) return h("span", { class: "badge" }, "Not checked");
@@ -753,7 +751,6 @@ select.btn.menu:disabled { opacity: 1; }
   }
 
   function factsFor(card) {
-    if (!card.descriptor.available) return null;
     const acct = card.check.report?.status === "authenticated" ? card.check.report.account : null;
     if (!acct) return null;
     const rows = [
@@ -767,7 +764,6 @@ select.btn.menu:disabled { opacity: 1; }
   }
 
   function checkErrorFor(card) {
-    if (!card.descriptor.available) return null;
     const r = card.check.report;
     if (r?.status !== "error" || !r.error) return null;
     return h("p", { class: "note bad" }, r.error.message, r.error.hint ? h("span", { class: "hint", text: r.error.hint }) : null);
@@ -903,10 +899,7 @@ select.btn.menu:disabled { opacity: 1; }
     const loggingOut = card.logout.state === "running";
     const busy = sessionActive || loggingOut || ui.busy === "login" || ui.busy === "logout";
 
-    // The last-checked time lives in the header beside the badge; the footer only explains a
-    // missing CLI.
-    const when = d.available ? "" : `The ${displayName(pidOf(id))} command-line tool (${d.binary}) isn't installed on ${where(id)}.`;
-    const signedIn = d.available && report?.status === "authenticated";
+    const signedIn = report?.status === "authenticated";
     const offerSignIn = !sessionActive && !ui.confirmLogout;
     const offerSignOut = signedIn && d.supports_logout && !ui.confirmLogout;
 
@@ -918,7 +911,7 @@ select.btn.menu:disabled { opacity: 1; }
       return name === "signin" ? h("span", { class: "slot slot-signin", "aria-hidden": "true" }) : null;
     };
     const checkBtn = h("button", {
-      class: "btn", type: "button", disabled: !d.available || checking || ui.busy === "check",
+      class: "btn", type: "button", disabled: checking || ui.busy === "check",
       onclick: () => actions.check(id), "aria-label": `Check ${label(id)} status`,
     }, checking ? h("span", { class: "spin" }) : null, "Check");
     const signOutBtn = offerSignOut ? h("button", {
@@ -938,7 +931,7 @@ select.btn.menu:disabled { opacity: 1; }
       placeholder.selected = true;
       placeholder.hidden = true;
       signInBtn = h("select", {
-        class: `${signInClass} menu`, disabled: !d.available || busy,
+        class: `${signInClass} menu`, disabled: busy,
         "aria-label": `${signInLabel}: choose a method`,
         onchange: (ev) => {
           const chosen = ev.target.value;
@@ -950,13 +943,12 @@ select.btn.menu:disabled { opacity: 1; }
       }, placeholder, methods.map((m) => h("option", { value: m, text: METHOD_LABELS[m] || m })));
     } else if (offerSignIn) {
       signInBtn = h("button", {
-        class: signInClass, type: "button", disabled: !d.available || busy,
+        class: signInClass, type: "button", disabled: busy,
         onclick: () => actions.login(id),
       }, ui.busy === "login" ? h("span", { class: "spin" }) : null, signInLabel);
     }
 
     return h("div", { class: "card-foot" },
-      h("span", { class: "when", text: when }),
       h("span", { class: "slots" }, slot("signin", signInBtn), slot("check", checkBtn), slot("signout", signOutBtn)));
   }
 
@@ -991,7 +983,6 @@ select.btn.menu:disabled { opacity: 1; }
 
   function providerSummary(m, card) {
     if (m.state !== "online") return { cls: "", icon: "unknown", text: "Unknown while host is disconnected", trouble: true };
-    if (!card.descriptor.available) return { cls: "", icon: "minus", text: "Not installed", trouble: false };
     if (card.logout.error) return { cls: "bad", icon: "warning", text: "Sign-out failed", trouble: true };
     if (card.session && ACTIVE.has(card.session.status)) return { cls: "warn", icon: "refresh", text: "Signing in", trouble: true };
     if (card.session?.status === "failed") return { cls: "bad", icon: "warning", text: "Sign-in failed", trouble: true };
@@ -1003,10 +994,11 @@ select.btn.menu:disabled { opacity: 1; }
   }
 
   function hostSummary(m) {
-    const providers = m.providers.map((card) => ({ card, ...providerSummary(m, card) }));
+    const installed = m.providers.filter((card) => card.descriptor.available);
+    const providers = installed.map((card) => ({ card, ...providerSummary(m, card) }));
     const issues = m.state !== "online" ? [m.state === "offline" ? "Offline · provider states unknown" : "Not connected yet"]
       : providers.filter((p) => p.trouble).map((p) => `${displayName(p.card.descriptor.id)}: ${p.text.toLowerCase()}`);
-    if (m.state === "online" && !providers.length) issues.push("No provider status reported");
+    if (m.state === "online" && !m.providers.length) issues.push("No provider status reported");
     return { providers, issues };
   }
 
@@ -1034,7 +1026,7 @@ select.btn.menu:disabled { opacity: 1; }
             h("span", { class: "sr", text: `${displayName(p.card.descriptor.id)}: ${p.text}` }));
         })));
       }
-      if (m.state === "online" && !providers.length) {
+      if (m.state === "online" && !m.providers.length) {
         children.push(h("span", { class: "machine-connection", text: "No provider status" }));
       }
       section.querySelector("summary").replaceChildren(...children);
@@ -1055,6 +1047,27 @@ select.btn.menu:disabled { opacity: 1; }
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
   }
 
+  function syncEmptyState(machine) {
+    if (HUB) {
+      const m = state.machines.get(machine);
+      const section = document.getElementById(`machine-${machine}`);
+      if (!m || !section) return;
+      section.querySelector(".machine-note")?.remove();
+      const note = !m.providers.length
+        ? "Waiting for this host to report its providers."
+        : !m.providers.some((p) => p.descriptor.available)
+          ? "No supported provider CLIs are installed on this host."
+          : null;
+      if (note) section.querySelector(".cards").before(h("p", { class: "machine-note", text: note }));
+      return;
+    }
+    root.querySelector(".machine-note")?.remove();
+    const any = [...state.cards.values()].some((c) => c.descriptor.available);
+    if (!any && state.cards.size) {
+      root.append(h("p", { class: "machine-note", text: "No supported provider CLIs are installed on this machine." }));
+    }
+  }
+
   // Native disclosure retains open state and keyboard access while live cards update.
   function renderMachine(name) {
     const m = state.machines.get(name);
@@ -1067,10 +1080,7 @@ select.btn.menu:disabled { opacity: 1; }
       document.getElementById("grid-attention").append(section);
     }
     section.querySelector(".machine-head").replaceWith(machineHead(m));
-    section.querySelector(".machine-note")?.remove();
-    if (!m.providers.length) {
-      section.querySelector(".cards").before(h("p", { class: "machine-note", text: "Waiting for this host to report its providers." }));
-    }
+    syncEmptyState(name);
     for (const key of state.order) if (machineOf(key) === name) renderCard(key);
   }
 
@@ -1080,6 +1090,11 @@ select.btn.menu:disabled { opacity: 1; }
     const d = card.descriptor;
     const pid = pidOf(id);
     const machine = machineOf(id);
+    if (!d.available) {
+      cardEl(id)?.remove();
+      syncEmptyState(machine);
+      return;
+    }
     const meta = PROVIDERS[pid] || { name: pid, mark: pid.slice(0, 2) };
     const container = machine ? document.getElementById(`cards-${machine}`) : root;
     if (!container) return;
@@ -1093,7 +1108,7 @@ select.btn.menu:disabled { opacity: 1; }
         markFor(pid, meta),
         h("div", { class: "title" }, h(machine ? "h3" : "h2", { id: `title-${id}`, text: meta.name })),
         h("span", { class: "status" },
-          card.check.checked_at && d.available
+          card.check.checked_at
             ? h("span", { class: "checked", "data-checked": card.check.checked_at, text: `Checked ${ago(card.check.checked_at)}` })
             : null,
           badgeFor(card))),
@@ -1115,6 +1130,7 @@ select.btn.menu:disabled { opacity: 1; }
       const next = state.order.slice(idx + 1).map(cardEl).find((n) => n && n.parentNode === container);
       container.insertBefore(el, next || null);
     }
+    syncEmptyState(machine);
 
     if (hadFocus) {
       const target = el.querySelector(`[data-focus=${hadFocus}]`);
