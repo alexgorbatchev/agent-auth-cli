@@ -1,6 +1,6 @@
 [package]
 name = "agent-auth-cli"
-version = "1.4.1"
+version = "1.4.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
