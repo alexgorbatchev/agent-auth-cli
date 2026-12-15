@@ -289,6 +289,9 @@ async fn execute_inner(
 
                 if let Some(provider_id) = leaf.get_one::<String>("provider") {
                     let adapter = registry.get(provider_id)?;
+                    if !adapter.supports_usage() {
+                        return Err(adapter.unsupported("usage"));
+                    }
                     let ctx = registry.build_context(
                         adapter.as_ref(),
                         explicit_bin,
@@ -316,28 +319,25 @@ async fn execute_inner(
                         let fold_home = fold_home.clone();
                         set.spawn(async move {
                             let report = match ctx_res {
-                                Ok(ctx) => match adapter.usage(&ctx, timeout).await {
-                                    Ok(r) => r,
-                                    Err(err) => ProviderUsageReport {
-                                        schema_version: SCHEMA_VERSION,
-                                        provider: adapter.id().to_owned(),
-                                        status: ProviderUsageState::Error,
-                                        plan: None,
-                                        buckets: Vec::new(),
-                                        extra_usage: None,
-                                        error: Some(err.to_detail(fold_home.as_deref())),
-                                    },
-                                },
-                                Err(err) => ProviderUsageReport {
+                                Ok(ctx) => adapter.usage(&ctx, timeout).await,
+                                Err(err) => Err(err),
+                            }
+                            .unwrap_or_else(|err| {
+                                ProviderUsageReport {
                                     schema_version: SCHEMA_VERSION,
                                     provider: adapter.id().to_owned(),
-                                    status: ProviderUsageState::Error,
+                                    status: if matches!(err, AuthError::UnsupportedOperation { .. })
+                                    {
+                                        ProviderUsageState::Unavailable
+                                    } else {
+                                        ProviderUsageState::Error
+                                    },
                                     plan: None,
                                     buckets: Vec::new(),
                                     extra_usage: None,
                                     error: Some(err.to_detail(fold_home.as_deref())),
-                                },
-                            };
+                                }
+                            });
                             (idx, report)
                         });
                     }
@@ -383,21 +383,7 @@ async fn execute_inner(
                 let provider_id = leaf.get_one::<String>("provider").unwrap();
                 let adapter = registry.get(provider_id)?;
                 if !adapter.supports_logout() {
-                    let ctx_sandbox = Arc::new(Sandbox::new_for_exe(
-                        &runtime_dir,
-                        "logout",
-                        &environment.worker_exe,
-                    )?);
-                    let dummy_ctx = crate::providers::ProviderContext {
-                        binary: PathBuf::from(adapter.binary_name()),
-                        home: None,
-                        extra_env: BTreeMap::new(),
-                        claude_console: false,
-                        claude_sso: false,
-                        claude_email: None,
-                        sandbox: ctx_sandbox,
-                    };
-                    adapter.logout(&dummy_ctx, Duration::from_secs(1)).await?;
+                    return Err(adapter.unsupported("logout"));
                 }
                 let explicit_bin = leaf
                     .get_one::<PathBuf>("provider-bin")

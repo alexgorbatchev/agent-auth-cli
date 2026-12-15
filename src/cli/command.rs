@@ -43,7 +43,7 @@ pub fn command(mode: Mode) -> Command {
     };
 
     let root = Command::new("agent-auth")
-        .about("Non-blocking OAuth login broker for AI coding agent harnesses")
+        .about("Non-blocking sign-in for command-line tools")
         .disable_version_flag(true)
         .arg_required_else_help(true)
         .arg(
@@ -83,7 +83,7 @@ pub fn command(mode: Mode) -> Command {
                         .arg(
                             Arg::new("provider")
                                 .value_name("name")
-                                .help("Provider ID to inspect (codex, claude, or agy/antigravity); omitted checks all"),
+                                .help("Provider ID to inspect (see provider list); omitted checks all"),
                         )
                         .arg(provider_bin_arg())
                         .arg(home_arg())
@@ -98,11 +98,11 @@ pub fn command(mode: Mode) -> Command {
                 )
                 .subcommand(
                     Command::new("usage")
-                        .about("Show usage and rate-limit quotas for one or all providers")
+                        .about("Show quotas where supported for one or all providers")
                         .arg(
                             Arg::new("provider")
                                 .value_name("name")
-                                .help("Provider ID to inspect (codex, claude, or agy/antigravity); omitted checks all"),
+                                .help("Provider ID to inspect (see provider list); omitted checks all"),
                         )
                         .arg(provider_bin_arg())
                         .arg(home_arg())
@@ -122,7 +122,7 @@ pub fn command(mode: Mode) -> Command {
                             Arg::new("provider")
                                 .value_name("name")
                                 .required(true)
-                                .help("Provider ID to sign in (codex, claude, or agy/antigravity)"),
+                                .help("Provider ID to sign in (see provider list)"),
                         )
                         .arg(
                             Arg::new("method")

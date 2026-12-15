@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
+fn legacy_usage() -> bool {
+    true
+}
+
 pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -271,6 +275,9 @@ pub struct ProviderDescriptor {
     pub default_method: AuthMethod,
     pub supported_methods: Vec<AuthMethod>,
     pub supports_logout: bool,
+    // Older dashboards only knew providers with quota support.
+    #[serde(default = "legacy_usage")]
+    pub supports_usage: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

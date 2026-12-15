@@ -297,6 +297,10 @@ impl ProviderAdapter for CodexProvider {
         &[AuthMethod::Device, AuthMethod::Oauth]
     }
 
+    fn supports_usage(&self) -> bool {
+        true
+    }
+
     fn supports_logout(&self) -> bool {
         true
     }

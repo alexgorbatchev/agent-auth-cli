@@ -1,14 +1,16 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-10 14:35
+last_modified: 2026-12-15 10:00
 status: current
 ---
 
 ## Commands
 
+Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
+
 - `agent-auth`: root command; prints help when no subcommand is given.
 - `agent-auth provider`: provider command group.
-- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`), their default and supported methods, logout support, and whether each binary is on `PATH`.
+- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`), their default and supported methods, usage and logout support, and whether each binary is on `PATH`.
 - `agent-auth provider status [name]`: inspect authentication status for one provider or all providers when `[name]` is omitted.
 - `agent-auth provider usage [name]`: fetch normalized usage and rate-limit quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`) for one provider or all providers when `[name]` is omitted.
 - `agent-auth provider login <name>`: launch a detached per-session worker, wait for the provider auth URL (and optional user code), print the session snapshot, and exit immediately.
@@ -109,7 +111,7 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `POST /api/sessions/{id}/submit` `{"input":"..."}`: `200 SessionSnapshot` once the worker accepts the input (`exchanging` or `authenticated`) or rejects it (still `awaiting_input` with `error`). Input is never logged or persisted.
 - `POST /api/sessions/{id}/cancel` `{}`: `200 SessionSnapshot`.
 - `POST /api/sessions/{id}/dismiss` `{}`: `204`; clears a terminal snapshot from its card (`409 session_active` while the session is still active, `404 session_not_found` otherwise).
-- `POST /api/providers/{id}/logout` `{}`: `202 ProviderCard`; `409 unsupported_operation` when `supports_logout` is `false` (no current provider).
+- `POST /api/providers/{id}/logout` `{}`: `202 ProviderCard`; `409 unsupported_operation` when `supports_logout` is `false`.
 - `GET /api/events`: Server-Sent Events; each change opens with a `: connected` comment, then emits `event: provider` with `data: ProviderCard` (check start/finish, session transitions from any client, logout start/finish) and a `: keepalive` comment every 15 seconds. Clients refetch `GET /api/dashboard` on (re)connect.
 - Provider ids accept aliases (`antigravity` → `agy`); responses use the canonical id. Automatic checks run only once at start, after a sign-in reaches `authenticated`, and after a logout finishes.
 

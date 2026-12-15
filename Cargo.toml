@@ -4,7 +4,7 @@ version = "1.4.3"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
-description = "Non-blocking OAuth login broker CLI for AI coding agent harnesses"
+description = "Non-blocking sign-in for command-line tools"
 
 [[bin]]
 name = "agent-auth"

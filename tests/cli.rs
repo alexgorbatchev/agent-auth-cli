@@ -96,6 +96,10 @@ async fn provider_list_and_completion_render_cleanly_in_all_modes() {
         assert_eq!(val["providers"][0]["id"], "codex");
         assert_eq!(val["providers"][0]["default_method"], "device");
         assert_eq!(val["providers"][2]["id"], "agy");
+        for descriptor in &val["providers"].as_array().unwrap()[..3] {
+            assert_eq!(descriptor["supports_usage"], true);
+            assert_eq!(descriptor["supports_logout"], true);
+        }
         assert_eq!(val["providers"][2]["aliases"][0], "antigravity");
         assert!(text.contains("antigravity"));
     }
@@ -276,4 +280,29 @@ fn skill_install_help_and_existing_completion_work() {
             .unwrap()
             .contains("complete ")
     );
+}
+
+#[test]
+fn provider_capabilities_round_trip_independently_of_installation() {
+    use agent_auth_cli::protocol::ProviderDescriptor;
+    let legacy = serde_json::json!({
+        "id":"example","binary":"example","aliases":[],"available":false,
+        "default_method":"device","supported_methods":["device"],"supports_logout":true
+    });
+    let original: ProviderDescriptor = serde_json::from_value(legacy).unwrap();
+    assert!(original.supports_usage);
+    for supports_usage in [false, true] {
+        for supports_logout in [false, true] {
+            let descriptor = ProviderDescriptor {
+                supports_usage,
+                supports_logout,
+                ..original.clone()
+            };
+            let json = serde_json::to_string(&descriptor).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ProviderDescriptor>(&json).unwrap(),
+                descriptor
+            );
+        }
+    }
 }

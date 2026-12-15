@@ -359,26 +359,7 @@ impl Dashboard {
     pub async fn logout(self: &Arc<Self>, id: &str) -> std::result::Result<ProviderCard, ApiError> {
         let adapter = self.adapter(id)?;
         if !adapter.supports_logout() {
-            // The adapter reports its own guidance without running the provider binary.
-            let ctx = ProviderContext {
-                binary: PathBuf::from(adapter.binary_name()),
-                home: None,
-                extra_env: BTreeMap::new(),
-                claude_console: false,
-                claude_sso: false,
-                claude_email: None,
-                sandbox: Arc::clone(&self.sandbox),
-            };
-            let fallback = AuthError::UnsupportedOperation {
-                provider: adapter.id().to_owned(),
-                operation: "logout".into(),
-                hint: format!("{} has no native logout command.", adapter.id()),
-            };
-            let err = adapter
-                .logout(&ctx, Duration::from_secs(1))
-                .await
-                .err()
-                .unwrap_or(fallback);
+            let err = adapter.unsupported("logout");
             return Err(ApiError::from_auth(&err, self.home()));
         }
         let id = adapter.id().to_owned();

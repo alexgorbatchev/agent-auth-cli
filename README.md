@@ -1,4 +1,6 @@
-`agent-auth` brokers non-blocking OAuth sign-in for AI coding agent harnesses (`codex`, `claude`, and `agy`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
+`agent-auth` brokers non-blocking sign-in for command-line tools (`codex`, `claude`, and `agy`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
+
+Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
 
 # What It Does
 

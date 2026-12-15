@@ -72,14 +72,14 @@ pub fn render_provider_list(
                     p.aliases.join(",")
                 };
                 buf.push_str(&format!(
-                    "provider:{} aliases:{} binary:{} available:{} default_method:{} methods:{} supports_logout:{}\n",
+                    "provider:{} aliases:{} binary:{} available:{} default_method:{} methods:{} supports_logout:{} supports_usage:{}\n",
                     p.id,
                     aliases,
                     p.binary,
                     p.available,
                     p.default_method,
                     methods.join(","),
-                    p.supports_logout
+                    p.supports_logout, p.supports_usage
                 ));
             }
             write_folded(out, &buf, home)
@@ -94,6 +94,7 @@ pub fn render_provider_list(
                 "Default Method",
                 "Methods",
                 "Logout",
+                "Usage",
             ]);
             for p in &report.providers {
                 let methods: Vec<&str> = p.supported_methods.iter().map(|m| m.as_str()).collect();
@@ -110,6 +111,7 @@ pub fn render_provider_list(
                     p.default_method.as_str(),
                     &methods.join(", "),
                     if p.supports_logout { "yes" } else { "no" },
+                    if p.supports_usage { "yes" } else { "no" },
                 ]);
             }
             write_folded(out, &format!("{table}\n"), home)

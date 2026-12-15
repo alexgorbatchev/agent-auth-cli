@@ -74,7 +74,20 @@ pub trait ProviderAdapter: Send + Sync {
     fn binary_name(&self) -> &'static str;
     fn default_method(&self) -> AuthMethod;
     fn supported_methods(&self) -> &'static [AuthMethod];
-    fn supports_logout(&self) -> bool;
+    fn supports_logout(&self) -> bool {
+        false
+    }
+    fn supports_usage(&self) -> bool {
+        false
+    }
+
+    fn unsupported(&self, operation: &str) -> AuthError {
+        AuthError::UnsupportedOperation {
+            provider: self.id().into(),
+            operation: operation.into(),
+            hint: "Check provider list for supported actions.".into(),
+        }
+    }
 
     fn resolve_method(&self, choice: AuthMethodChoice) -> Result<AuthMethod> {
         let method = match choice {
@@ -98,9 +111,17 @@ pub trait ProviderAdapter: Send + Sync {
         timeout: Duration,
     ) -> Result<ProviderStatusReport>;
 
-    async fn usage(&self, ctx: &ProviderContext, timeout: Duration) -> Result<ProviderUsageReport>;
+    async fn usage(
+        &self,
+        _ctx: &ProviderContext,
+        _timeout: Duration,
+    ) -> Result<ProviderUsageReport> {
+        Err(self.unsupported("usage"))
+    }
 
-    async fn logout(&self, ctx: &ProviderContext, timeout: Duration) -> Result<()>;
+    async fn logout(&self, _ctx: &ProviderContext, _timeout: Duration) -> Result<()> {
+        Err(self.unsupported("logout"))
+    }
 
     async fn start_session(
         &self,
@@ -161,6 +182,7 @@ impl ProviderRegistry {
                     default_method: p.default_method(),
                     supported_methods: p.supported_methods().to_vec(),
                     supports_logout: p.supports_logout(),
+                    supports_usage: p.supports_usage(),
                 }
             })
             .collect()
