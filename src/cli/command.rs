@@ -129,7 +129,7 @@ pub fn command(mode: Mode) -> Command {
                                 .long("method")
                                 .value_name("name")
                                 .default_value("auto")
-                                .value_parser(["auto", "device", "oauth"])
+                                .value_parser(["auto", "device", "oauth", "pairing"])
                                 .help("Authentication method; auto prefers device when supported"),
                         )
                         .arg(

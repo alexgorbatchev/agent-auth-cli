@@ -425,15 +425,21 @@ impl ProviderAdapter for CodexProvider {
         ctx: &ProviderContext,
         start_timeout: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
+        let params = match method {
+            AuthMethod::Pairing => {
+                return Err(AuthError::UnsupportedMethod {
+                    provider: self.id().into(),
+                    method: method.to_string(),
+                });
+            }
+            AuthMethod::Device => json!({ "type": "chatgptDeviceCode" }),
+            AuthMethod::Oauth => json!({ "type": "chatgpt" }),
+        };
         let mut client = AppServerClient::spawn(ctx).await?;
         if let Err(err) = client.initialize(start_timeout).await {
             client.shutdown().await;
             return Err(err);
         }
-        let params = match method {
-            AuthMethod::Device => json!({ "type": "chatgptDeviceCode" }),
-            AuthMethod::Oauth => json!({ "type": "chatgpt" }),
-        };
         let result = match client
             .request("account/login/start", params, start_timeout)
             .await
@@ -463,6 +469,7 @@ impl ProviderAdapter for CodexProvider {
                     callback_origin: None,
                 }
             }
+            AuthMethod::Pairing => unreachable!("rejected before login"),
             AuthMethod::Oauth => {
                 let auth_url = required_json_str(&result, "authUrl", "codex oauth response")?;
                 let callback_origin = match extract_redirect_uri(&auth_url) {

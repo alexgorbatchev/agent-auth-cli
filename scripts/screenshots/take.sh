@@ -79,6 +79,7 @@ start_machine() {
   port="$(free_port)"
   AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --listen "127.0.0.1:$port" --home "$dir/home" \
     --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
+    --provider-bin "remarkable=$here/fake-remarkable" \
     --provider-bin "agy=$here/fake-agy" "$@" >"$dir/serve.log" 2>&1 &
   last_pid=$!
   servers+=("$last_pid $dir/rt")
@@ -130,23 +131,27 @@ codex_only() {
 }
 all_signed_in() {
   signed_in_mix "$1"
-  touch "$1/.agy-auth.txt"
+  touch "$1/.agy-auth.txt" "$1/.paired"
 }
 all_signed_out() { :; }
 
-three_cards='[...document.querySelectorAll(".card")].length === 3 && !document.querySelector(".badge.busy")'
+provider_cards='[...document.querySelectorAll(".card")].length === 4 && !document.querySelector(".badge.busy")'
 
 start_machine workstation signed_in_mix
-open_page "$dashboard_url" dark 960 720 "$three_cards"
+open_page "$dashboard_url" dark 960 720 "$provider_cards"
 shot dashboard-dark
-open_page "$dashboard_url" light 390 844 "$three_cards"
+open_page "$dashboard_url" light 390 844 "$provider_cards"
 shot dashboard-phone
 stop_servers
 
 start_machine workstation all_signed_out
-open_page "$dashboard_url" dark 960 720 "$three_cards"
+open_page "$dashboard_url" dark 960 720 "$provider_cards"
 ab select '#card-codex select.menu' device
 ab wait --fn '!!document.querySelector("#card-codex .code")'
+ab wait 300
+ab click '#card-remarkable .slot-signin button.primary'
+ab wait --fn '!!document.querySelector("#card-remarkable input[type=password]")'
+ab eval "window.scrollTo(0, 0)"
 ab wait 300
 shot sign-in-dark
 stop_servers
@@ -161,8 +166,8 @@ for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac m
   name="${entry%%:*}"
   start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
 done
-thirty_cards='[...document.querySelectorAll(".card")].length === 30 && !document.querySelector(".badge.busy")'
-open_page "$hub_url" dark 960 720 "$thirty_cards"
+hub_cards='[...document.querySelectorAll(".card")].length === 40 && !document.querySelector(".badge.busy")'
+open_page "$hub_url" dark 960 720 "$hub_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'
 ab wait 300

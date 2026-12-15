@@ -329,11 +329,12 @@ select.btn.menu:disabled { opacity: 1; }
   "use strict";
 
   const PROVIDERS = {
+    remarkable: { name: "reMarkable", mark: "rM" },
     codex: { name: "Codex", mark: "Cx" },
     claude: { name: "Claude Code", mark: "Cl" },
     agy: { name: "Antigravity", mark: "Ag" },
   };
-  const METHOD_LABELS = { device: "Device code", oauth: "Browser sign-in" };
+  const METHOD_LABELS = { pairing: "Device pairing", device: "Device code", oauth: "Browser sign-in" };
   const INPUT_LABELS = {
     code: { label: "Copy the whole code the page shows after you approve, and paste it here", placeholder: "Code from the approval page" },
     code_or_url: { label: "Paste the code, or the full address of the page you end up on", placeholder: "Code or page address" },
@@ -816,7 +817,7 @@ select.btn.menu:disabled { opacity: 1; }
           : h("code", { text: s.auth_url }),
         h("button", { class: "btn small", type: "button", onclick: (ev) => copy(s.auth_url, ev.currentTarget) }, "Copy link"));
       steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
-        h("div", { class: "body" }, h("div", { class: "label", text: "Open the sign-in page and approve access" }), urlRow)));
+        h("div", { class: "body" }, h("div", { class: "label", text: s.method === "pairing" ? "Get a one-time pairing code" : "Open the sign-in page and approve access" }), urlRow)));
 
       if (s.user_code) {
         steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
@@ -827,11 +828,11 @@ select.btn.menu:disabled { opacity: 1; }
       }
 
       if (exp.kind !== "none") {
-        const labels = INPUT_LABELS[exp.kind] || { label: exp.prompt, placeholder: "" };
+        const labels = s.method === "pairing" ? { label: exp.prompt, placeholder: "8-character code" } : INPUT_LABELS[exp.kind] || { label: exp.prompt, placeholder: "" };
         const inputId = `input-${id}`;
         const errId = `input-err-${id}`;
         const input = h("input", {
-          id: inputId, type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+          id: inputId, type: s.method === "pairing" ? "password" : "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
           placeholder: labels.placeholder, value: ui.input, "aria-invalid": ui.inputError ? "true" : false,
           "aria-describedby": ui.inputError ? errId : false, "data-focus": "input",
           oninput: (ev) => { ui.input = ev.target.value; },

@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, and agy (antigravity).
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), and reMarkable.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-15 10:00
+  last_modified: 2026-12-15 14:25
   status: current
 ---
 
@@ -17,6 +17,8 @@ Set `AGENT=1` for compact `key:value` lines, or add `--json` for versioned JSON 
 Run `agent-auth skill install <dir>` to fetch the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/agent-auth`, and prints `installed: <path>` on success. Run `agent-auth help skill install` for argument help.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
+
+For `remarkable`, get explicit consent before replacing credentials. Use a fresh code for each machine, submit through stdin, and never copy device tokens.
 
 ## Standard non-blocking sign-in loop
 

@@ -1,0 +1,3 @@
+#!/bin/sh
+if [ "$*" = "auth status" ] && [ -f "$HOME/.paired" ]; then exit 0; fi
+exit 4

@@ -1,10 +1,14 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-09 09:30
+last_modified: 2026-12-15 14:25
 status: current
 ---
 
 ## Supported providers
+
+### `remarkable`
+
+Run `agent-auth provider status remarkable` on the target machine. Missing or rejected credentials give `unauthenticated`. Cloud failures are errors. To pair, run `agent-auth provider login remarkable` (method `pairing`), open [the pairing page](https://my.remarkable.com/device/desktop/connect), and submit the eight-character code via `agent-auth session submit <id> --input-stdin` or the masked dashboard field. **Submitting replaces existing credentials on that machine.** Obtain explicit consent before re-pairing. The native CLI accepts the code only as a process argument, briefly visible to local process inspection. It selects credentials using `REMARKABLE_CONFIG`, its XDG configuration or `~/.rmapi`. The worker verifies cloud access with `remarkable auth status` after pairing. If verification fails, check status before pairing again. Never transfer device tokens between machines. Usage and logout are unsupported.
 
 ### `codex`
 - **Default method:** `device` (`chatgptDeviceCode` via `codex app-server --stdio`).

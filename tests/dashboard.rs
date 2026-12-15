@@ -178,6 +178,7 @@ impl Fixture {
         BTreeMap::from([
             ("claude".to_owned(), self.claude.clone()),
             ("codex".to_owned(), self.root.join("missing-codex")),
+            ("remarkable".to_owned(), self.root.join("remarkable")),
             ("agy".to_owned(), self.root.join("missing-agy")),
         ])
     }
@@ -585,7 +586,7 @@ async fn access_token_exchange_guards_and_error_paths() {
         .iter()
         .map(|c| c["descriptor"]["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["codex", "claude", "agy"]);
+    assert_eq!(ids, ["codex", "claude", "agy", "remarkable"]);
 
     let (status, body) = server.get("/api/unknown").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -599,7 +600,7 @@ async fn access_token_exchange_guards_and_error_paths() {
     let (status, body) = server.post("/api/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(body["schema_version"], SCHEMA_VERSION);
-    assert_eq!(body["providers"].as_array().unwrap().len(), 3);
+    assert_eq!(body["providers"].as_array().unwrap().len(), 4);
     assert!(unavailable_card(&body["providers"][0]), "{body}");
     assert!(unavailable_card(&body["providers"][2]), "{body}");
 
@@ -958,6 +959,10 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
             "--provider-bin",
             &format!("antigravity={}", fx.root.join("y").display()),
         ])
+        .args([
+            "--provider-bin",
+            &format!("remarkable={}", fx.root.join("remarkable").display()),
+        ])
         .args(extra)
         .arg("--json")
         .stdout(Stdio::piped())
@@ -1294,13 +1299,29 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
     assert_eq!(waiting["state"], "waiting");
     assert!(waiting["providers"].as_array().unwrap().is_empty());
 
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o700)
+        .open(fx.root.join("remarkable"))
+        .unwrap()
+        .write_all(
+            br#"#!/bin/sh
+case "$*" in
+  "auth status") [ -f "$HOME/paired" ] || exit 4 ;;
+  "auth pair ABCD1234") : > "$HOME/paired" ;;
+  *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
     let mut named_link = link(&hub, MACHINE_TOKEN);
     named_link.display_name = Some("Build worker 東京".into());
     let machine = fx.start_linked(AuthMode::Token, Some(named_link)).await;
     let online = wait_machine(&hub.server, "build-box", |m| {
         m["state"] == "online"
             && m["providers"].as_array().is_some_and(|p| {
-                p.len() == 3
+                p.len() == 4
                     && idle_check(provider(m, "claude"))
                     && unavailable_card(provider(m, "codex"))
                     && unavailable_card(provider(m, "agy"))
@@ -1323,7 +1344,7 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
         .post("/api/machines/build-box/check", json!({}))
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    assert_eq!(body["providers"].as_array().unwrap().len(), 3);
+    assert_eq!(body["providers"].as_array().unwrap().len(), 4);
 
     let (status, snap) = hub
         .server
@@ -1360,6 +1381,40 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, body) = hub
+        .server
+        .post(
+            "/api/machines/build-box/providers/remarkable/logout",
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "unsupported_operation");
+    let (status, snap) = hub
+        .server
+        .post(
+            "/api/machines/build-box/providers/remarkable/login",
+            json!({"method":"pairing"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{snap}");
+    assert_eq!(snap["expected_input"]["kind"], "code");
+    let sid = snap["session_id"].as_str().unwrap();
+    let (status, _) = hub
+        .server
+        .post(
+            &format!("/api/machines/build-box/sessions/{sid}/submit"),
+            json!({"input":"ABCD1234"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let paired = wait_machine(&hub.server, "build-box", |m| {
+        provider(m, "remarkable")["check"]["report"]["status"] == "authenticated"
+    })
+    .await;
+    assert!(!paired.to_string().contains("ABCD1234"));
+    assert!(fx.home.join("paired").exists());
 
     // Errors from the machine pass through unchanged.
     let (status, body) = hub
@@ -1401,7 +1456,7 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
     fx.reap_sessions().await;
     machine.stop().await;
     let offline = wait_machine(&hub.server, "build-box", |m| m["state"] == "offline").await;
-    assert_eq!(offline["providers"].as_array().unwrap().len(), 3);
+    assert_eq!(offline["providers"].as_array().unwrap().len(), 4);
     assert_eq!(offline["display_name"], "Build worker 東京");
     let (status, body) = hub
         .server

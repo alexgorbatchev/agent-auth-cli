@@ -13,6 +13,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub enum AuthMethod {
     Device,
     Oauth,
+    Pairing,
 }
 
 impl AuthMethod {
@@ -20,6 +21,7 @@ impl AuthMethod {
         match self {
             Self::Device => "device",
             Self::Oauth => "oauth",
+            Self::Pairing => "pairing",
         }
     }
 }
@@ -37,8 +39,9 @@ impl FromStr for AuthMethod {
         match s.trim().to_ascii_lowercase().as_str() {
             "device" => Ok(Self::Device),
             "oauth" => Ok(Self::Oauth),
+            "pairing" => Ok(Self::Pairing),
             other => Err(format!(
-                "invalid auth method {other:?}; expected device or oauth"
+                "invalid auth method {other:?}; expected device, oauth, or pairing"
             )),
         }
     }
@@ -50,6 +53,7 @@ pub enum AuthMethodChoice {
     Auto,
     Device,
     Oauth,
+    Pairing,
 }
 
 impl AuthMethodChoice {
@@ -58,6 +62,7 @@ impl AuthMethodChoice {
             Self::Auto => "auto",
             Self::Device => "device",
             Self::Oauth => "oauth",
+            Self::Pairing => "pairing",
         }
     }
 }
@@ -76,8 +81,9 @@ impl FromStr for AuthMethodChoice {
             "auto" => Ok(Self::Auto),
             "device" => Ok(Self::Device),
             "oauth" => Ok(Self::Oauth),
+            "pairing" => Ok(Self::Pairing),
             other => Err(format!(
-                "invalid method {other:?}; expected auto, device, or oauth"
+                "invalid method {other:?}; expected auto, device, oauth, or pairing"
             )),
         }
     }

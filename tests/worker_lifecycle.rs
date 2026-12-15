@@ -269,7 +269,7 @@ fn compiled_binary_handles_version_help_json_errors_and_exit_codes() {
             .unwrap();
         assert!(all.status.success());
         let all_val: serde_json::Value = serde_json::from_slice(&all.stdout).unwrap();
-        assert_eq!(all_val["providers"].as_array().unwrap().len(), 3);
+        assert_eq!(all_val["providers"].as_array().unwrap().len(), 4);
         assert_eq!(all_val["providers"][0]["status"], "error");
     }
 }

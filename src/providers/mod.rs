@@ -1,6 +1,7 @@
 pub mod agy;
 pub mod claude;
 pub mod codex;
+pub mod remarkable;
 
 use crate::{
     error::{AuthError, Result},
@@ -91,6 +92,7 @@ pub trait ProviderAdapter: Send + Sync {
 
     fn resolve_method(&self, choice: AuthMethodChoice) -> Result<AuthMethod> {
         let method = match choice {
+            AuthMethodChoice::Pairing => AuthMethod::Pairing,
             AuthMethodChoice::Auto => self.default_method(),
             AuthMethodChoice::Device => AuthMethod::Device,
             AuthMethodChoice::Oauth => AuthMethod::Oauth,
@@ -148,6 +150,7 @@ impl ProviderRegistry {
                 Arc::new(codex::CodexProvider),
                 Arc::new(claude::ClaudeProvider),
                 Arc::new(agy::AgyProvider),
+                Arc::new(remarkable::RemarkableProvider),
             ],
         }
     }
@@ -352,7 +355,7 @@ mod tests {
     #[test]
     fn registry_resolves_providers_and_methods() {
         let reg = ProviderRegistry::default();
-        assert_eq!(reg.all().len(), 3);
+        assert_eq!(reg.all().len(), 4);
         assert!(take_pipe::<u8>(None, "stdout").is_err());
         assert!(required_json_str(&serde_json::json!({}), "loginId", "codex").is_err());
         let codex = reg.get("CODEX").unwrap();
