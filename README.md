@@ -1,6 +1,6 @@
 `agent-auth` brokers non-blocking sign-in for command-line tools (`codex`, `claude`, `agy`, `remarkable` and `gh`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
 
-Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
+Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Each machine explicitly enables tools for its dashboard and the hub.
 
 # What It Does
 
@@ -12,7 +12,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 # How It Works
 
-- Check whether a provider is already signed in with `agent-auth provider status`, or inspect normalized rate-limit usage across all providers with `agent-auth provider usage`.
+- Check whether a provider is already signed in with `agent-auth provider status`, or inspect normalized rate-limit usage across installed providers with `agent-auth provider usage`.
 - Start a login session with `agent-auth provider login <name>`; the command prints the `session_id`, `auth_url`, optional `user_code`, and expected user action, then exits immediately.
 - Open the printed URL in your browser and complete sign-in.
 - Finish authentication with `agent-auth session wait <id>` (for device-code or automatic local callbacks) or `agent-auth session submit <id> --input-stdin` (for providers that return a code or landing URL).
@@ -50,7 +50,7 @@ agent-auth --version
 # Quick Start
 
 ```sh
-# Check sign-in status and rate-limit usage across all providers
+# Check sign-in status and rate-limit usage across installed providers
 agent-auth provider status
 agent-auth provider usage
 
@@ -91,7 +91,18 @@ The native CLI accepts the code only as a process argument, briefly visible to l
 
 # Web Dashboard
 
-`agent-auth dashboard serve` runs a small web page for people without terminal access. It shows installed providers and lets them sign in, paste codes, cancel, and sign out where supported. Sign-ins started on the page are ordinary session workers, so `agent-auth session list` shows them, and sessions started from the CLI appear on the page.
+**Upgrading an existing dashboard?** Enable providers on each machine before restarting `agent-auth dashboard serve`. Without a selection the page shows [setup instructions](docs/screenshots/dashboard-empty.png) and exposes no providers, even on loopback.
+
+Save a selection in `~/.config/agent-auth/config.toml` (or `$XDG_CONFIG_HOME/agent-auth/config.toml` when set to an absolute directory). For example, to share three tools on this machine, use
+
+```toml
+[dashboard]
+providers = ["codex", "claude", "gh"]
+```
+
+Choose any subset of `codex`, `claude`, `agy` (alias `antigravity`), `remarkable` and `gh`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to the selection. Local commands ignore this file.
+
+Each installed, enabled provider has a row with status and actions. Select a signed-in provider’s name to [expand account details](docs/screenshots/dashboard-details-dark.png). Sign-ins use the same workers as the local CLI. The dashboard and hub can see and control CLI-started sessions only for enabled providers.
 
 ![Dashboard showing all five CLI providers](docs/screenshots/dashboard-dark.png)
 
@@ -110,7 +121,7 @@ agent-auth dashboard url
 
 - The access link carries a random token in the URL fragment (`/#token=...`); the page trades it for an `HttpOnly`, `SameSite=Strict` cookie. Without `--token-file` the token changes on every start.
 - The default listener is `127.0.0.1:7878`. To serve other machines, listen on another address and put the external address in `--public-url` so printed links and the allowed `Origin` match it. `--auth none` is accepted only on a loopback listener.
-- Only one dashboard runs per runtime directory. It checks every provider once at start, after a sign-in completes, and after a sign-out; it never polls providers on a timer.
+- Only one dashboard runs per runtime directory. It checks enabled, installed providers at startup and rechecks the affected tool after sign-in or sign-out. It never polls providers on a timer.
 - Provider children run with the same no-browser sandbox as the CLI, and submitted codes are never logged or written to disk.
 - The page loads nothing from other sites. Its typeface, [Maple Mono](https://github.com/subframe7536/maple-font), is built into the binary and served from `/fonts/` under the [SIL Open Font License 1.1](src/dashboard/ui/fonts/LICENSE.txt).
 
@@ -120,7 +131,7 @@ The HTTP API is documented in [the skill's command reference](skills/agent-auth/
 
 Upgrade the hub before its machines. Older hubs cannot decode the new `pairing` method in machine announcements.
 
-`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. Compact cards put hosts needing attention above healthy hosts, alphabetized by display name. Healthy hosts show one check beside their name; hosts needing attention show provider badges. Expand a host for explanations, provider details, and sign-in controls. An unreachable host shows unknown current provider states; its details retain the last reported status.
+`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. Compact cards put hosts needing attention above healthy hosts, alphabetized by display name. Healthy hosts show one check beside their name; online hosts show badges only for tools needing attention. Each machine enforces its own selection, including for requests forwarded by the hub. Expand a host for explanations, provider details, and sign-in controls. An unreachable host shows unknown current provider states; its details retain the last reported status.
 
 ![Compact hub showing ten hosts grouped by health](docs/screenshots/hub-dark.png)
 
@@ -216,6 +227,7 @@ The hub API and the machine connection protocol are documented in [the skill's c
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `--config <path>` | | `$XDG_CONFIG_HOME/agent-auth/config.toml` or `~/.config/agent-auth/config.toml` | TOML file listing enabled providers. Defaults to none. |
 | `--listen <addr:port>` | | `127.0.0.1:7878` | Socket address to listen on |
 | `--public-url <url>` | | unset | External base URL for printed links and the allowed `Origin` |
 | `--auth <mode>` | | `token` | `token` or `none`; `none` is refused unless `--listen` is loopback |

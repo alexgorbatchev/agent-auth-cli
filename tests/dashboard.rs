@@ -204,6 +204,16 @@ impl Fixture {
     }
 
     async fn start_linked(&self, auth: AuthMode, hub: Option<HubLink>) -> Server {
+        self.start_selected(auth, hub, self.provider_bins().into_keys().collect())
+            .await
+    }
+
+    async fn start_selected(
+        &self,
+        auth: AuthMode,
+        hub: Option<HubLink>,
+        providers: Vec<String>,
+    ) -> Server {
         let bound = BoundDashboard::bind(ServeOptions {
             listen: "127.0.0.1:0".parse().unwrap(),
             public_url: Some("https://dash.example.test/".parse().unwrap()),
@@ -211,6 +221,7 @@ impl Fixture {
             hub,
             settings: DashboardSettings {
                 auth,
+                providers,
                 runtime_dir: self.rt.clone(),
                 worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
                 provider_home: Some(self.home.clone()),
@@ -922,6 +933,7 @@ async fn auth_none_allows_every_request_on_loopback() {
         hub: None,
         settings: DashboardSettings {
             auth: AuthMode::Token,
+            providers: vec![],
             runtime_dir: fx.rt.clone(),
             worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
             provider_home: None,
@@ -939,6 +951,7 @@ async fn auth_none_allows_every_request_on_loopback() {
 
 fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .env("XDG_CONFIG_HOME", &fx.home)
         .args([
             "--runtime-dir",
             fx.rt.to_str().unwrap(),
@@ -983,6 +996,7 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
 
 fn run_cli(fx: &Fixture, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .env("XDG_CONFIG_HOME", &fx.home)
         .args(["--runtime-dir", fx.rt.to_str().unwrap()])
         .args(args)
         .output()
@@ -993,6 +1007,61 @@ fn terminate(child: &mut Child) -> std::process::ExitStatus {
     // Safety: signalling the dashboard child this test spawned.
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     child.wait().unwrap()
+}
+
+#[tokio::test]
+async fn dashboard_config_is_opt_in_and_explicit_files_override_the_default() {
+    let fx = Fixture::new();
+    let default = fx.home.join("agent-auth/config.toml");
+    let explicit = fx.root.join("selected.toml");
+    fs::create_dir_all(default.parent().unwrap()).unwrap();
+    let read_ids = |extra: &[&str]| {
+        let (mut child, started) = spawn_serve(&fx, &[&["--auth", "none"][..], extra].concat());
+        async move {
+            let response =
+                reqwest::get(format!("{}api/dashboard", started["url"].as_str().unwrap())).await;
+            assert!(terminate(&mut child).success());
+            let body = response.unwrap().json::<Value>().await.unwrap();
+            body["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["descriptor"]["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(read_ids(&[]).await.is_empty());
+    fs::write(
+        &default,
+        "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",
+    )
+    .unwrap();
+    assert_eq!(read_ids(&[]).await, ["agy", "gh"]);
+    let args = ["--config", explicit.to_str().unwrap()];
+    fs::write(&explicit, "[dashboard]\nproviders = ['remarkable']").unwrap();
+    assert_eq!(read_ids(&args).await, ["remarkable"]);
+    fs::write(&explicit, "[dashboard]\nproviders = []").unwrap();
+    assert!(read_ids(&args).await.is_empty());
+    assert_eq!(fx.status_calls(), 0);
+    fs::write(&explicit, "[dashboard]\nproviders = ['claude']").unwrap();
+    assert_eq!(read_ids(&args).await, ["claude"]);
+    assert_eq!(fx.status_calls(), 1);
+
+    fs::remove_file(&explicit).unwrap();
+    for input in [
+        None,
+        Some("[dashboard]\nproviders = 'SECRET'"),
+        Some("wrong = 1"),
+        Some("dashboard.providers = ['unknown']"),
+    ] {
+        if let Some(text) = input {
+            fs::write(&explicit, text).unwrap();
+        }
+        let rejected = run_cli(&fx, &["dashboard", "serve", "--json", "--config", args[1]]);
+        assert_eq!(rejected.status.code(), Some(1));
+        assert!(!String::from_utf8_lossy(&rejected.stderr).contains("SECRET"));
+        assert!(!runtime::state_path(&fx.rt).exists());
+    }
 }
 
 #[test]
@@ -1253,6 +1322,81 @@ fn provider<'a>(view: &'a Value, id: &str) -> &'a Value {
         .iter()
         .find(|c| c["descriptor"]["id"] == id)
         .unwrap()
+}
+
+#[tokio::test]
+async fn machine_and_hub_cannot_access_unselected_providers_or_local_workers() {
+    let fx = Fixture::new();
+    let mut out = Vec::new();
+    cli::execute(
+        [
+            "agent-auth",
+            "provider",
+            "login",
+            "claude",
+            "--json",
+            "--provider-bin",
+            fx.claude.to_str().unwrap(),
+            "--home",
+            fx.home.to_str().unwrap(),
+        ],
+        &fx.env(Mode::Agent),
+        &mut out,
+    )
+    .await
+    .unwrap();
+    let login: Value = serde_json::from_slice(&out).unwrap();
+    let sid = login["session_id"].as_str().unwrap();
+    let before = fx.status_calls();
+
+    let hub = start_hub(vec![enrolled("box", MACHINE_TOKEN)], AuthMode::None, None).await;
+    let machine = fx
+        .start_selected(
+            AuthMode::None,
+            Some(link(&hub, MACHINE_TOKEN)),
+            vec!["gh".into()],
+        )
+        .await;
+    let view = wait_machine(&hub.server, "box", |m| m["state"] == "online").await;
+    assert_eq!(view["providers"].as_array().unwrap().len(), 1);
+    assert_eq!(view["providers"][0]["descriptor"]["id"], "gh");
+    for (server, base) in [(&machine, "/api"), (&hub.server, "/api/machines/box")] {
+        let (_, body) = server.post(&format!("{base}/check"), json!({})).await;
+        assert_eq!(body["providers"], view["providers"]);
+        for verb in ["check", "login", "logout"] {
+            let (status, body) = server
+                .post(&format!("{base}/providers/claude/{verb}"), json!({}))
+                .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+            assert_eq!(body["error"]["code"], "unsupported_provider");
+        }
+        for verb in ["submit", "cancel", "dismiss"] {
+            let input = if verb == "submit" {
+                json!({"input":"good-code#s123"})
+            } else {
+                json!({})
+            };
+            let (status, body) = server
+                .post(&format!("{base}/sessions/{sid}/{verb}"), input)
+                .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+            assert_eq!(body["error"]["code"], "session_not_found");
+        }
+    }
+    machine.stop().await;
+    wait_machine(&hub.server, "box", |m| m["state"] == "offline").await;
+    let machine = fx
+        .start_selected(AuthMode::None, Some(link(&hub, MACHINE_TOKEN)), vec![])
+        .await;
+    let empty = wait_machine(&hub.server, "box", |m| m["state"] == "online").await;
+    assert_eq!(empty["providers"], json!([]));
+    machine.stop().await;
+    hub.server.stop().await;
+    assert_eq!(fx.status_calls(), before);
+    let live = store::list_active_sessions(&fx.rt).await.unwrap();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].session_id, sid);
+    fx.reap_sessions().await;
 }
 
 #[tokio::test]
@@ -2418,7 +2562,7 @@ const timeoutErr = {
   assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-empty-host"));
   assert.ok(!emptyHost.querySelector("summary").textContent.includes("No provider status"));
   assert.equal(emptyHost.querySelectorAll(".card").length, 0);
-  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("No supported provider CLIs are installed"));
+  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("None of the enabled CLIs are installed"));
 
   // Live SSE update removes an uninstalled provider card and shows it again if reinstalled.
   emitHub("machine", {
@@ -2449,7 +2593,26 @@ const timeoutErr = {
     ],
   });
   assert.equal(hubDoc.getElementById("card-empty-host--codex"), null, "uninstalled codex card is removed");
-  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("No supported provider CLIs are installed"));
+  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("None of the enabled CLIs are installed"));
+
+  // Reconnecting with fewer enabled providers drops both rows and summaries.
+  emitHub("machine", { name: "mixed-host", state: "online", providers: [
+    card("agy", true, authed("agy", "dev@example.com")),
+  ] });
+  assert.equal(hubDoc.getElementById("card-mixed-host--claude"), null);
+  assert.equal(mixedHost.querySelectorAll(".card").length, 1);
+  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-mixed-host"));
+  emitHub("machine", { name: "mixed-host", state: "online", providers: [] });
+  assert.equal(mixedHost.querySelectorAll(".card").length, 0);
+  assert.ok(mixedHost.querySelector(".machine-note").textContent.includes("dashboard.providers"));
+  assert.ok(hubDoc.getElementById("grid-attention").querySelector("#machine-mixed-host"));
+
+  const { doc: unconfigured } = await runPage(machineHtml, "machine", {
+    dashboard: { version: "1.4.2" }, providers: [],
+  });
+  assert.ok(unconfigured.getElementById("check-all").disabled);
+  assert.ok(unconfigured.getElementById("root").textContent.includes("[dashboard]"));
+  assert.ok(unconfigured.getElementById("root").textContent.includes("--config"));
 
   // 2. Standalone machine mode: hides uninstalled providers and shows empty note when none installed.
   const { doc: machineDoc, emit: emitMachine } = await runPage(machineHtml, "machine", {
@@ -2465,7 +2628,7 @@ const timeoutErr = {
 
   emitMachine("provider", card("claude", false, null, null));
   assert.equal(machineDoc.getElementById("card-claude"), null);
-  assert.ok(machineDoc.getElementById("root").querySelector(".machine-note").textContent.includes("No supported provider CLIs are installed on this machine."));
+  assert.ok(machineDoc.getElementById("root").querySelector(".machine-note").textContent.includes("None of the enabled CLIs are installed on this machine."));
 })().catch((err) => { console.error(err); process.exit(1); });
 "##;
 

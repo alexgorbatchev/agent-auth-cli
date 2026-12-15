@@ -7,7 +7,7 @@ use crate::{
     dashboard::{
         AuthMode, BoundDashboard, BoundHub, DashboardSettings, HubLink, HubOptions, ServeOptions,
         api::{DashboardStatusReport, DashboardUrlReport, EnrollReport},
-        hub, machines, probe, runtime,
+        config, hub, machines, probe, runtime,
     },
     error::{AuthError, Result},
     protocol::{
@@ -256,6 +256,7 @@ async fn execute_inner(
                                     error: Some(err.to_detail(home_ref)),
                                 },
                             },
+                            Err(AuthError::ProviderNotFound { .. }) => continue,
                             Err(err) => ProviderStatusReport {
                                 schema_version: SCHEMA_VERSION,
                                 provider: adapter.id().to_owned(),
@@ -316,6 +317,9 @@ async fn execute_inner(
                             home_override.clone(),
                             Arc::clone(&sandbox),
                         );
+                        if matches!(ctx_res, Err(AuthError::ProviderNotFound { .. })) {
+                            continue;
+                        }
                         let fold_home = fold_home.clone();
                         set.spawn(async move {
                             let report = match ctx_res {
@@ -419,6 +423,10 @@ async fn execute_inner(
                 let auth = AuthMode::from_str(leaf.get_one::<String>("auth").unwrap())
                     .map_err(AuthError::Usage)?;
                 runtime::validate_auth_mode(auth, &listen)?;
+                let providers = config::providers(
+                    leaf.get_one::<PathBuf>("config").map(PathBuf::as_path),
+                    home_ref,
+                )?;
                 let mut provider_bins = BTreeMap::new();
                 for (name, path) in leaf
                     .get_many::<(String, PathBuf)>("provider-bin")
@@ -450,6 +458,7 @@ async fn execute_inner(
                     hub,
                     settings: DashboardSettings {
                         auth,
+                        providers,
                         runtime_dir,
                         worker_exe: environment.worker_exe.clone(),
                         provider_home: leaf.get_one::<PathBuf>("home").cloned(),

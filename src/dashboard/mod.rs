@@ -3,6 +3,7 @@
 //! every machine's dashboard on one page.
 
 pub mod api;
+pub(crate) mod config;
 pub mod http;
 pub mod hub;
 pub mod link;

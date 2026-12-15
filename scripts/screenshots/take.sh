@@ -75,10 +75,11 @@ start_machine() {
   local dir="$work/$name"
   rm -rf "$dir"
   mkdir -p "$dir/home/.codex" "$dir/rt"
+  printf '%s\n' '[dashboard]' 'providers = ["codex", "claude", "agy", "remarkable", "gh"]' >"$dir/config.toml"
   "$setup" "$dir/home"
   local port
   port="$(free_port)"
-  AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --listen "127.0.0.1:$port" --home "$dir/home" \
+  AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --config "$dir/config.toml" --listen "127.0.0.1:$port" --home "$dir/home" \
     --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
     --provider-bin "remarkable=$here/fake-remarkable" \
     --provider-bin "gh=$here/fake-gh" \
@@ -142,9 +143,24 @@ provider_cards='[...document.querySelectorAll(".card")].length === 5 && !documen
 
 start_machine workstation signed_in_mix
 open_page "$dashboard_url" dark 960 720 "$provider_cards"
+ab eval 'if (document.querySelector("#card-gh").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit desktop viewport");'
 shot dashboard-dark
+ab click '#card-codex .disclosure'
+ab click '#card-codex .slot-check button'
+ab wait 500
+ab wait --fn '!!document.querySelector("#card-codex .facts:not([hidden])") && !document.querySelector("#card-codex .spin")'
+shot dashboard-details-dark
+ab click '#card-codex .disclosure'
+ab wait --fn 'document.querySelector("#card-codex .facts").hidden'
 open_page "$dashboard_url" light 390 844 "$provider_cards"
 shot dashboard-phone
+ab eval 'if (document.documentElement.scrollWidth > innerWidth || document.querySelector("#card-gh").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit phone viewport");'
+stop_servers
+
+no_providers() { : >"$1/../config.toml"; }
+start_machine workstation no_providers
+open_page "$dashboard_url" dark 960 720 '!!document.querySelector(".machine-note") && document.querySelector("#check-all").disabled'
+shot dashboard-empty
 stop_servers
 
 start_machine workstation all_signed_out
@@ -185,6 +201,11 @@ ab wait --fn '!document.querySelector("#machine-build-server").open'
 ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 8 || document.querySelectorAll("#grid-attention > .machine").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop summary .ok")) throw new Error("offline host shows green state");'
 open_page "$hub_url" light 390 844 '!!document.querySelector("#machine-laptop .badge.bad") && !document.querySelector(".badge.busy")'
 shot hub-phone
+ab click '#machine-laptop summary'
+ab click '#card-laptop--codex .disclosure'
+ab wait --fn '!!document.querySelector("#card-laptop--codex .facts:not([hidden])")'
+ab eval 'if (document.querySelector("#card-laptop--codex .slot-check button:not(:disabled)")) throw new Error("offline action enabled");'
+ab click '#machine-laptop summary'
 
 # Exercise disclosure and live movement between groups without losing the open host.
 ab eval 'if ([...document.querySelectorAll("summary")].some(s => s.textContent.includes("null"))) throw new Error("null rendered in summary"); for (const grid of document.querySelectorAll(".machine-grid")) { const names = [...grid.querySelectorAll("summary strong")].map(n => n.textContent); if (JSON.stringify(names) !== JSON.stringify([...names].sort((a,b) => a.localeCompare(b)))) throw new Error("hosts not alphabetical"); }'
@@ -196,4 +217,4 @@ ab wait --fn 'document.querySelector("#grid-attention > #machine-workstation") &
 ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 7) throw new Error("healthy count not updated"); if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
 
 # Overview keeps details out of sight, uses CSS SVG icons, and preserves badge geometry.
-ab eval 'for (const host of document.querySelectorAll("#grid-healthy > .machine")) { if (host.querySelector("summary .machine-provider") || host.querySelectorAll("summary .host-icon-check").length !== 1) throw new Error("healthy summary is not minimal"); } for (const badge of document.querySelectorAll("summary .machine-provider")) { const css = getComputedStyle(badge); if (css.borderRadius !== "999px" || css.fontSize !== "10px" || css.borderTopWidth !== "1px") throw new Error("badge styling changed"); if (!getComputedStyle(badge.querySelector(".host-icon")).maskImage.includes("data:image/svg+xml")) throw new Error("status icon is not CSS SVG"); } const host = document.querySelector("#machine-build-server"); if (getComputedStyle(host).borderRadius !== "1.5px" || getComputedStyle(host).borderLeftWidth !== "0px") throw new Error("host styling changed"); if (host.querySelector("summary .machine-issues")) throw new Error("sign-out details shown in overview");'
+ab eval 'for (const host of document.querySelectorAll("#grid-healthy > .machine")) { if (host.querySelector("summary .machine-provider") || host.querySelectorAll("summary .host-icon-check").length !== 1) throw new Error("healthy summary is not minimal"); } for (const badge of document.querySelectorAll("summary .machine-provider")) { const css = getComputedStyle(badge); if (css.borderRadius !== "999px" || css.fontSize !== "12px" || css.borderTopWidth !== "1px") throw new Error("badge styling changed"); if (!getComputedStyle(badge.querySelector(".host-icon")).maskImage.includes("data:image/svg+xml")) throw new Error("status icon is not CSS SVG"); } const host = document.querySelector("#machine-build-server"); if (getComputedStyle(host).borderRadius !== "1.5px" || getComputedStyle(host).borderLeftWidth !== "0px") throw new Error("host styling changed"); if (host.querySelector("summary .machine-issues")) throw new Error("sign-out details shown in overview");'

@@ -91,7 +91,7 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; min-height: 56
 .conn.retry .dot { background: var(--warn); }
 
 main { padding: 20px 0 48px; }
-.cards { display: grid; gap: 14px; }
+.cards { display: grid; grid-template-columns: minmax(0, 1fr); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -122,17 +122,30 @@ main { padding: 20px 0 48px; }
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   overflow: hidden;
 }
-.card-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 0; }
-.mark {
-  width: 36px; height: 36px; border-radius: 9px; flex: none;
-  display: grid; place-items: center; font-weight: 700; font-size: 15px;
-  color: var(--text);
+.cards > .card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 10px 24px; padding: 12px 16px; border-radius: 0;
 }
-.mark svg { width: 28px; height: 28px; display: block; }
+.cards > .card:first-child { border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); }
+.cards > .card:last-child { border-bottom-left-radius: var(--radius); border-bottom-right-radius: var(--radius); }
+.cards > .card + .card { border-top: 0; }
+.card-head { display: flex; align-items: center; gap: 12px; min-height: 42px; }
+.mark {
+  width: 30px; height: 30px; flex: none;
+  display: grid; place-items: center; font-weight: 700; font-size: 15px;
+}
+.mark svg { width: 25px; height: 25px; display: block; }
 .title { min-width: 0; margin-right: auto; }
-.title h2, .title h3 { font-size: 17px; line-height: 1.2; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.status { display: flex; align-items: center; gap: 8px; flex: none; }
+.title h2, .title h3 { font-size: 15px; line-height: 1.4; font-weight: 600; margin: 0; }
+.account { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disclosure {
+  display: flex; align-items: center; gap: 5px; cursor: pointer; min-height: 24px;
+  border: 0; padding: 0; background: transparent; text-align: left;
+}
+.disclosure .host-icon { color: var(--muted); }
+.disclosure:hover { color: var(--accent); }
+.disclosure[aria-expanded="true"] .host-icon { transform: rotate(90deg); }
+.status { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 2px; flex: none; }
 .checked { color: var(--faint); font-size: 11px; white-space: nowrap; }
 .badge {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -149,32 +162,29 @@ main { padding: 20px 0 48px; }
 /* Fixed label column so values line up across every card. */
 .facts {
   display: grid; grid-template-columns: 15ch minmax(0, 1fr); align-items: baseline;
-  gap: 4px 16px; margin: 12px 16px 0; padding: 0 0 0 48px;
+  gap: 4px 16px; margin: 0; padding-left: 42px;
 }
 .facts dt { color: var(--faint); font-size: 12px; }
-.facts dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note { margin: 12px 16px 0 64px; color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.note { margin: 0 0 0 42px; color: var(--muted); overflow-wrap: anywhere; }
 .note.bad { color: var(--bad); }
 .note .hint { color: var(--muted); display: block; }
-
-.card-foot {
-  display: flex; align-items: center; gap: 8px; padding: 12px 16px 14px; margin-top: 12px;
-}
+.facts, .note, .panel { grid-column: 1 / -1; min-width: 0; }
 /* A native select styled as the Sign in button; its options are the sign-in methods. */
 select.btn.menu { appearance: none; -webkit-appearance: none; text-align: center; text-align-last: center; }
 select.btn.menu option { background: var(--surface); color: var(--text); }
 /* Browsers also fade a disabled select; the disabled button colours already show it. */
 select.btn.menu:disabled { opacity: 1; }
-/* Left-aligned buttons with fixed widths so they line up across cards. */
-.slots { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Keep the check and sign-in controls aligned even when sign-out is unavailable. */
+.slots { display: flex; justify-content: flex-end; gap: 8px; width: 40ch; }
 .slot { display: flex; }
-.slot .btn { width: 100%; }
+.slot .btn { width: 100%; padding: 0 8px; }
 .slot-check { width: 9ch; }
 .slot-signout { width: 12ch; }
-.slot-signin { width: 19ch; }
+.slot-signin { width: 17ch; }
 
 .panel {
-  margin: 12px 16px 0; padding: 14px; border-radius: 8px;
+  margin: 0; padding: 14px; overflow-wrap: anywhere; border-radius: 8px;
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .panel.confirm { background: var(--surface); border-color: var(--bad); border-width: 1px 1px 1px 4px; }
@@ -244,8 +254,8 @@ select.btn.menu:disabled { opacity: 1; }
 .machine-provider.ok { color: var(--ok); }
 .machine-provider.warn { color: var(--warn); }
 .machine-provider.bad { color: var(--bad); }
-.machine-provider { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 10px; line-height: 16px; color: var(--muted); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: color-mix(in srgb, currentColor 6%, var(--surface)); }
-.machine-connection { font-size: 10px; color: var(--muted); }
+.machine-provider { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; line-height: 16px; color: var(--muted); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: color-mix(in srgb, currentColor 6%, var(--surface)); }
+.machine-connection { font-size: 12px; color: var(--muted); }
 .machine-healthy { color: var(--ok); }
 
 /* Embedded masks inherit the status color without loading external assets. */
@@ -265,7 +275,9 @@ select.btn.menu:disabled { opacity: 1; }
 .machine-head { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; min-height: 32px; }
 .machine-head h2 { font-size: 15px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .machine-head .meta { color: var(--faint); font-size: 12px; white-space: nowrap; margin-right: auto; }
-.machine-note { margin: 0; padding: 14px 16px; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--muted); }
+.machine-note { overflow-wrap: anywhere; margin: 0; padding: 14px 16px; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--muted); }
+.machine-note h2 { margin: 0 0 6px; color: var(--text); font-size: 15px; }
+.machine-note pre { padding: 12px; background: var(--surface-2); color: var(--text); white-space: pre-wrap; font-family: var(--mono); }
 .machine-note code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 /* An offline machine's cards keep full contrast; the dashed border and disabled buttons mark them. */
 .card.stale { border-style: dashed; }
@@ -273,24 +285,32 @@ select.btn.menu:disabled { opacity: 1; }
 .loading { color: var(--muted); display: flex; align-items: center; gap: 8px; padding: 24px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
+@media (max-width: 740px) {
+  .cards > .card { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .slots { width: auto; flex-wrap: wrap; gap: 6px; }
+  .slot .btn { height: 36px; }
+  .slot-check { width: 8ch; }
+  .slot-signout { width: 11ch; }
+}
 @media (max-width: 560px) {
   header.top .wrap { flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
-  .brand .sub { display: none; }
-  /* Stack the check time under the badge so the provider name keeps its width. */
-  .status { flex-direction: column-reverse; align-items: flex-end; gap: 2px; }
-  .facts { padding-left: 0; grid-template-columns: 15ch minmax(0, 1fr); }
-  .note { margin-left: 16px; }
+  .brand { flex-direction: column; gap: 0; }
+  .brand .sub { font-size: 12px; }
+  .brand .version { display: none; }
+  .card-head { gap: 8px; }
+  .facts { padding-left: 0; grid-template-columns: 13ch minmax(0, 1fr); }
+  .note { margin-left: 0; }
   .code { font-size: 19px; }
   .machine-head { flex-wrap: wrap; }
   .machine-head .meta { order: 3; flex-basis: 100%; white-space: normal; }
   .machine-head .btn { margin-left: auto; }
   .panel .actions { padding-left: 0; flex-wrap: wrap; }
-  /* Narrower buttons keep all three on one line at phone width. */
-  .slots { flex-wrap: nowrap; }
-  .slot .btn { padding: 0 8px; }
-  .slot-check { width: 8ch; }
-  .slot-signout { width: 11ch; }
-  .slot-signin { width: 17ch; }
+}
+@media (max-width: 370px) {
+  .wrap { padding: 0 8px; }
+  .card-head { flex-wrap: wrap; }
+  .title { flex: 1 1 120px; }
+  .status { margin-left: auto; }
 }
 </style>
 </head>
@@ -388,7 +408,7 @@ select.btn.menu:disabled { opacity: 1; }
   }
 
   function uiFor(id) {
-    if (!state.ui.has(id)) state.ui.set(id, { method: null, input: "", confirmLogout: false, busy: null, inputError: null });
+    if (!state.ui.has(id)) state.ui.set(id, { method: null, input: "", confirmLogout: false, expanded: false, busy: null, inputError: null });
     return state.ui.get(id);
   }
 
@@ -472,7 +492,7 @@ select.btn.menu:disabled { opacity: 1; }
   function where(key) { return machineOf(key) ?? "this machine"; }
   function cardEl(key) { return document.getElementById(`card-${key}`); }
 
-  function putCard(card, machine = null) {
+  function putCard(card, machine = null, batch = false) {
     const pid = card.descriptor.id;
     const key = keyFor(machine, pid);
     if (!state.where.has(key)) state.where.set(key, { machine, pid });
@@ -487,7 +507,7 @@ select.btn.menu:disabled { opacity: 1; }
       ui.inputError = card.session.error;
     }
     if (card.logout.state === "running" || card.logout.error) ui.confirmLogout = false;
-    if (machine) {
+    if (machine && !batch) {
       const m = state.machines.get(machine);
       if (m) {
         const idx = m.providers.findIndex((p) => p.descriptor.id === pid);
@@ -496,16 +516,20 @@ select.btn.menu:disabled { opacity: 1; }
       }
     }
     renderCard(key);
-    if (machine) refreshOverview();
+    if (machine && !batch) refreshOverview();
   }
 
   // Update the card behind `key` with a newer copy returned by an action.
-  function putFor(key, card) { putCard(card, machineOf(key)); }
+  function putFor(key, card) { if (state.cards.has(key)) putCard(card, machineOf(key)); }
 
   function showControls() {
-    $("check-all").disabled = false;
+    $("check-all").disabled = !HUB && !state.cards.size;
     $("check-all").hidden = false;
     $("conn").hidden = false;
+  }
+
+  function showScope(version, scope) {
+    $("sub").replaceChildren(h("span", { class: "version", text: `v${version} · sign-in status for ` }), scope);
   }
 
   async function loadDashboard() {
@@ -517,7 +541,7 @@ select.btn.menu:disabled { opacity: 1; }
     root.replaceChildren();
     for (const card of data.providers) putCard(card);
     syncEmptyState(null);
-    $("sub").textContent = `v${data.dashboard.version} · sign-in status for this machine`;
+    showScope(data.dashboard.version, "this machine");
     showControls();
     document.title = "agent-auth dashboard";
   }
@@ -535,7 +559,7 @@ select.btn.menu:disabled { opacity: 1; }
         h("h2"), h("div", { class: "machine-grid", id: `grid-${group}` }))));
     for (const view of data.machines) putMachine(view);
     const n = data.machines.length;
-    $("sub").textContent = `v${data.hub.version} · sign-in status for ${n} ${n === 1 ? "machine" : "machines"}`;
+    showScope(data.hub.version, `${n} ${n === 1 ? "machine" : "machines"}`);
     showControls();
     document.title = "agent-auth hub";
   }
@@ -543,9 +567,19 @@ select.btn.menu:disabled { opacity: 1; }
   const load = () => (HUB ? loadHub() : loadDashboard());
 
   function putMachine(view) {
+    // A reconnect can replace the entire allowlist, including with an empty list.
+    const current = new Set(view.providers.map((p) => keyFor(view.name, p.descriptor.id)));
+    state.order = state.order.filter((key) => {
+      if (machineOf(key) !== view.name || current.has(key)) return true;
+      cardEl(key)?.remove();
+      state.cards.delete(key);
+      state.ui.delete(key);
+      state.where.delete(key);
+      return false;
+    });
     state.machines.set(view.name, view);
     renderMachine(view.name);
-    for (const card of view.providers) putCard(card, view.name);
+    for (const card of view.providers) putCard(card, view.name, true);
     refreshOverview();
   }
 
@@ -642,7 +676,7 @@ select.btn.menu:disabled { opacity: 1; }
       btn.disabled = true;
       try {
         const data = await api("POST", `/api/machines/${encodeURIComponent(name)}/check`);
-        for (const c of data.providers) putCard(c, name);
+        for (const c of data.providers) putFor(keyFor(name, c.descriptor.id), c);
       } catch (e) { if (e.status !== 401) toast(`${name}: ${e.message}`); }
       finally { btn.disabled = state.machines.get(name)?.state !== "online"; }
     },
@@ -752,8 +786,7 @@ select.btn.menu:disabled { opacity: 1; }
     return h("span", { class: `badge ${cls}` }, h("span", { class: "dot" }), label);
   }
 
-  function factsFor(card) {
-    const acct = card.check.report?.status === "authenticated" ? card.check.report.account : null;
+  function factsFor(id, acct) {
     if (!acct) return null;
     const rows = [
       ["Account", acct.login || acct.email],
@@ -763,7 +796,7 @@ select.btn.menu:disabled { opacity: 1; }
       ["Signed in with", acct.auth_method],
     ].filter(([, v]) => v);
     if (!rows.length) return null;
-    return h("dl", { class: "facts" }, rows.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v, title: v })]));
+    return h("dl", { class: "facts", id: `facts-${id}`, hidden: !uiFor(id).expanded }, rows.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v, title: v })]));
   }
 
   function checkErrorFor(card) {
@@ -907,13 +940,7 @@ select.btn.menu:disabled { opacity: 1; }
     const offerSignIn = !sessionActive && !ui.confirmLogout;
     const offerSignOut = signedIn && d.supports_logout && !ui.confirmLogout;
 
-    // Buttons sit at the left of the card in the order Sign in, Check, Sign out, each with a fixed
-    // width so they line up across cards. A hidden Sign in keeps its slot so Check never moves; a
-    // missing Sign out leaves no gap.
-    const slot = (name, el) => {
-      if (el) return h("span", { class: `slot slot-${name}` }, el);
-      return name === "signin" ? h("span", { class: "slot slot-signin", "aria-hidden": "true" }) : null;
-    };
+    const slot = (name, el) => el ? h("span", { class: `slot slot-${name}` }, el) : null;
     const checkBtn = h("button", {
       class: "btn", type: "button", disabled: checking || ui.busy === "check",
       onclick: () => actions.check(id), "aria-label": `Check ${label(id)} status`,
@@ -953,7 +980,7 @@ select.btn.menu:disabled { opacity: 1; }
     }
 
     return h("div", { class: "card-foot" },
-      h("span", { class: "slots" }, slot("signin", signInBtn), slot("check", checkBtn), slot("signout", signOutBtn)));
+      h("span", { class: "slots" }, slot("signout", signOutBtn), slot("check", checkBtn), slot("signin", signInBtn)));
   }
 
   function markFor(id, meta) {
@@ -977,7 +1004,7 @@ select.btn.menu:disabled { opacity: 1; }
       h("span", { class: `badge ${cls}` }, h("span", { class: "dot" }), text),
       h("span", { class: "meta", "data-machine": m.name, text: machineMeta(m) }),
       h("button", {
-        class: "btn small", type: "button", disabled: m.state !== "online",
+        class: "btn small", type: "button", disabled: m.state !== "online" || !m.providers.length,
         "aria-label": `Check every provider on ${m.name}`,
         onclick: (ev) => actions.checkMachine(m.name, ev.currentTarget),
       }, "Check all"));
@@ -985,8 +1012,7 @@ select.btn.menu:disabled { opacity: 1; }
 
   function hostLabel(m) { return m.display_name || m.name; }
 
-  function providerSummary(m, card) {
-    if (m.state !== "online") return { cls: "", icon: "unknown", text: "Unknown while host is disconnected", trouble: true };
+  function providerSummary(card) {
     if (card.logout.error) return { cls: "bad", icon: "warning", text: "Sign-out failed", trouble: true };
     if (card.session && ACTIVE.has(card.session.status)) return { cls: "warn", icon: "refresh", text: "Signing in", trouble: true };
     if (card.session?.status === "failed") return { cls: "bad", icon: "warning", text: "Sign-in failed", trouble: true };
@@ -997,44 +1023,39 @@ select.btn.menu:disabled { opacity: 1; }
     return { cls: "warn", icon: "unknown", text: card.check.state === "checking" ? "Checking" : "Not checked", trouble: true };
   }
 
-  function hostSummary(m) {
-    const installed = m.providers.filter((card) => card.descriptor.available);
-    const providers = installed.map((card) => ({ card, ...providerSummary(m, card) }));
-    const issues = m.state !== "online" ? [m.state === "offline" ? "Offline · provider states unknown" : "Not connected yet"]
-      : providers.filter((p) => p.trouble).map((p) => `${displayName(p.card.descriptor.id)}: ${p.text.toLowerCase()}`);
-    if (m.state === "online" && !m.providers.length) issues.push("No provider status reported");
-    return { providers, issues };
-  }
-
   function refreshOverview() {
     if (!HUB || state.gated || !document.getElementById("grid-attention")) return;
     const groups = { attention: [], healthy: [] };
     for (const m of state.machines.values()) {
-      const { providers, issues } = hostSummary(m);
+      const issues = m.state === "online" ? m.providers
+        .filter((card) => card.descriptor.available)
+        .map((card) => ({ card, ...providerSummary(card) }))
+        .filter((p) => p.trouble) : [];
+      const needsAttention = m.state !== "online" || !m.providers.length || issues.length > 0;
       const section = document.getElementById(`machine-${m.name}`);
       if (!section) continue;
-      section.classList.toggle("needs-attention", issues.length > 0);
+      section.classList.toggle("needs-attention", needsAttention);
       const icon = (name, extra = "") => h("span", { class: `host-icon host-icon-${name} ${extra}`, "aria-hidden": "true" });
       const identity = h("span", { class: "machine-identity" },
-        !issues.length ? icon("check", "machine-healthy") : null,
+        !needsAttention ? icon("check", "machine-healthy") : null,
         h("strong", { text: hostLabel(m) }),
-        !issues.length ? h("span", { class: "sr", text: "Healthy" }) : null,
+        !needsAttention ? h("span", { class: "sr", text: "Healthy" }) : null,
         m.state !== "online" ? h("span", { class: "machine-connection", text: m.state === "offline" ? "Offline" : "Not connected" }) : null,
         icon("chevron", "machine-chevron"));
       const children = [identity];
-      if (issues.length && providers.length) {
-        children.push(h("span", { class: "machine-providers" }, providers.map((p) => {
-          const name = p.card.descriptor.id === "agy" ? "Agy" : displayName(p.card.descriptor.id);
-          return h("span", { class: `machine-provider ${p.cls}`, title: `${displayName(p.card.descriptor.id)}: ${p.text}` },
+      if (issues.length) {
+        children.push(h("span", { class: "machine-providers" }, issues.map((p) => {
+          const name = displayName(p.card.descriptor.id);
+          return h("span", { class: `machine-provider ${p.cls}`, title: `${name}: ${p.text}` },
             icon(p.icon), h("span", { "aria-hidden": "true", text: name }),
-            h("span", { class: "sr", text: `${displayName(p.card.descriptor.id)}: ${p.text}` }));
+            h("span", { class: "sr", text: `${name}: ${p.text}` }));
         })));
       }
       if (m.state === "online" && !m.providers.length) {
-        children.push(h("span", { class: "machine-connection", text: "No provider status" }));
+        children.push(h("span", { class: "machine-connection", text: "No providers enabled" }));
       }
       section.querySelector("summary").replaceChildren(...children);
-      groups[issues.length ? "attention" : "healthy"].push(m);
+      groups[needsAttention ? "attention" : "healthy"].push(m);
     }
     const focused = document.activeElement;
     for (const [group, machines] of Object.entries(groups)) {
@@ -1057,18 +1078,29 @@ select.btn.menu:disabled { opacity: 1; }
       const section = document.getElementById(`machine-${machine}`);
       if (!m || !section) return;
       section.querySelector(".machine-note")?.remove();
-      const note = !m.providers.length
-        ? "Waiting for this host to report its providers."
-        : !m.providers.some((p) => p.descriptor.available)
-          ? "No supported provider CLIs are installed on this host."
-          : null;
+      let note;
+      if (!m.providers.length) {
+        note = m.state === "online"
+          ? "No providers enabled. Set dashboard.providers on this host and restart its dashboard."
+          : "Waiting for this host to report its providers.";
+      } else if (!m.providers.some((p) => p.descriptor.available)) {
+        note = "None of the enabled CLIs are installed on this host.";
+      }
       if (note) section.querySelector(".cards").before(h("p", { class: "machine-note", text: note }));
       return;
     }
     root.querySelector(".machine-note")?.remove();
     const any = [...state.cards.values()].some((c) => c.descriptor.available);
-    if (!any && state.cards.size) {
-      root.append(h("p", { class: "machine-note", text: "No supported provider CLIs are installed on this machine." }));
+    if (!state.cards.size) {
+      root.append(h("section", { class: "machine-note" },
+        h("h2", { text: "No providers enabled" }),
+        "Choose which tools to share on this machine. Add them to ", h("code", { text: "~/.config/agent-auth/config.toml" }),
+        " or the file selected with ", h("code", { text: "--config" }), ".",
+        h("pre", { text: '[dashboard]\nproviders = ["codex", "claude", "gh"]' }),
+        "If you use ", h("code", { text: "XDG_CONFIG_HOME" }), ", it replaces ", h("code", { text: "~/.config" }),
+        ". Restart the dashboard to apply changes."));
+    } else if (!any) {
+      root.append(h("p", { class: "machine-note", text: "None of the enabled CLIs are installed on this machine." }));
     }
   }
 
@@ -1085,7 +1117,6 @@ select.btn.menu:disabled { opacity: 1; }
     }
     section.querySelector(".machine-head").replaceWith(machineHead(m));
     syncEmptyState(name);
-    for (const key of state.order) if (machineOf(key) === name) renderCard(key);
   }
 
   function renderCard(id) {
@@ -1107,24 +1138,39 @@ select.btn.menu:disabled { opacity: 1; }
     const hadFocus = active && active.closest?.(".card") === cardEl(id) ? active.getAttribute("data-focus") : null;
     const selection = hadFocus === "input" ? [active.selectionStart, active.selectionEnd] : null;
 
+    const account = card.check.report?.status === "authenticated" ? card.check.report.account : null;
+    const identity = account?.login || account?.email;
+    const summary = [identity, account?.host].filter(Boolean).join(" · ");
+    const facts = factsFor(id, account);
+    const ui = uiFor(id);
+    if (!facts) ui.expanded = false;
+    const name = facts ? h("button", {
+      class: "disclosure", type: "button", "data-focus": "details",
+      "aria-expanded": String(ui.expanded), "aria-controls": facts.id,
+      "aria-label": `${meta.name} account details`,
+      onclick: () => { ui.expanded = !ui.expanded; renderCard(id); },
+    }, meta.name, h("span", { class: "host-icon host-icon-chevron", "aria-hidden": "true" })) : meta.name;
     const el = h("section", { class: "card", id: `card-${id}`, "aria-labelledby": `title-${id}` },
       h("div", { class: "card-head" },
         markFor(pid, meta),
-        h("div", { class: "title" }, h(machine ? "h3" : "h2", { id: `title-${id}`, text: meta.name })),
+        h("div", { class: "title" }, h(machine ? "h3" : "h2", { id: `title-${id}` }, name),
+          summary && !ui.expanded ? h("div", { class: "account", text: summary, title: summary }) : null),
         h("span", { class: "status" },
           card.check.checked_at
             ? h("span", { class: "checked", "data-checked": card.check.checked_at, text: `Checked ${ago(card.check.checked_at)}` })
             : null,
           badgeFor(card))),
-      factsFor(card),
+      footFor(id, card),
+      facts,
       checkErrorFor(card),
       card.session ? sessionPanel(id, card) : null,
-      logoutPanel(id, card),
-      footFor(id, card));
+      logoutPanel(id, card));
 
     if (machine && state.machines.get(machine)?.state !== "online") {
       el.classList.add("stale");
-      for (const control of el.querySelectorAll("button, select, input")) control.disabled = true;
+      for (const control of el.querySelectorAll("button, select, input")) {
+        if (!control.classList.contains("disclosure")) control.disabled = true;
+      }
     }
 
     const existing = cardEl(id);

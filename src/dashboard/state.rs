@@ -43,6 +43,7 @@ const JOB_DRAIN_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Clone, Debug)]
 pub struct DashboardSettings {
     pub auth: AuthMode,
+    pub providers: Vec<String>,
     pub runtime_dir: PathBuf,
     pub worker_exe: PathBuf,
     pub provider_home: Option<PathBuf>,
@@ -113,13 +114,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Dashboard {
     pub fn new(settings: DashboardSettings) -> Result<Arc<Self>> {
+        let registry = ProviderRegistry::selected(&settings.providers)?;
         store::ensure_runtime_dir(&settings.runtime_dir)?;
         let sandbox = Arc::new(Sandbox::new_for_exe(
             &settings.runtime_dir,
             "dashboard",
             &settings.worker_exe,
         )?);
-        let registry = ProviderRegistry::new();
         let mut inner = Inner::default();
         let mut login_locks = BTreeMap::new();
         for adapter in registry.all() {
@@ -185,10 +186,9 @@ impl Dashboard {
     fn build_card(&self, inner: &Inner, id: &str) -> ProviderCard {
         let descriptor = self
             .registry
-            .descriptors(&self.settings.provider_bins)
-            .into_iter()
-            .find(|d| d.id == id)
-            .expect("cards exist only for registered providers");
+            .get(id)
+            .expect("cards exist only for registered providers")
+            .descriptor(self.settings.provider_bins.get(id).map(PathBuf::as_path));
         let entry = inner
             .providers
             .get(id)
@@ -433,11 +433,24 @@ impl Dashboard {
         Ok(snapshot)
     }
 
+    // CLI workers share this directory. A session ID alone must never grant hosted access.
+    fn allowed_session(&self, id: &str) -> std::result::Result<store::SessionMeta, ApiError> {
+        store::validate_session_id(id).map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        store::read_meta(&self.settings.runtime_dir, id)
+            .filter(|meta| meta.session_id == id && self.registry.get(&meta.provider).is_ok())
+            .ok_or_else(|| {
+                ApiError::from_auth(&AuthError::SessionNotFound(id.to_owned()), self.home())
+            })
+    }
+
     /// Find a non-terminal session for `provider` started by any client.
     async fn active_session(self: &Arc<Self>, provider: &str) -> Option<SessionSnapshot> {
-        let sessions = store::list_active_sessions(&self.settings.runtime_dir)
-            .await
-            .unwrap_or_default();
+        let sessions = store::list_active_sessions_matching(&self.settings.runtime_dir, |id| {
+            self.allowed_session(id)
+                .is_ok_and(|m| m.provider == provider)
+        })
+        .await
+        .unwrap_or_default();
         let active = sessions
             .into_iter()
             .filter(|s| s.provider == provider && !s.status.is_terminal())
@@ -464,6 +477,7 @@ impl Dashboard {
         session_id: &str,
         input: String,
     ) -> std::result::Result<SessionSnapshot, ApiError> {
+        self.allowed_session(session_id)?;
         let rt = &self.settings.runtime_dir;
         let request = WorkerRequest::Submit {
             input: Some(input),
@@ -490,6 +504,7 @@ impl Dashboard {
         self: &Arc<Self>,
         session_id: &str,
     ) -> std::result::Result<SessionSnapshot, ApiError> {
+        self.allowed_session(session_id)?;
         let snapshot = client::cancel_session(&self.settings.runtime_dir, session_id)
             .await
             .map_err(|err| ApiError::from_auth(&err, self.home()))?;
@@ -631,7 +646,7 @@ impl Dashboard {
             if lock(&self.inner).seen_sessions.contains(id) {
                 continue;
             }
-            if let Some(meta) = store::read_meta(&self.settings.runtime_dir, id) {
+            if let Ok(meta) = self.allowed_session(id) {
                 self.watch_once(meta.session_id, meta.provider, meta.created_at);
             }
         }
@@ -640,6 +655,9 @@ impl Dashboard {
     /// Run initial checks and session discovery until shutdown.
     pub fn start(self: &Arc<Self>) {
         self.check_all();
+        if self.registry.all().is_empty() {
+            return;
+        }
         let this = Arc::clone(self);
         let mut shutdown = self.shutdown_signal();
         self.spawn_watcher(async move {
@@ -686,6 +704,7 @@ mod tests {
             .unwrap();
         let dashboard = Dashboard::new(DashboardSettings {
             auth: AuthMode::None,
+            providers: vec!["codex".into()],
             runtime_dir: tmp.path().join("rt"),
             worker_exe: PathBuf::from("/bin/true"),
             provider_home: Some(tmp.path().join("home")),

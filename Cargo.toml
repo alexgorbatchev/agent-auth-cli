@@ -30,6 +30,7 @@ tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "process"
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 url = "2"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json"] }

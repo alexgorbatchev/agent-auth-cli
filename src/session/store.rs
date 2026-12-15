@@ -143,6 +143,14 @@ pub fn is_meta_expired(meta: &SessionMeta) -> bool {
 
 /// List all live sessions in `runtime_dir`, pruning stale metadata/sockets from dead workers.
 pub async fn list_active_sessions(runtime_dir: &Path) -> Result<Vec<SessionSnapshot>> {
+    list_active_sessions_matching(runtime_dir, |_| true).await
+}
+
+/// Filter before contacting a worker or pruning any of its files.
+pub(crate) async fn list_active_sessions_matching(
+    runtime_dir: &Path,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<SessionSnapshot>> {
     if !runtime_dir.exists() {
         return Ok(Vec::new());
     }
@@ -166,7 +174,7 @@ pub async fn list_active_sessions(runtime_dir: &Path) -> Result<Vec<SessionSnaps
     ids.dedup();
 
     let mut sessions = Vec::new();
-    for id in ids {
+    for id in ids.into_iter().filter(|id| include(id)) {
         match client::query_status(runtime_dir, &id).await {
             Ok(snapshot) => sessions.push(snapshot),
             Err(_) => {

@@ -79,11 +79,11 @@ pub fn command(mode: Mode) -> Command {
                 )
                 .subcommand(
                     Command::new("status")
-                        .about("Check authentication status for one or all providers")
+                        .about("Check authentication status for one provider or all installed providers")
                         .arg(
                             Arg::new("provider")
                                 .value_name("name")
-                                .help("Provider ID to inspect (see provider list); omitted checks all"),
+                                .help("Provider ID to inspect (see provider list); omit to check installed tools"),
                         )
                         .arg(provider_bin_arg())
                         .arg(home_arg())
@@ -98,11 +98,11 @@ pub fn command(mode: Mode) -> Command {
                 )
                 .subcommand(
                     Command::new("usage")
-                        .about("Show quotas where supported for one or all providers")
+                        .about("Show quotas where supported for one provider or all installed providers")
                         .arg(
                             Arg::new("provider")
                                 .value_name("name")
-                                .help("Provider ID to inspect (see provider list); omitted checks all"),
+                                .help("Provider ID to inspect (see provider list); omit to check installed tools"),
                         )
                         .arg(provider_bin_arg())
                         .arg(home_arg())
@@ -273,6 +273,13 @@ pub fn command(mode: Mode) -> Command {
                 .subcommand(
                     Command::new("serve")
                         .about("Serve the dashboard in the foreground until SIGINT or SIGTERM")
+                        .arg(
+                            Arg::new("config")
+                                .long("config")
+                                .value_name("path")
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("Read dashboard.providers from TOML (default: $XDG_CONFIG_HOME/agent-auth/config.toml or ~/.config/agent-auth/config.toml; none enabled without configuration)"),
+                        )
                         .arg(
                             Arg::new("listen")
                                 .long("listen")

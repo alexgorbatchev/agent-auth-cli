@@ -106,6 +106,20 @@ esac
 "#;
 
 #[test]
+fn local_discovery_ignores_hosted_selection() {
+    let fx = Fixture::new("remarkable", REMARKABLE);
+    let config = fx.0.path().join(".config/agent-auth");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("config.toml"), "dashboard.providers = ['gh']").unwrap();
+    for verb in ["status", "usage"] {
+        let result = fx.run(&["provider", verb], None);
+        let rows = result["providers"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["provider"], "remarkable");
+    }
+}
+
+#[test]
 fn pairing_requires_explicit_input_and_verifies_cloud_access() {
     let fx = Fixture::new("remarkable", REMARKABLE);
     let status = || fx.run(&["provider", "status", "remarkable"], None);
@@ -155,7 +169,9 @@ fn unsupported_operations_do_not_run_providers_or_invent_quota() {
         );
     }
     let all = fx.run(&["provider", "usage"], None);
-    let row = &all["providers"][3];
+    assert_eq!(all["providers"].as_array().unwrap().len(), 1);
+    let row = &all["providers"][0];
+    assert_eq!(row["provider"], "remarkable");
     assert_eq!(row["status"], "unavailable");
     assert_eq!(row["error"]["code"], "unsupported_operation");
     assert_eq!(row["buckets"], serde_json::json!([]));

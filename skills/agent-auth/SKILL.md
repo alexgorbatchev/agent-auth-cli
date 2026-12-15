@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-15 14:32
+  last_modified: 2026-12-15 15:03
   status: current
 ---
 
@@ -16,7 +16,7 @@ Set `AGENT=1` for compact `key:value` lines, or add `--json` for versioned JSON 
 
 Run `agent-auth skill install <dir>` to fetch the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/agent-auth`, and prints `installed: <path>` on success. Run `agent-auth help skill install` for argument help.
 
-Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
+Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Each machine explicitly enables tools for its dashboard and the hub.
 
 For `gh`, relay the URL and device code, then wait. Respect the selected machine’s GitHub host and environment token settings. Never request a user token.
 
@@ -48,7 +48,14 @@ For `remarkable`, get explicit consent before replacing credentials. Use a fresh
 
 Upgrade the hub before upgrading machines so it recognizes the `pairing` method.
 
-Run `agent-auth dashboard serve` in the foreground (under launchd, systemd, or a container) to give people without terminal access a web page that shows installed providers and runs sign-ins and supported sign-outs. Sign-ins started there are ordinary session workers, so `session list`, `session submit`, and `session cancel` see them, and CLI-started sessions appear on the page.
+Configure only the tools the user wants to share on each machine. Save the selection in `~/.config/agent-auth/config.toml` (under `$XDG_CONFIG_HOME` when absolute) or pass `--config <path>` to `agent-auth dashboard serve`. For example,
+
+```toml
+[dashboard]
+providers = ["codex", "claude", "gh"]
+```
+
+Run `agent-auth dashboard serve` in the foreground. Restart it after edits. Existing dashboards also require opt-in. A missing default file or empty list enables nothing. The machine enforces this selection for checks, actions, session discovery and the hub. Local commands ignore it. Enabled providers share session workers with the CLI.
 
 - Share the access link printed at startup or by `AGENT=1 agent-auth dashboard url`; it carries the token in the URL fragment.
 - Check it with `AGENT=1 agent-auth dashboard status --json` (never prints the token).
@@ -70,7 +77,7 @@ See [commands](references/commands.md#dashboard-api) for flags, error codes, and
    agent-auth dashboard serve --hub https://<connector-host> --hub-token-file <path>
    ```
 
-Pass `--display-name "Build worker"` on the machine to provide a human-readable label. It defaults to the enrolled name; labels do not change enrollment or API routing. The hub groups compact host cards into Needs attention and Healthy, sorted by label, with full provider controls available by expanding a host. Healthy host summaries show one check beside the name. Hosts needing attention show provider status badges; expand the host for sign-out explanations and provider controls.
+Pass `--display-name "Build worker"` on the machine to provide a human-readable label. It defaults to the enrolled name; labels do not change enrollment or API routing. The hub groups compact host cards into Needs attention and Healthy, sorted by label, with full provider controls available by expanding a host. Healthy host summaries show one check beside the name. Online hosts show badges only for providers needing attention. Expand a host for its enabled, installed tools and select a provider name to see account details.
 
 The hub listens on two addresses: `--listen` for the page and `--connect-listen` for machines. Route only the connector address to machines, without the page's sign-in proxy. Behind an authenticating proxy, run the page with `--auth none --trusted-user-header <header the proxy sets>` so requests that bypass the proxy are refused. Use `agent-auth dashboard probe http://127.0.0.1:<connect port>/health` as a container health check. See [commands](references/commands.md#hub-api) for the hub API and the machine link protocol.
 

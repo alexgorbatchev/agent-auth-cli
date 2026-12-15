@@ -1,18 +1,18 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-15 14:32
+last_modified: 2026-12-15 15:03
 status: current
 ---
 
 ## Commands
 
-Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
+Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Each machine explicitly enables tools for its dashboard and the hub.
 
 - `agent-auth`: root command; prints help when no subcommand is given.
 - `agent-auth provider`: provider command group.
 - `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`), their default and supported methods, usage and logout support, and whether each binary is on `PATH`.
-- `agent-auth provider status [name]`: inspect authentication status for one provider or all providers when `[name]` is omitted.
-- `agent-auth provider usage [name]`: fetch normalized usage and rate-limit quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`) for one provider or all providers when `[name]` is omitted.
+- `agent-auth provider status [name]`: inspect authentication status for one provider or all installed providers when `[name]` is omitted.
+- `agent-auth provider usage [name]`: fetch normalized usage and rate-limit quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`) for one provider or all installed providers when `[name]` is omitted.
 - `agent-auth provider login <name>`: launch a detached per-session worker, wait for the provider auth URL (and optional user code), print the session snapshot, and exit immediately.
 - `agent-auth provider logout <name>`: sign out of `<name>` using its native logout command.
 - `agent-auth session`: session command group for managing active sign-in sessions.
@@ -22,8 +22,8 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth session list`: list active sessions and reap stale sockets from exited workers.
 - `agent-auth session cancel <id>`: cancel an active session, terminate its child process group, and remove its socket and metadata.
 - `agent-auth dashboard`: web dashboard command group.
-- `agent-auth dashboard serve`: run the web dashboard in the foreground until `SIGINT` or `SIGTERM` (for launchd, systemd, or containers). Writes a `0600` state file (`dashboard.json`: pid, listen address, public URL, auth mode, start time, token) in the runtime directory and removes it on exit, prints the access URL once at startup, checks every provider once, and watches sessions in the runtime directory. A second instance on the same runtime directory exits `1` with `dashboard_already_running`. `--auth none` off a loopback `--listen` address exits `2` with `invalid_arguments`.
-  With `--hub <url> --hub-token-file <path>` it also keeps one outbound WebSocket to that hub's connector (`<url>/connect`, bearer token), reports every provider card, and runs the actions the hub forwards. It reconnects with backoff (1 s doubling to 60 s), pings every 30 seconds, and logs connection changes to stderr. `--hub` must be `https://` (or `http://` on a loopback host); a missing or empty token file exits `1` with `invalid_input`.
+- `agent-auth dashboard serve`: run the web dashboard in the foreground until `SIGINT` or `SIGTERM` (for launchd, systemd, or containers). Writes a `0600` state file (`dashboard.json`: pid, listen address, public URL, auth mode, start time, token) in the runtime directory and removes it on exit, prints the access URL once at startup, checks only enabled, installed providers once, and watches their sessions in the runtime directory. A second instance on the same runtime directory exits `1` with `dashboard_already_running`. `--auth none` off a loopback `--listen` address exits `2` with `invalid_arguments`.
+  With `--hub <url> --hub-token-file <path>` it also keeps one outbound WebSocket to that hub's connector (`<url>/connect`, bearer token), reports only enabled provider cards, and runs the actions the hub forwards. It reconnects with backoff (1 s doubling to 60 s), pings every 30 seconds, and logs connection changes to stderr. `--hub` must be `https://` (or `http://` on a loopback host); a missing or empty token file exits `1` with `invalid_input`.
 - `agent-auth dashboard hub`: serve one page for every machine listed in `--machines`, in the foreground until `SIGINT` or `SIGTERM`. Runs no providers and writes no runtime files. Listens on two addresses: `--listen` for the page and its API, `--connect-listen` for machine connections (`GET /connect` and `GET /health` only). Prints the access URL once at startup. Logs connections, refused tokens, and each forwarded action (`[hub] <user>: <machine> POST <path>`, user from `--trusted-user-header` or `-`) to stderr; request bodies are never logged. An empty machines file exits `1` with `invalid_input`; `--auth none` on a non-loopback `--listen` without `--trusted-user-header` exits `2` with `invalid_arguments`.
 - `agent-auth dashboard enroll <name>`: create the machine's hub token in `--token-file` (`0600`, kept when it already exists) and print the line for the hub's machines file: `<name> sha256:<hex>`. Names are 1 to 63 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit.
 - `agent-auth dashboard probe <url>`: `GET` an `http://` address and exit `0` on a 2xx answer, for container health checks (`agent-auth dashboard probe http://127.0.0.1:7881/health`). Any other answer exits `1` (`protocol_error`, `timeout`, or `io_error`); an `https://` address exits `2`.
@@ -70,6 +70,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 | Flag | Type | Default | Commands | Description |
 | :--- | :--- | :--- | :--- | :--- |
+| `--config <path>` | path | `$XDG_CONFIG_HOME/agent-auth/config.toml` or `~/.config/agent-auth/config.toml` | `dashboard serve` | TOML file with `[dashboard]` and a `providers` array. Restart to apply changes. |
 | `--listen <addr:port>` | value (socket address) | `127.0.0.1:7878` | `dashboard serve` | Address to listen on; port `0` picks a free port |
 | `--public-url <url>` | value (http or https URL) | unset | `dashboard serve` | External base URL for printed links and the allowed `Origin`; `https` also marks the cookie `Secure` |
 | `--auth <mode>` | string | `token` | `dashboard serve` | `token` requires the access token; `none` allows every request and is refused unless `--listen` is loopback |
@@ -95,6 +96,8 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 ## Dashboard API
 
+Set `dashboard.providers = ["codex", "claude", "gh"]` in TOML to allow those tools. Names accept aliases and duplicates resolve to one card in registry order. An absent default file, omitted list or empty list enables nothing. A missing explicit file, unknown provider or invalid configuration stops startup. Neither `--provider-bin` nor `--home` changes the selection. Disabled providers are never checked, watched or advertised. Machine and hub requests for them return `404 unsupported_provider`, and their sessions return `404 session_not_found`. Local CLI commands ignore this policy.
+
 All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `ProviderStatusReport`, `SessionSnapshot`, and `ErrorDetail`. Errors return a non-2xx status with `{"schema_version":1,"error":{code,message,retryable,hint}}`.
 
 - `GET /`: the embedded single-file UI. Its Content-Security-Policy allows only inline script and style, same-origin requests, same-origin fonts, and same-origin or data images.
@@ -103,10 +106,10 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `POST /api/access` `{"token":"..."}`: exchanges the token for an `HttpOnly`, `SameSite=Strict` cookie (`204`); wrong token `401 dashboard_unauthorized`. With `--auth none` always `204`.
 - Every other `/api/*` request without a valid cookie: `401 dashboard_unauthorized`.
 - Every `POST` needs `Content-Type: application/json` and, when an `Origin` header is present, an origin equal to `http://<listen>` or the `--public-url` origin; otherwise `403 dashboard_forbidden_origin`.
-- `GET /api/dashboard`: `{"schema_version":1,"dashboard":{"version","auth","started_at"},"providers":[ProviderCard...]}` in registry order (`codex`, `claude`, `agy`, `remarkable`, `gh`).
+- `GET /api/dashboard`: `{"schema_version":1,"dashboard":{"version","auth","started_at"},"providers":[ProviderCard...]}` for enabled providers in registry order (`codex`, `claude`, `agy`, `remarkable`, `gh`).
 - `ProviderCard`: `{"schema_version":1,"descriptor":ProviderDescriptor,"check":{"state":"idle"|"checking","checked_at":RFC3339|null,"report":ProviderStatusReport|null},"session":SessionSnapshot|null,"logout":{"state":"idle"|"running","error":ErrorDetail|null}}`. `session` is the newest non-terminal sign-in for the provider from any client, else the last terminal one until dismissed.
 - `POST /api/providers/{id}/check` `{}`: `202 ProviderCard`; coalesces onto an in-flight check. When `descriptor.available` is `false`, no probe runs and any stale check state is cleared.
-- `POST /api/check` `{}`: `202 {"schema_version":1,"providers":[ProviderCard...]}`; checks every available provider concurrently and skips uninstalled binaries.
+- `POST /api/check` `{}`: `202 {"schema_version":1,"providers":[ProviderCard...]}`; checks every enabled, available provider concurrently and skips uninstalled binaries.
 - `POST /api/providers/{id}/login` `{"method":"auto"|"device"|"oauth"|"pairing"}`: `200 SessionSnapshot` from an ordinary detached session worker (visible to `session list`). `409 session_active` with `{"schema_version":1,"error":ErrorDetail,"session":SessionSnapshot}` when the provider already has a non-terminal session.
 - `POST /api/sessions/{id}/submit` `{"input":"..."}`: `200 SessionSnapshot` once the worker accepts the input (`exchanging` or `authenticated`) or rejects it (still `awaiting_input` with `error`). Input is never logged or persisted.
 - `POST /api/sessions/{id}/cancel` `{}`: `200 SessionSnapshot`.
@@ -122,7 +125,7 @@ The hub page uses the same `GET /`, fonts, `POST /api/access`, cookie, and `POST
 - `GET /api/hub`: `{"schema_version":1,"hub":{"version","auth","started_at"},"machines":[MachineView...]}` in machines-file order.
 - `MachineView`: `{"name","display_name":string|null,"state":"waiting"|"online"|"offline","since":RFC3339|null,"version":string|null,"providers":[ProviderCard...]}`. `waiting` means not connected since the hub started; `offline` keeps the last cards the machine reported. `since` is when it connected (online) or disconnected (offline).
 - `GET /api/events`: Server-Sent Events; opens with a `: connected` comment, then each change emits `event: machine` with `data: MachineView`, plus a `: keepalive` comment every 15 seconds. Clients refetch `GET /api/hub` on (re)connect.
-- `POST /api/check` `{}`: `202 {"schema_version":1,"machines":[name...]}`; forwards a check of every provider to each connected machine. Cards arrive as events.
+- `POST /api/check` `{}`: `202 {"schema_version":1,"machines":[name...]}`; forwards a check of enabled providers to each connected machine. Cards arrive as events.
 - `POST /api/machines/{name}/<path>`: forwards `POST /api/<path>` (any machine action route above: `check`, `providers/{id}/check|login|logout`, `sessions/{id}/submit|cancel|dismiss`) to that machine and returns its status and body unchanged. Errors: `404 machine_not_found` (not in the machines file), `503 machine_offline` (not connected), `504 machine_timeout` (no answer within 45 seconds), `404 not_found` for paths that are not action routes.
 - Machine connection (`GET /connect` on `--connect-listen`): a WebSocket upgrade with `Authorization: Bearer <machine token>`; an unknown token gets `401`. Frames are JSON text, at most 1 MiB. The machine sends `{"type":"hello","protocol":1,"version","display_name":string|null,"providers":[ProviderCard...]}` first, then `{"type":"card","card"}` on every change and `{"type":"reply","id","status","body"}` for each request. The hub sends `{"type":"welcome","name"}` and `{"type":"request","id","method":"POST","path","body"}`. A different `protocol` is closed with a reason; a newer connection for the same machine replaces the older one; either side drops a connection silent for 75 seconds. Cards with provider ids outside `[a-z0-9_-]` are ignored.
 
@@ -134,10 +137,11 @@ Dashboard error codes and HTTP statuses: `dashboard_unauthorized` (401), `dashbo
 
 ## Environment variables
 
+- `XDG_CONFIG_HOME` selects the dashboard configuration directory when absolute. Otherwise the default is `~/.config`.
 - `REMARKABLE_CONFIG` selects the native credentials file on the machine running `remarkable`. It takes precedence over home-based discovery.
 - `GH_HOST` and `GH_CONFIG_DIR` select the GitHub host and native configuration. GitHub CLI honors `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`. Do not supply these through session input. The worker overrides `GH_BROWSER` with the no-op opener, disables terminal prompts and update checks, and removes `GH_DEBUG`.
 
 - `AGENT`: `1`, `true`, or `yes` (case-insensitive) enables compact `key:value` agent output and the agent help skill alert.
 - `AGENT_AUTH_RUNTIME_DIR`: overrides the default per-user runtime directory for Unix domain sockets (`0700`).
 
-The hub overview shows compact host cards grouped into Needs attention and Healthy, alphabetized by display name with enrolled name as a tie-breaker. Healthy host summaries show one check beside the name. Hosts needing attention show provider status badges; expand the host for sign-out explanations and provider controls. Disconnected hosts show unknown current provider states; unavailable provider executables are hidden from host summaries and card lists without making an otherwise healthy host unhealthy. Expand a host for the enrolled name, connection details, provider accounts, and sign-in controls. Display names are optional in hello messages; invalid remote labels are ignored.
+The hub overview shows compact host cards grouped into Needs attention and Healthy, alphabetized by display name with enrolled name as a tie-breaker. Healthy host summaries show one check beside the name. Online hosts show badges only for providers needing attention. Expand a host for its enabled, installed tools and select a provider name to see account details. Disconnected hosts show unknown current provider states; unavailable provider executables are hidden from host summaries and card lists without making an otherwise healthy host unhealthy. Expand a host for the enrolled name, connection details, provider accounts, and sign-in controls. Display names are optional in hello messages; invalid remote labels are ignored.

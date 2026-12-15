@@ -83,6 +83,19 @@ pub trait ProviderAdapter: Send + Sync {
         false
     }
 
+    fn descriptor(&self, explicit: Option<&Path>) -> ProviderDescriptor {
+        ProviderDescriptor {
+            id: self.id().to_owned(),
+            aliases: self.aliases().iter().map(|a| (*a).to_owned()).collect(),
+            binary: self.binary_name().to_owned(),
+            available: process::resolve_binary(explicit, self.binary_name()).is_some(),
+            default_method: self.default_method(),
+            supported_methods: self.supported_methods().to_vec(),
+            supports_logout: self.supports_logout(),
+            supports_usage: self.supports_usage(),
+        }
+    }
+
     fn unsupported(&self, operation: &str) -> AuthError {
         AuthError::UnsupportedOperation {
             provider: self.id().into(),
@@ -181,6 +194,17 @@ impl ProviderRegistry {
         }
     }
 
+    /// Resolve aliases once, keeping only the selected adapters in registry order.
+    pub(crate) fn selected(names: &[String]) -> Result<Self> {
+        let mut registry = Self::new();
+        let ids = names
+            .iter()
+            .map(|name| registry.get(name).map(|p| p.id()))
+            .collect::<Result<std::collections::HashSet<_>>>()?;
+        registry.providers.retain(|p| ids.contains(p.id()));
+        Ok(registry)
+    }
+
     pub fn get(&self, id: &str) -> Result<Arc<dyn ProviderAdapter>> {
         let needle = id.trim().to_ascii_lowercase();
         self.providers
@@ -200,20 +224,7 @@ impl ProviderRegistry {
     ) -> Vec<ProviderDescriptor> {
         self.providers
             .iter()
-            .map(|p| {
-                let explicit = explicit_bins.get(p.id()).map(PathBuf::as_path);
-                let available = process::resolve_binary(explicit, p.binary_name()).is_some();
-                ProviderDescriptor {
-                    id: p.id().to_owned(),
-                    aliases: p.aliases().iter().map(|a| (*a).to_owned()).collect(),
-                    binary: p.binary_name().to_owned(),
-                    available,
-                    default_method: p.default_method(),
-                    supported_methods: p.supported_methods().to_vec(),
-                    supports_logout: p.supports_logout(),
-                    supports_usage: p.supports_usage(),
-                }
-            })
+            .map(|p| p.descriptor(explicit_bins.get(p.id()).map(PathBuf::as_path)))
             .collect()
     }
 
