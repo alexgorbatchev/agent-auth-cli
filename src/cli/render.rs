@@ -180,6 +180,12 @@ pub fn render_provider_status_list(
                     item.provider, item.status
                 ));
                 if let Some(acct) = &item.account {
+                    if let Some(login) = &acct.login {
+                        buf.push_str(&format!(" login:{login}"));
+                    }
+                    if let Some(host) = &acct.host {
+                        buf.push_str(&format!(" host:{host}"));
+                    }
                     if let Some(email) = &acct.email {
                         buf.push_str(&format!(" email:{email}"));
                     }
@@ -204,7 +210,12 @@ pub fn render_provider_status_list(
                 let account_col = item
                     .account
                     .as_ref()
-                    .and_then(|a| a.email.clone().or_else(|| a.auth_method.clone()))
+                    .and_then(|a| {
+                        a.login
+                            .clone()
+                            .or_else(|| a.email.clone())
+                            .or_else(|| a.auth_method.clone())
+                    })
                     .unwrap_or_else(|| "-".into());
                 let details = if let Some(err) = &item.error {
                     err.message.clone()
@@ -801,6 +812,12 @@ pub fn render_error(
 }
 
 fn append_account_kv(buf: &mut String, acct: &AccountInfo) {
+    if let Some(login) = &acct.login {
+        buf.push_str(&format!("login:{login}\n"));
+    }
+    if let Some(host) = &acct.host {
+        buf.push_str(&format!("host:{host}\n"));
+    }
     if let Some(email) = &acct.email {
         buf.push_str(&format!("email:{email}\n"));
     }
@@ -826,6 +843,12 @@ fn append_account_kv(buf: &mut String, acct: &AccountInfo) {
 }
 
 fn append_account_human(buf: &mut String, acct: &AccountInfo) {
+    if let Some(login) = &acct.login {
+        buf.push_str(&format!("  Account:   {login}\n"));
+    }
+    if let Some(host) = &acct.host {
+        buf.push_str(&format!("  Host:      {host}\n"));
+    }
     if let Some(email) = &acct.email {
         buf.push_str(&format!("  Account:   {email}\n"));
     }
@@ -853,6 +876,9 @@ fn append_account_human(buf: &mut String, acct: &AccountInfo) {
 
 fn summarize_account_details(acct: &AccountInfo) -> String {
     let mut parts = Vec::new();
+    if let Some(host) = &acct.host {
+        parts.push(format!("host={host}"));
+    }
     if let Some(plan) = &acct.plan {
         parts.push(format!("plan={plan}"));
     }
@@ -904,6 +930,8 @@ mod tests {
                 plan: None,
                 auth_method: Some("google_oauth".into()),
                 workspace: None,
+                login: None,
+                host: None,
                 usage_buckets: vec![
                     UsageBucket {
                         id: "gemini-weekly".into(),
@@ -967,6 +995,7 @@ mod tests {
                         auth_method: Some("chatgpt".into()),
                         workspace: Some("Org".into()),
                         usage_buckets: Vec::new(),
+                        ..AccountInfo::default()
                     }),
                     error: None,
                 },

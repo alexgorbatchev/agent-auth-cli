@@ -179,6 +179,7 @@ impl Fixture {
             ("claude".to_owned(), self.claude.clone()),
             ("codex".to_owned(), self.root.join("missing-codex")),
             ("remarkable".to_owned(), self.root.join("remarkable")),
+            ("gh".to_owned(), self.root.join("gh")),
             ("agy".to_owned(), self.root.join("missing-agy")),
         ])
     }
@@ -586,7 +587,7 @@ async fn access_token_exchange_guards_and_error_paths() {
         .iter()
         .map(|c| c["descriptor"]["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["codex", "claude", "agy", "remarkable"]);
+    assert_eq!(ids, ["codex", "claude", "agy", "remarkable", "gh"]);
 
     let (status, body) = server.get("/api/unknown").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -600,7 +601,7 @@ async fn access_token_exchange_guards_and_error_paths() {
     let (status, body) = server.post("/api/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(body["schema_version"], SCHEMA_VERSION);
-    assert_eq!(body["providers"].as_array().unwrap().len(), 4);
+    assert_eq!(body["providers"].as_array().unwrap().len(), 5);
     assert!(unavailable_card(&body["providers"][0]), "{body}");
     assert!(unavailable_card(&body["providers"][2]), "{body}");
 
@@ -963,6 +964,10 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
             "--provider-bin",
             &format!("remarkable={}", fx.root.join("remarkable").display()),
         ])
+        .args([
+            "--provider-bin",
+            &format!("gh={}", fx.root.join("gh").display()),
+        ])
         .args(extra)
         .arg("--json")
         .stdout(Stdio::piped())
@@ -1315,13 +1320,28 @@ esac
 "#,
         )
         .unwrap();
+    OpenOptions::new().create_new(true).write(true).mode(0o700)
+        .open(fx.root.join("gh")).unwrap().write_all(br#"#!/bin/sh
+host=${GH_HOST:-github.com}
+case "$2" in
+  status)
+    if [ -f "$HOME/approved" ]; then
+      printf '{"hosts":{"%s":[{"active":true,"state":"success","login":"octo","token":"NEVER_RETURN"}]}}' "$host"
+    else echo '{"hosts":{}}'; fi ;;
+  login)
+    echo '! First copy your one-time code: QWER-1234' >&2
+    echo "Open this URL to continue in your web browser: https://$host/login/device" >&2
+    while [ ! -f "$HOME/approved" ]; do sleep 0.05; done ;;
+  *) exit 1 ;;
+esac
+"#).unwrap();
     let mut named_link = link(&hub, MACHINE_TOKEN);
     named_link.display_name = Some("Build worker 東京".into());
     let machine = fx.start_linked(AuthMode::Token, Some(named_link)).await;
     let online = wait_machine(&hub.server, "build-box", |m| {
         m["state"] == "online"
             && m["providers"].as_array().is_some_and(|p| {
-                p.len() == 4
+                p.len() == 5
                     && idle_check(provider(m, "claude"))
                     && unavailable_card(provider(m, "codex"))
                     && unavailable_card(provider(m, "agy"))
@@ -1344,7 +1364,7 @@ esac
         .post("/api/machines/build-box/check", json!({}))
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    assert_eq!(body["providers"].as_array().unwrap().len(), 4);
+    assert_eq!(body["providers"].as_array().unwrap().len(), 5);
 
     let (status, snap) = hub
         .server
@@ -1416,6 +1436,23 @@ esac
     assert!(!paired.to_string().contains("ABCD1234"));
     assert!(fx.home.join("paired").exists());
 
+    let (status, snap) = hub
+        .server
+        .post("/api/machines/build-box/providers/gh/login", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{snap}");
+    assert_eq!(snap["user_code"], "QWER-1234");
+    fs::write(fx.home.join("approved"), "").unwrap();
+    let approved = wait_machine(&hub.server, "build-box", |m| {
+        provider(m, "gh")["check"]["report"]["account"]["login"] == "octo"
+    })
+    .await;
+    assert!(!approved.to_string().contains("NEVER_RETURN"));
+    assert_eq!(
+        provider(&approved, "gh")["descriptor"]["supports_logout"],
+        false
+    );
+
     // Errors from the machine pass through unchanged.
     let (status, body) = hub
         .server
@@ -1456,7 +1493,7 @@ esac
     fx.reap_sessions().await;
     machine.stop().await;
     let offline = wait_machine(&hub.server, "build-box", |m| m["state"] == "offline").await;
-    assert_eq!(offline["providers"].as_array().unwrap().len(), 4);
+    assert_eq!(offline["providers"].as_array().unwrap().len(), 5);
     assert_eq!(offline["display_name"], "Build worker 東京");
     let (status, body) = hub
         .server

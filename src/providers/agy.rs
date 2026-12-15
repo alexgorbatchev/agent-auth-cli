@@ -116,10 +116,8 @@ impl ActiveLogin for AgyActiveLogin {
                         let email = parse_agy_auth_email(&combined);
                         return Ok(AccountInfo {
                             email,
-                            plan: None,
                             auth_method: Some("google_oauth".into()),
-                            workspace: None,
-                            usage_buckets: Vec::new(),
+                            ..AccountInfo::default()
                         });
                     }
                     let diag = sanitize_diagnostics(&combined);
@@ -580,6 +578,7 @@ pub(crate) fn parse_agy_usage_status(raw: &str) -> Option<ProviderStatusReport> 
             auth_method: Some("google_oauth".into()),
             workspace: None,
             usage_buckets,
+            ..AccountInfo::default()
         }),
         error: None,
     })

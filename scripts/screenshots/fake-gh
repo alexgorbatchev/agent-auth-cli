@@ -1,0 +1,14 @@
+#!/bin/sh
+if [ "$2" = status ]; then
+  if [ -f "$HOME/.github" ]; then
+    echo '{"hosts":{"github.com":[{"active":true,"login":"dana","state":"success","tokenSource":"keyring"}]}}'
+  else
+    echo '{"hosts":{}}'
+  fi
+elif [ "$2" = login ]; then
+  echo '! First copy your one-time code: ABCD-1234' >&2
+  echo 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
+  exec sleep 120
+else
+  exit 1
+fi

@@ -241,6 +241,10 @@ pub struct ProviderUsageListReport {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AccountInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     pub email: Option<String>,
     pub plan: Option<String>,
     pub auth_method: Option<String>,

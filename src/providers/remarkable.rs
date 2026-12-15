@@ -91,9 +91,11 @@ impl ProviderAdapter for RemarkableProvider {
             ctx: ctx.clone(),
             challenge: AuthChallenge {
                 auth_url: "https://my.remarkable.com/device/desktop/connect".into(),
-                user_code: None, callback_origin: None,
+                user_code: None,
+                callback_origin: None,
                 expected_input: ExpectedInput {
-                    kind: ExpectedInputKind::Code, required: true,
+                    kind: ExpectedInputKind::Code,
+                    required: true,
                     prompt: "Enter the 8-character pairing code. Submitting it replaces any existing reMarkable credentials on this machine.".into(),
                 },
             },
@@ -147,21 +149,6 @@ impl ActiveLogin for Pairing {
             }
             Ok(account())
         };
-        tokio::pin!(exchange);
-        loop {
-            tokio::select! {
-                result = &mut exchange => return result,
-                command = commands.recv() => match command {
-                    Some(LoginCommand::Submit {reply,..}) => {
-                        let _ = reply.send(Err(AuthError::InvalidInput("Pairing already in progress.".into())));
-                    }
-                    Some(LoginCommand::Cancel {reply}) => {
-                        let _ = reply.send(Ok(()));
-                        return Err(AuthError::Cancelled);
-                    }
-                    None => return Err(AuthError::Cancelled),
-                }
-            }
-        }
+        super::finish_login(commands, exchange, "Pairing already in progress.").await
     }
 }

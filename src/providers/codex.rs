@@ -656,6 +656,7 @@ pub(crate) fn parse_codex_account(result: &Value) -> Option<AccountInfo> {
         auth_method,
         workspace,
         usage_buckets: Vec::new(),
+        ..AccountInfo::default()
     })
 }
 

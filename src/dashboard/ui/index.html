@@ -329,6 +329,7 @@ select.btn.menu:disabled { opacity: 1; }
   "use strict";
 
   const PROVIDERS = {
+    gh: { name: "GitHub CLI", mark: "GH" },
     remarkable: { name: "reMarkable", mark: "rM" },
     codex: { name: "Codex", mark: "Cx" },
     claude: { name: "Claude Code", mark: "Cl" },
@@ -755,7 +756,8 @@ select.btn.menu:disabled { opacity: 1; }
     const acct = card.check.report?.status === "authenticated" ? card.check.report.account : null;
     if (!acct) return null;
     const rows = [
-      ["Account", acct.email],
+      ["Account", acct.login || acct.email],
+      ["Host", acct.host],
       ["Plan", acct.plan],
       ["Workspace", acct.workspace],
       ["Signed in with", acct.auth_method],
@@ -858,7 +860,8 @@ select.btn.menu:disabled { opacity: 1; }
     }
 
     if (s.status === "authenticated") {
-      const who = s.account?.email ? ` as ${s.account.email}` : "";
+      const login = s.account?.login || s.account?.email;
+      const who = login ? ` as ${login}` : "";
       return h("div", { class: "panel done" },
         h("h3", { text: `Signed in${who}` }),
         h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => actions.dismiss(id) }, "Dismiss")));

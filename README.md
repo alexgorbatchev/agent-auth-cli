@@ -1,4 +1,4 @@
-`agent-auth` brokers non-blocking sign-in for command-line tools (`codex`, `claude`, `agy` and `remarkable`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
+`agent-auth` brokers non-blocking sign-in for command-line tools (`codex`, `claude`, `agy`, `remarkable` and `gh`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
 
@@ -6,8 +6,8 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
-- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across `codex`, `claude`, `agy` and `remarkable`.
-- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`), while also supporting interactive OAuth code or callback-URL submission.
+- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across `codex`, `claude`, `agy`, `remarkable` and `gh`.
+- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex` and `gh`), while also supporting interactive OAuth code or callback-URL submission.
 - **Live status, usage, and cleanup:** Reports provider login status and normalized rate-limit quotas where supported, auto-expires abandoned sessions after their TTL, and terminates child process groups cleanly on completion or cancellation.
 
 # How It Works
@@ -21,7 +21,6 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 - `agent-auth provider login` spawns a short-lived detached worker process for that single session and creates a private `0600` Unix domain socket and metadata file in a `0700` per-user runtime directory (`$AGENT_AUTH_RUNTIME_DIR`, `$XDG_RUNTIME_DIR/agent-auth` on Linux, or `/tmp/agent-auth-<uid>`). No permanent system daemon is installed.
 - Credentials remain owned by each provider's native CLI and storage; `agent-auth` never writes authorization codes, callback URLs, or OAuth tokens to disk or logs.
-- **reMarkable** — Run `agent-auth provider status remarkable` on the target machine. Missing or rejected credentials give `unauthenticated`. Cloud failures are errors. To pair, run `agent-auth provider login remarkable` (method `pairing`), open [the pairing page](https://my.remarkable.com/device/desktop/connect), and submit the eight-character code via `agent-auth session submit <id> --input-stdin` or the masked dashboard field. **Submitting replaces existing credentials on that machine.** Obtain explicit consent before re-pairing. The native CLI accepts the code only as a process argument, briefly visible to local process inspection. It selects credentials using `REMARKABLE_CONFIG`, its XDG configuration or `~/.rmapi`. The worker verifies cloud access with `remarkable auth status` after pairing. If verification fails, check status before pairing again. Never transfer device tokens between machines. Usage and logout are unsupported.
 - For `codex`, `agent-auth` speaks JSON-RPC to `codex app-server --stdio` (`chatgptDeviceCode` by default, or `chatgpt` with `--method oauth`, strictly validating loopback `http://127.0.0.1:<port>/auth/callback` URLs before replaying them locally, and reading rate limits via `account/rateLimits/read`).
 - For `claude`, `agent-auth` runs `claude auth login` with a no-op `BROWSER` opener so no browser opens, captures the manual OAuth URL, and delivers the pasted code over stdin (a pasted landing-page address is turned into `code#state` from its query arguments after its `state` is checked against the session); `provider status` reads `claude auth status`, and `provider usage` queries `get_usage` (`skip_behaviors: true`) over Claude's `stream-json` control channel.
 - For `agy` (also accepted as `antigravity`), `agent-auth` runs `agy acp --login` with stdin held open until the code or callback URL is submitted; `provider status` probes `agy -p /usage --output-format json` inside a browser-blocked environment, aborts immediately if `agy` prompts for login, and returns parsed quota buckets when authenticated; `provider logout` signs out through the `logout` method of `agy acp`.
@@ -42,6 +41,7 @@ agent-auth --version
 
 # Setup
 
+- [GitHub CLI](https://cli.github.com/) (`gh` on `PATH`) with support for `auth status --active --json hosts --no-refresh` and device login.
 - reMarkable CLI (`remarkable` on `PATH`) — required for cloud status and device pairing.
 - [Codex CLI](https://developers.openai.com/codex/cli) (`codex` on `PATH`) — required for `codex` provider status, logout, device-code login, and OAuth login.
 - [Claude Code](https://code.claude.com/docs/en/quickstart) (`claude` on `PATH`) — required for `claude` provider status, logout, and OAuth login.
@@ -75,13 +75,27 @@ Sample Output:
   Expires:   2026-11-21T15:15:00Z
 ```
 
+## GitHub CLI
+
+Run `agent-auth provider status gh` for the active account. The result includes `account.host`, `account.login` and `account.auth_method` (GitHub CLI or environment token). Status uses `gh auth status --active --json hosts --no-refresh`. No account means signed out. Invalid credentials, connectivity problems and unsupported CLI versions return errors. Set `GH_HOST` on the target machine to select a host explicitly. Otherwise the sole reported host or `github.com` is used for status. Native configuration, including `GH_CONFIG_DIR`, and token environment variables remain in effect.
+
+Run `agent-auth provider login gh` to start device authorization. Give the user the verification URL and one-time code, then call `agent-auth session wait <id>`. Enter the code on GitHub only. The worker runs `gh auth login --web --skip-ssh-key` without a terminal or Git protocol override and verifies the active account on the challenge host. A controlling environment token must be unset on the target machine before interactive login. The broker never requests a token, switches unrelated accounts or offers usage and logout for this provider.
+
+## reMarkable
+
+Run `agent-auth provider status remarkable` on the target machine. Missing or rejected credentials give `unauthenticated`. Cloud failures are errors.
+
+To pair, run `agent-auth provider login remarkable` (method `pairing`), open [the pairing page](https://my.remarkable.com/device/desktop/connect), and submit the eight-character code via `agent-auth session submit <id> --input-stdin` or the masked dashboard field. **Submitting replaces existing credentials on that machine.** Obtain explicit consent before re-pairing.
+
+The native CLI accepts the code only as a process argument, briefly visible to local process inspection. It selects credentials using `REMARKABLE_CONFIG`, its XDG configuration or `~/.rmapi`. The worker verifies cloud access with `remarkable auth status` after pairing. If verification fails, check status before pairing again. Never transfer device tokens between machines. Usage and logout are unsupported.
+
 # Web Dashboard
 
-`agent-auth dashboard serve` runs a small web page for people without terminal access. It shows the sign-in status of every provider and lets them sign in, paste codes, cancel, and sign out. Sign-ins started on the page are ordinary session workers, so `agent-auth session list` shows them, and sessions started from the CLI appear on the page.
+`agent-auth dashboard serve` runs a small web page for people without terminal access. It shows installed providers and lets them sign in, paste codes, cancel, and sign out where supported. Sign-ins started on the page are ordinary session workers, so `agent-auth session list` shows them, and sessions started from the CLI appear on the page.
 
-![Dashboard showing Codex and Claude Code signed in and Antigravity signed out](docs/screenshots/dashboard-dark.png)
+![Dashboard showing all five CLI providers](docs/screenshots/dashboard-dark.png)
 
-![Codex device-code sign-in in progress on the dashboard](docs/screenshots/sign-in-dark.png)
+![Codex, reMarkable and GitHub CLI sign-ins in progress on the dashboard](docs/screenshots/sign-in-dark.png)
 
 <p align="center"><img src="docs/screenshots/dashboard-phone.png" width="320" alt="Dashboard at phone width in the light theme"></p>
 
@@ -103,6 +117,8 @@ agent-auth dashboard url
 The HTTP API is documented in [the skill's command reference](skills/agent-auth/references/commands.md#dashboard-api).
 
 ## One page for several machines
+
+Upgrade the hub before its machines. Older hubs cannot decode the new `pairing` method in machine announcements.
 
 `agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. Compact cards put hosts needing attention above healthy hosts, alphabetized by display name. Healthy hosts show one check beside their name; hosts needing attention show provider badges. Expand a host for explanations, provider details, and sign-in controls. An unreachable host shows unknown current provider states; its details retain the last reported status.
 

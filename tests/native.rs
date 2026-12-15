@@ -19,8 +19,11 @@ impl Fixture {
     }
     fn cmd(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-auth"));
-        cmd.env_clear()
-            .env("PATH", self.0.path())
+        cmd.env_clear();
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            cmd.env("LLVM_PROFILE_FILE", profile);
+        }
+        cmd.env("PATH", self.0.path())
             .env("HOME", self.0.path())
             .env("REMARKABLE_CONFIG", self.0.path().join("paired"))
             .args(["--json", "--runtime-dir"])
@@ -157,4 +160,139 @@ fn unsupported_operations_do_not_run_providers_or_invent_quota() {
     assert_eq!(row["error"]["code"], "unsupported_operation");
     assert_eq!(row["buckets"], serde_json::json!([]));
     assert!(!fx.0.path().join("ran").exists());
+}
+
+const GH: &str = r#"#!/bin/sh
+[ "$GH_BROWSER" = "$BROWSER" ] && [ "$NO_BROWSER" = 1 ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 3
+echo SECRET >&2
+case "$*" in
+  "auth status --active --json hosts --no-refresh"|"auth status --active --json hosts --no-refresh --hostname git.example.com")
+    if [ -f "$HOME/status" ]; then /bin/cat "$HOME/status"; else echo '{"hosts":{}}'; fi ;;
+  "auth login --web --skip-ssh-key")
+    if [ -f "$HOME/env" ]; then echo "The value of the GH_TOKEN environment variable is being used for authentication." >&2; exit 1; fi
+    echo '! First copy your one-time code: ABCD-1234' >&2
+    echo 'Open this URL to continue in your web browser: https://git.example.com/login/device' >&2
+    while [ ! -f "$HOME/done" ]; do /bin/sleep 0.05; done
+    [ ! -f "$HOME/rejected" ] || exit 1 ;;
+  *) exit 1 ;;
+esac
+"#;
+const ACCOUNTS: &str = r#"{"hosts":{"git.example.com":[
+    {"active":false,"state":"success","login":"SECRET"},
+    {"active":true,"state":"success","login":"octo","token":"SECRET","tokenSource":"GH_ENTERPRISE_TOKEN"}
+]}}"#;
+
+#[test]
+fn github_checks_active_account_and_redacts_native_errors() {
+    let fx = Fixture::new("gh", GH);
+    let file = fx.0.path().join("status");
+    let status = || fx.run(&["provider", "status", "gh"], None);
+    assert_eq!(status()["status"], "unauthenticated");
+    fs::write(&file, ACCOUNTS).unwrap();
+    let acct = &status()["account"];
+    assert_eq!(acct["login"], "octo");
+    assert_eq!(acct["host"], "git.example.com");
+    assert_eq!(acct["auth_method"], "Environment token");
+    for (state, source, error, expected) in [
+        ("error", "GH_TOKEN", "HTTP 401 SECRET", "environment token"),
+        (
+            "error",
+            "keyring",
+            "Bad credentials SECRET",
+            "stored credentials",
+        ),
+        ("error", "keyring", "dial tcp SECRET", "connectivity"),
+        ("timeout", "keyring", "SECRET", "did not respond"),
+    ] {
+        fs::write(&file,serde_json::json!({"hosts":{"github.com":[{"active":true,"state":state,"tokenSource":source,"error":error}]}}).to_string()).unwrap();
+        assert!(
+            status()["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected)
+        );
+    }
+    fs::write(&file, "SECRET").unwrap();
+    assert_eq!(status()["error"]["code"], "provider_failed");
+    fs::write(fx.0.path().join("env"), "").unwrap();
+    let err = fx.run(&["provider", "login", "gh"], None);
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("environment token"),
+        "{err}"
+    );
+    fx.cleanup();
+}
+
+#[test]
+fn github_waits_for_native_approval_and_checks_the_same_host() {
+    let fx = Fixture::new("gh", GH);
+    fx.controls("gh");
+    let id = fx.login("gh", "15");
+    let snap = fx.run(&["session", "status", &id], None);
+    assert_eq!(snap["auth_url"], "https://git.example.com/login/device");
+    assert_eq!(snap["user_code"], "ABCD-1234");
+    assert_eq!(snap["expected_input"]["required"], false);
+    let err = fx.run(&["session", "submit", &id, "--input-stdin"], Some("SECRET"));
+    assert_eq!(err["error"]["code"], "invalid_input");
+    fs::write(
+        fx.0.path().join("status"),
+        ACCOUNTS.replace("GH_ENTERPRISE_TOKEN", "keyring"),
+    )
+    .unwrap();
+    fs::write(fx.0.path().join("done"), "").unwrap();
+    let wait = |id: &str| fx.run(&["session", "wait", id], None);
+    let snap = wait(&id);
+    assert_eq!(snap["status"], "authenticated", "{snap}");
+    assert_eq!(snap["account"]["login"], "octo");
+    fx.cleanup();
+    fs::remove_file(fx.0.path().join("status")).unwrap();
+    assert_eq!(
+        wait(&fx.login("gh", "15"))["error"]["code"],
+        "provider_failed"
+    );
+    fx.cleanup();
+    fs::write(fx.0.path().join("rejected"), "").unwrap();
+    assert_eq!(
+        wait(&fx.login("gh", "15"))["error"]["code"],
+        "provider_failed"
+    );
+    fx.cleanup();
+}
+
+#[test]
+fn github_respects_explicit_host_and_config_and_rejects_unexpected_links() {
+    let fx = Fixture::new(
+        "gh",
+        r#"#!/bin/sh
+[ "$GH_CONFIG_DIR" = "$HOME/custom" ] || exit 1
+case "$*" in
+  "auth status --active --json hosts --no-refresh --hostname git.example.com")
+    echo '{"hosts":{"github.com":[{"active":true,"state":"success","login":"other"}],"git.example.com":[{"active":true,"state":"success","login":"selected"}]}}' ;;
+  "auth login --web --skip-ssh-key")
+    echo '! First copy your one-time code: ABCD-1234' >&2
+    echo 'Open this URL to continue in your web browser: https://other.example.com/login/device' >&2 ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    let run = |verb: &str| {
+        fx.cmd()
+            .env("GH_HOST", "git.example.com")
+            .env("GH_CONFIG_DIR", fx.0.path().join("custom"))
+            .args(["provider", verb, "gh"])
+            .output()
+            .unwrap()
+    };
+    let out = run("status");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["account"]["login"],
+        "selected"
+    );
+    let out = run("login");
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("other.example.com"));
+    fx.cleanup();
 }

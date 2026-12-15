@@ -1,10 +1,16 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-15 14:25
+last_modified: 2026-12-15 14:32
 status: current
 ---
 
 ## Supported providers
+
+### `gh`
+
+Run `agent-auth provider status gh` for the active account. The result includes `account.host`, `account.login` and `account.auth_method` (GitHub CLI or environment token). Status uses `gh auth status --active --json hosts --no-refresh`. No account means signed out. Invalid credentials, connectivity problems and unsupported CLI versions return errors. Set `GH_HOST` on the target machine to select a host explicitly. Otherwise the sole reported host or `github.com` is used for status. Native configuration, including `GH_CONFIG_DIR`, and token environment variables remain in effect.
+
+Run `agent-auth provider login gh` to start device authorization. Give the user the verification URL and one-time code, then call `agent-auth session wait <id>`. Enter the code on GitHub only. The worker runs `gh auth login --web --skip-ssh-key` without a terminal or Git protocol override and verifies the active account on the challenge host. A controlling environment token must be unset on the target machine before interactive login. The broker never requests a token, switches unrelated accounts or offers usage and logout for this provider.
 
 ### `remarkable`
 

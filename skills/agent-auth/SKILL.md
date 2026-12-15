@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), and reMarkable.
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, and GitHub CLI (gh).
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-15 14:25
+  last_modified: 2026-12-15 14:32
   status: current
 ---
 
@@ -17,6 +17,8 @@ Set `AGENT=1` for compact `key:value` lines, or add `--json` for versioned JSON 
 Run `agent-auth skill install <dir>` to fetch the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/agent-auth`, and prints `installed: <path>` on success. Run `agent-auth help skill install` for argument help.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Aggregate usage reports installed tools without quotas as `unavailable` with empty buckets and missing tools as `error` with `provider_not_found`. The dashboard and hub show installed tools and offer sign-out only where supported.
+
+For `gh`, relay the URL and device code, then wait. Respect the selected machine’s GitHub host and environment token settings. Never request a user token.
 
 For `remarkable`, get explicit consent before replacing credentials. Use a fresh code for each machine, submit through stdin, and never copy device tokens.
 
@@ -32,7 +34,7 @@ For `remarkable`, get explicit consent before replacing credentials. Use a fresh
    ```
 3. Relay `auth_url` (and `user_code` when present) plus `expected_input.prompt` to the user.
 4. Complete the session:
-   - When `expected_input.required` is `false` and the user did not paste a callback URL (e.g., `codex` device flow or local callback):
+   - When `expected_input.required` is `false` and the user did not paste a callback URL (e.g., `gh` or `codex` device flow or local callback):
      ```sh
      AGENT=1 agent-auth session wait <id> --json
      ```
@@ -44,7 +46,9 @@ For `remarkable`, get explicit consent before replacing credentials. Use a fresh
 
 ## Web dashboard
 
-Run `agent-auth dashboard serve` in the foreground (under launchd, systemd, or a container) to give people without terminal access a web page that shows sign-in status for every provider and runs sign-ins and sign-outs. Sign-ins started there are ordinary session workers, so `session list`, `session submit`, and `session cancel` see them, and CLI-started sessions appear on the page.
+Upgrade the hub before upgrading machines so it recognizes the `pairing` method.
+
+Run `agent-auth dashboard serve` in the foreground (under launchd, systemd, or a container) to give people without terminal access a web page that shows installed providers and runs sign-ins and supported sign-outs. Sign-ins started there are ordinary session workers, so `session list`, `session submit`, and `session cancel` see them, and CLI-started sessions appear on the page.
 
 - Share the access link printed at startup or by `AGENT=1 agent-auth dashboard url`; it carries the token in the URL fragment.
 - Check it with `AGENT=1 agent-auth dashboard status --json` (never prints the token).

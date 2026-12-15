@@ -724,6 +724,7 @@ pub(crate) fn parse_claude_status(raw: &str) -> Option<ProviderStatusReport> {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             usage_buckets: Vec::new(),
+            ..AccountInfo::default()
         })
     } else {
         None

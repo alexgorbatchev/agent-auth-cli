@@ -8,6 +8,7 @@
 #
 # Usage: scripts/screenshots/take.sh [output-dir]   (default: docs/screenshots)
 set -euo pipefail
+export GH_HOST=github.com
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -80,6 +81,7 @@ start_machine() {
   AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --listen "127.0.0.1:$port" --home "$dir/home" \
     --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
     --provider-bin "remarkable=$here/fake-remarkable" \
+    --provider-bin "gh=$here/fake-gh" \
     --provider-bin "agy=$here/fake-agy" "$@" >"$dir/serve.log" 2>&1 &
   last_pid=$!
   servers+=("$last_pid $dir/rt")
@@ -123,6 +125,7 @@ shot() { ab screenshot --full "$out/$1.png"; echo "wrote $out/$1.png"; }
 
 signed_in_mix() {
   local home="$1"
+  touch "$home/.github"
   printf '%s' '{"type":"chatgpt","email":"dana@example.com","planType":"pro","workspaceName":"Acme"}' >"$home/.codex/auth.json"
   printf '%s' '{"loggedIn":true,"authMethod":"claudeai","email":"dana@example.com","subscriptionType":"max","orgName":"Acme"}' >"$home/.claude-auth.json"
 }
@@ -135,7 +138,7 @@ all_signed_in() {
 }
 all_signed_out() { :; }
 
-provider_cards='[...document.querySelectorAll(".card")].length === 4 && !document.querySelector(".badge.busy")'
+provider_cards='[...document.querySelectorAll(".card")].length === 5 && !document.querySelector(".badge.busy")'
 
 start_machine workstation signed_in_mix
 open_page "$dashboard_url" dark 960 720 "$provider_cards"
@@ -151,6 +154,8 @@ ab wait --fn '!!document.querySelector("#card-codex .code")'
 ab wait 300
 ab click '#card-remarkable .slot-signin button.primary'
 ab wait --fn '!!document.querySelector("#card-remarkable input[type=password]")'
+ab click '#card-gh .slot-signin button.primary'
+ab wait --fn '!!document.querySelector("#card-gh .code")'
 ab eval "window.scrollTo(0, 0)"
 ab wait 300
 shot sign-in-dark
@@ -166,7 +171,7 @@ for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac m
   name="${entry%%:*}"
   start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
 done
-hub_cards='[...document.querySelectorAll(".card")].length === 40 && !document.querySelector(".badge.busy")'
+hub_cards='[...document.querySelectorAll(".card")].length === 50 && !document.querySelector(".badge.busy")'
 open_page "$hub_url" dark 960 720 "$hub_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'

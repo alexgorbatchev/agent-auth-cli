@@ -1,6 +1,7 @@
 pub mod agy;
 pub mod claude;
 pub mod codex;
+pub mod gh;
 pub mod remarkable;
 
 use crate::{
@@ -133,6 +134,30 @@ pub trait ProviderAdapter: Send + Sync {
     ) -> Result<Box<dyn ActiveLogin>>;
 }
 
+/// Once native authorization is underway, only cancellation is meaningful.
+async fn finish_login(
+    mut commands: mpsc::Receiver<LoginCommand>,
+    exchange: impl Future<Output = Result<AccountInfo>>,
+    input_hint: &str,
+) -> Result<AccountInfo> {
+    tokio::pin!(exchange);
+    loop {
+        tokio::select! {
+            result = &mut exchange => return result,
+            command = commands.recv() => match command {
+                Some(LoginCommand::Submit { reply, .. }) => {
+                    let _ = reply.send(Err(AuthError::InvalidInput(input_hint.into())));
+                }
+                Some(LoginCommand::Cancel { reply }) => {
+                    let _ = reply.send(Ok(()));
+                    return Err(AuthError::Cancelled);
+                }
+                None => return Err(AuthError::Cancelled),
+            }
+        }
+    }
+}
+
 pub struct ProviderRegistry {
     providers: Vec<Arc<dyn ProviderAdapter>>,
 }
@@ -151,6 +176,7 @@ impl ProviderRegistry {
                 Arc::new(claude::ClaudeProvider),
                 Arc::new(agy::AgyProvider),
                 Arc::new(remarkable::RemarkableProvider),
+                Arc::new(gh::GhProvider),
             ],
         }
     }
@@ -355,7 +381,7 @@ mod tests {
     #[test]
     fn registry_resolves_providers_and_methods() {
         let reg = ProviderRegistry::default();
-        assert_eq!(reg.all().len(), 4);
+        assert_eq!(reg.all().len(), 5);
         assert!(take_pipe::<u8>(None, "stdout").is_err());
         assert!(required_json_str(&serde_json::json!({}), "loginId", "codex").is_err());
         let codex = reg.get("CODEX").unwrap();
