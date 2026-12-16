@@ -101,7 +101,17 @@ pub fn managed(home: &Path) -> Option<String> {
     marker(home).map(|m| m.group)
 }
 
-fn lock(home: &Path) -> Result<File> {
+struct LoginLock(File);
+
+impl Drop for LoginLock {
+    fn drop(&mut self) {
+        // A concurrently spawned child can inherit the open file description until exec.
+        // Closing our descriptor alone would leave the lock held during that window.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(home: &Path) -> Result<LoginLock> {
     fs::create_dir_all(home)?;
     let file = OpenOptions::new()
         .read(true)
@@ -111,7 +121,7 @@ fn lock(home: &Path) -> Result<File> {
         .mode(0o600)
         .open(home.join("auth.lock"))?;
     file.try_lock().map_err(std::io::Error::from)?;
-    Ok(file)
+    Ok(LoginLock(file))
 }
 
 pub fn install(home: &Path, grant: &Grant, renew: bool) -> Result<bool> {
@@ -220,6 +230,17 @@ mod tests {
             group: "sample".into(),
             access: format!("e30.{payload}.fixture"),
         }
+    }
+
+    #[test]
+    fn releasing_the_guard_unlocks_even_with_an_inherited_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = lock(dir.path()).unwrap();
+        let inherited = guard.0.try_clone().unwrap();
+        assert!(lock(dir.path()).is_err());
+        drop(guard);
+        let _next = lock(dir.path()).unwrap();
+        drop(inherited);
     }
 
     #[test]
