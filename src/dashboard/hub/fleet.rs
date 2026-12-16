@@ -66,6 +66,11 @@ pub(super) struct Fleet {
     tasks: Mutex<JoinSet<()>>,
 }
 impl Fleet {
+    pub(super) fn busy(&self) -> bool {
+        lock(&self.jobs)
+            .values()
+            .any(|j| matches!(lock(j).status, "starting" | "awaiting_input" | "verifying"))
+    }
     pub fn new(root: PathBuf, bin: Option<PathBuf>) -> Self {
         Self {
             root,

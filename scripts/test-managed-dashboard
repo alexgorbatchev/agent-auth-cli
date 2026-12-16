@@ -1,0 +1,74 @@
+#!/bin/bash
+# Exercise the real verifier and process supervisor against an offline release.
+set -euo pipefail
+umask 077
+work=$(mktemp -d)
+trap 'if [[ -n ${pid:-} ]]; then kill "$pid" || :; wait "$pid" || :; fi; rm -rf "$work"' EXIT
+openssl genrsa -out "$work/key" 2048 2>/dev/null
+openssl rsa -in "$work/key" -pubout >"$work/pub" 2>/dev/null
+awk -v pub="$work/pub" '/^-----BEGIN PUBLIC KEY/{skip=1; while(getline line < pub) print line} !skip; /^-----END PUBLIC KEY/{skip=0}' scripts/managed-dashboard >"$work/supervisor"
+cd "$work"
+export PATH="$work:$PATH"
+cat >curl <<'MOCK'
+#!/bin/bash
+for arg in "$@"; do
+    case $arg in
+        https://*) file=${arg##*/};;
+    esac
+done
+cp "$file" "${!#}"
+MOCK
+chmod +x curl supervisor
+cat >agent-auth <<'FAKE'
+#!/bin/bash
+if [[ $1 == --version ]]; then echo 9.8.7; exit; fi
+if [[ -f broken ]]; then exit 1; fi
+printf 9.8.7 >"$AGENT_AUTH_UPGRADE_DIR/connected"
+exec sleep 30
+FAKE
+chmod +x agent-auth
+case $(uname -s) in Darwin) os=darwin;; Linux) os=linux;; esac
+case $(uname -m) in x86_64) arch=amd64;; *) arch=arm64;; esac
+asset=agent-auth_9.8.7_${os}_${arch}.tar.gz
+tar czf "$asset" agent-auth
+printf 'sha256:%064d\n' 0 >image-9.8.7.txt
+shasum -a 256 "$asset" image-9.8.7.txt >checksums.txt
+openssl dgst -sha256 -sign key -out checksums.sig checksums.txt
+./supervisor image 9.8.7 | grep -q '^sha256:'
+echo corrupt >>image-9.8.7.txt
+if ./supervisor image 9.8.7; then exit 1; fi
+if ./supervisor binary 9.8.8 bad; then exit 1; fi
+cat >old <<'OLD'
+#!/bin/bash
+dir=$AGENT_AUTH_UPGRADE_DIR
+if [[ -f $dir/result ]]; then cp "$dir/result" rolled; fi
+printf '"9.8.7"' >"$dir/request"
+while [[ ! -f $dir/staged ]]; do sleep 0.1; done
+printf '"9.8.7"' >"$dir/install"
+exec sleep 30
+OLD
+chmod +x old
+for mode in broken healthy; do
+    cp old current
+    touch "$mode"
+    ./supervisor "$PWD/current" dashboard serve &
+    pid=$!
+    for ((i=0;i<100;i++)); do
+        if [[ -f rolled ]] || { cmp -s current agent-auth && [[ ! -f current.previous ]]; }; then break; fi
+        sleep 0.1
+    done
+    kill "$pid"
+    wait "$pid"
+    unset pid
+    if [[ $mode == broken ]]; then
+        grep -q 'rolled_back 9.8.7' rolled
+        cmp current old
+        rm rolled broken
+    else
+        cmp current agent-auth
+        [[ ! -f current.previous ]]
+    fi
+done
+echo invalid >>checksums.txt
+if ./supervisor binary 9.8.7 bad 2>/dev/null; then exit 1; fi
+[[ ! -e bad ]]

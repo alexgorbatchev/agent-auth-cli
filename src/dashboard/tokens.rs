@@ -24,6 +24,8 @@ struct Token {
     expires_at: i64,
     digest: String,
     group: Option<String>,
+    #[serde(default)]
+    upgrades: bool,
 }
 
 #[derive(Default, Debug)]
@@ -99,6 +101,9 @@ impl Tokens {
         let Some(token) = self.find(value) else {
             return false;
         };
+        if token.upgrades {
+            return path == "/api/cli/upgrades";
+        }
         if token.group.is_some() {
             return path == "/api/cli/codex";
         }
@@ -154,6 +159,8 @@ pub(super) struct Create {
     name: String,
     days: u16,
     group: Option<String>,
+    #[serde(default)]
+    upgrades: bool,
 }
 
 pub(super) async fn list(State(gate): State<Gate>) -> Response {
@@ -166,7 +173,7 @@ pub(super) async fn list(State(gate): State<Gate>) -> Response {
     let items: Vec<_> = records
         .iter()
         .filter(|t| t.expires_at > now())
-        .map(|t| json!({"id":t.id,"name":t.name,"expires_at":t.expires_at,"group":t.group}))
+        .map(|t| json!({"id":t.id,"name":t.name,"expires_at":t.expires_at,"group":t.group,"upgrades":t.upgrades}))
         .collect();
     Json(json!({"schema_version":1,"tokens":items,"groups":groups})).into_response()
 }
@@ -177,6 +184,9 @@ pub(super) async fn create(
 ) -> std::result::Result<Response, ApiError> {
     let input: Create = super::http::parse_body(&body)?;
     let name = input.name.trim();
+    if input.upgrades && (input.group.is_some() || gate.mode != super::http::PageMode::Hub) {
+        return Err(ApiError::not_found());
+    }
     if name.is_empty()
         || name.len() > 80
         || name.chars().any(char::is_control)
@@ -203,8 +213,9 @@ pub(super) async fn create(
         expires_at: now() + i64::from(input.days) * 86400,
         digest: hash_token(&secret),
         group: input.group,
+        upgrades: input.upgrades,
     };
-    let response = json!({"schema_version":1,"token":secret,"id":token.id,"name":token.name,"expires_at":token.expires_at,"group":token.group});
+    let response = json!({"schema_version":1,"token":secret,"id":token.id,"name":token.name,"expires_at":token.expires_at,"group":token.group,"upgrades":token.upgrades});
     gate.tokens.update(|items| {
         if items.iter().any(|t| t.name == name) {
             return false;

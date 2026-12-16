@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-16 06:01
+last_modified: 2026-12-16 06:51
 status: current
 ---
 
@@ -76,3 +76,19 @@ Use `agent-auth help [COMMAND...]` to query any documented command path. The gen
 - `agent-auth session help status`
 - `agent-auth session help submit`
 - `agent-auth session help wait`
+
+- `agent-auth help remote upgrade`
+- `agent-auth help remote upgrade apply`
+- `agent-auth help remote upgrade policy`
+- `agent-auth help remote upgrade status`
+
+- `agent-auth remote help upgrade`
+- `agent-auth remote help upgrade apply`
+- `agent-auth remote help upgrade policy`
+- `agent-auth remote help upgrade status`
+
+- `agent-auth remote upgrade help`
+- `agent-auth remote upgrade help apply`
+- `agent-auth remote upgrade help policy`
+- `agent-auth remote upgrade help status`
+- `agent-auth remote upgrade help help`

@@ -5,6 +5,7 @@
 //! API, which may rely on an authenticating proxy in front of the browser listener.
 
 mod fleet;
+pub(crate) mod upgrades;
 use crate::{
     dashboard::{
         api::{
@@ -354,6 +355,7 @@ fn sanitize(providers: Vec<ProviderCard>) -> Vec<ProviderCard> {
 
 #[derive(Clone)]
 struct HubState {
+    upgrades: Arc<upgrades::Upgrades>,
     fleet: Arc<fleet::Fleet>,
     hub: Arc<Hub>,
     gate: Gate,
@@ -438,12 +440,14 @@ impl BoundHub {
         crate::session::store::ensure_runtime_dir(&dir)?;
         let _lock = runtime::InstanceLock::acquire(&dir)?;
         gate.tokens = Arc::new(super::tokens::Tokens::open(dir.join("cli-tokens.json"))?);
+        let upgrades = Arc::new(upgrades::Upgrades::open(dir.join("upgrades.json"))?);
         let fleet = Arc::new(fleet::Fleet::new(dir, opts.codex_bin));
         Ok(Self {
             _lock,
             browser,
             connector,
             state: HubState {
+                upgrades,
                 fleet,
                 hub: Hub::new(opts.auth, opts.machines),
                 gate,
@@ -487,6 +491,15 @@ impl BoundHub {
 fn browser_router(state: HubState) -> Router {
     http::page_routes()
         .route("/api/hub", get(hub_report))
+        .route(
+            "/api/upgrades",
+            get(upgrades::status).post(upgrades::configure),
+        )
+        .route(
+            "/api/cli/upgrades",
+            get(upgrades::status).post(upgrades::configure),
+        )
+        .route("/api/upgrades/reconcile", post(upgrades::reconcile))
         .route("/api/cli/hub", get(hub_report))
         .route("/api/cli/machines/{name}/{*rest}", post(machine_request))
         .route("/api/cli/codex", post(super::tokens::receive))

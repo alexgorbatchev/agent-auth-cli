@@ -201,6 +201,15 @@ stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'
 ab wait 300
 shot hub-dark
+ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.2.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
+ab click '#upgrades'
+ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Latest release")'
+ab screenshot "$out/upgrades-dark.png"
+ab select 'dialog select[aria-label$="build-server"]' manual
+ab wait --fn '[...document.querySelectorAll("dialog button")].some(b=>b.textContent==="Upgrade")'
+ab click 'dialog .primary'
+ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
+ab press Escape
 ab click '#machine-build-server summary'
 ab wait --fn 'document.querySelector("#machine-build-server").open'
 shot hub-details-dark
@@ -209,6 +218,10 @@ ab wait --fn '!document.querySelector("#machine-build-server").open'
 ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 8 || document.querySelectorAll("#grid-attention > .machine").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop summary .ok")) throw new Error("offline host shows green state");'
 open_page "$hub_url" light 390 844 '!!document.querySelector("#machine-laptop .badge.bad") && !document.querySelector(".badge.busy")'
 shot hub-phone
+ab click "#upgrades"
+ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
+ab screenshot "$out/upgrades-phone.png"
+ab press Escape
 ab click '#machine-laptop summary'
 ab click '#card-laptop--codex .disclosure'
 ab wait --fn '!!document.querySelector("#card-laptop--codex .facts:not([hidden])")'

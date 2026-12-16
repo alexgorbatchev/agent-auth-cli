@@ -57,11 +57,12 @@ jobs:
           stage="target/release-stage"
           mkdir -p "$stage"
           cp "target/${{ matrix.target }}/release/agent-auth" "$stage/agent-auth"
+          cp scripts/managed-dashboard "$stage/"
           cp LICENSE "$stage/LICENSE"
           # The dashboard embeds Maple Mono; its SIL Open Font License travels with the binary.
           cp src/dashboard/ui/fonts/LICENSE.txt "$stage/LICENSE-MapleMono.txt"
           archive="agent-auth_${version}_${{ matrix.asset_os }}_${{ matrix.asset_arch }}.tar.gz"
-          tar -C "$stage" -czf "$archive" agent-auth LICENSE LICENSE-MapleMono.txt
+          tar -C "$stage" -czf "$archive" agent-auth LICENSE LICENSE-MapleMono.txt managed-dashboard
           shasum -a 256 "$archive" > "${archive}.sha256" 2>/dev/null || sha256sum "$archive" > "${archive}.sha256"
       - uses: actions/upload-artifact@v4
         with:
@@ -72,6 +73,8 @@ jobs:
 
   image:
     needs: build
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -105,6 +108,7 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository_owner }}/agent-auth
         run: echo "tags=$IMAGE:${TAG#v},$IMAGE:latest" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
+        id: push
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -116,17 +120,33 @@ jobs:
             org.opencontainers.image.licenses=MIT
 
   release:
-    needs: build
+    needs: [build, image]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-      - name: Combine checksums
-        run: cat artifacts/*.sha256 > artifacts/checksums.txt
+      - name: Sign the archive checksums and multi-platform image digest
+        env:
+          KEY: ${{ secrets.AGENT_AUTH_RELEASE_KEY }}
+          TAG: ${{ github.ref_name }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        working-directory: artifacts
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s\n' "$DIGEST" > "image-${TAG#v}.txt"
+          sha256sum agent-auth_*.tar.gz image-*.txt > checksums.txt
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/key"' EXIT
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/key" -out checksums.sig checksums.txt
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/agent-auth_*.tar.gz
             artifacts/checksums.txt
+            artifacts/checksums.sig
+            artifacts/image-*.txt

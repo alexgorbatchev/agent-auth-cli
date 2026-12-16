@@ -314,6 +314,14 @@ select.btn.menu:disabled { opacity: 1; }
   .status { margin-left: auto; }
 }
 dialog { color: var(--text); background: var(--surface); width: min(450px, 94vw); padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); }
+dialog.upgrades { width: min(560px, 94vw); }
+dialog.upgrades > .stack:not([hidden]) { gap: 6px; }
+dialog.upgrades .token { padding-top: 5px; }
+@media (min-width: 600px) {
+  dialog.upgrades .token > div:first-child { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+}
+dialog.upgrades select { width: 126px; margin: 0; }
+dialog.upgrades .row { flex-wrap: wrap; }
 dialog::backdrop { background: #070910a8; }
 dialog .row, dialog .choice { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
 dialog .row { justify-content: space-between; }
@@ -330,8 +338,13 @@ dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; 
 dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 @media (max-width: 560px) {
   header.top .wrap { gap: 6px; }
+  dialog.upgrades .token > div:last-child { width: 100%; justify-content: flex-end; }
+  dialog.upgrades .token select { flex: 1; }
   header.top .btn { padding: 0 7px; font-size: 12px; }
   header.top .conn { font-size: 0; gap: 0; }
+  header.top .wrap:has(#upgrades:not([hidden])) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  header.top .wrap:has(#upgrades:not([hidden])) .brand { grid-column: span 2; flex-direction: row; gap: 8px; }
+  header.top .wrap:has(#upgrades:not([hidden])) .conn { justify-self: end; font-size: 12px; gap: 6px; }
 }
 </style>
 </head>
@@ -340,6 +353,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   <div class="wrap">
     <div class="brand"><h1>agent-auth</h1><span class="sub" id="sub"></span></div>
     <span class="conn" id="conn" role="status" aria-live="polite"><span class="dot"></span><span id="conn-text">Connecting</span></span>
+    <button class="btn" id="upgrades" type="button" hidden>Upgrades</button>
     <button class="btn" id="tokens" type="button" hidden>CLI tokens</button>
     <button class="btn" id="check-all" type="button" disabled>Check all</button>
   </div>
@@ -476,6 +490,55 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     return { modal, content, fail };
   }
 
+  function upgrades() {
+    const { modal, content, fail } = dialog("Fleet upgrades");
+    modal.className = "upgrades";
+    const labels = { sign_in: "Waiting for sign-in", waiting_hub: "Waiting for hub",
+      rolled_back: "Rolled back", unmanaged: "Updater required", unknown: "Version unknown",
+      current: "Installed", queued: "Queued", installing: "Installing", offline: "Offline",
+      manual: "Manual", ahead: "Ahead", failed: "Failed" };
+    let pending = false;
+    async function refresh(body) {
+      if (pending || !modal.open) return;
+      pending = true;
+      try {
+        const plan = await api(body ? "POST" : "GET", "/api/upgrades", body);
+        if (!modal.open || (!body && content.contains(document.activeElement))) return;
+        modal.querySelector(".field-error").hidden = true;
+        const info = (name, row) => h("div", {}, h("strong", {}, name),
+          h("p", {}, row.installed || "Unknown", row.target && row.target !== row.installed ? " → " + row.target : "",
+            " · ", labels[row.status] || row.status));
+        const apply = machine => refresh({ action: "apply", machine });
+        const canApply = plan.ready && plan.hub.status !== "installing";
+        const retry = ["rolled_back", "failed"].includes(plan.hub.status);
+        const available = plan.latest && plan.hub.installed !== plan.latest && plan.hub.status === "current";
+        content.replaceChildren(
+          h("div", { class: "row targets" }, info("Hub", plan.hub),
+            h("button", { class: "btn primary", disabled: !canApply || (!available && !retry &&
+              !plan.machines.some(m => m.policy === "auto" && ["failed", "rolled_back"].includes(m.status))),
+              onclick: () => apply() }, retry ? "Retry upgrade" : "Upgrade fleet")),
+          h("p", {}, plan.ready ? "Latest release " + plan.latest + ". " : "Deployment manager unavailable. ",
+            "Automatic machines follow the hub after it restarts. Offline machines catch up when they reconnect. Active sign-ins finish first."),
+          ...plan.machines.map(m => {
+            const pinned = !["auto", "manual"].includes(m.policy);
+            const pin = pinned ? m.policy : m.installed;
+            const policy = h("select", { "aria-label": "Upgrade policy for " + m.name,
+              onchange: ev => refresh({ action: "policy", machine: m.name, policy: ev.target.value }) },
+              h("option", { value: "auto", selected: m.policy === "auto" }, "Automatic"),
+              h("option", { value: "manual", selected: m.policy === "manual" }, "Manual"),
+              pin && h("option", { value: pin, selected: pinned }, "Pin " + pin));
+            return h("div", { class: "row token" }, info(m.name, m),
+              h("div", { class: "row" }, m.policy === "manual" && m.installed !== plan.latest &&
+                h("button", { class: "btn", disabled: !canApply, onclick: () => apply(m.name) }, "Upgrade"), policy));
+          }));
+      } catch (e) { fail(e); }
+      finally { pending = false; }
+    }
+    refresh();
+    const timer = setInterval(() => refresh(), 5000);
+    modal.addEventListener("close", () => clearInterval(timer));
+  }
+
   async function tokens() {
     const { modal, content, fail } = dialog("CLI tokens");
     try {
@@ -486,11 +549,13 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         h("option", { value: String(n), selected: n === 30 }, n === 1 ? "1 day" : n + " days")));
       const access = h("select", { id: "token-scope" },
         h("option", { value: "control" }, "Manage remote sign-ins"),
+        HUB && h("option", { value: "upgrades" }, "Manage fleet upgrades"),
         groups.map(g => h("option", { value: g.id }, "Receive Codex · " + g.machines.join(", "))));
       const note = h("p");
       const describe = () => {
         note.textContent = access.value === "control"
           ? "Read status and start, complete or cancel sign-ins on " + (HUB ? "all enrolled machines." : "this machine.")
+          : access.value === "upgrades" ? "View versions, request upgrades and set machine policies. No sign-in access."
           : "Anyone with this token can use the selected Codex account. Revocation stops renewal. Current access lasts until expiry.";
       };
       access.addEventListener("change", describe);
@@ -504,7 +569,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       function row(t) {
         const revoke = h("button", { class: "btn danger", type: "button" }, "Revoke");
         const item = h("div", { class: "row token" },
-          h("div", {}, h("strong", {}, t.name), h("p", {}, (t.group ? "Receive Codex" : "Remote sign-ins") + " · expires " + new Date(t.expires_at * 1000).toISOString().slice(0, 10))), revoke);
+          h("div", {}, h("strong", {}, t.name), h("p", {}, (t.upgrades ? "Fleet upgrades" : t.group ? "Receive Codex" : "Remote sign-ins") + " · expires " + new Date(t.expires_at * 1000).toISOString().slice(0, 10))), revoke);
         revoke.onclick = async () => {
           if (revoke.textContent === "Revoke") { revoke.textContent = "Confirm"; return; }
           try { await api("POST", "/api/tokens/" + t.id + "/revoke"); item.remove(); if (t.name === issued) modal.close(); }
@@ -516,12 +581,13 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       form.onsubmit = async ev => {
         ev.preventDefault();
         create.disabled = true;
-        const group = access.value === "control" ? null : access.value;
+        const upgrades = access.value === "upgrades";
+        const group = upgrades || access.value === "control" ? null : access.value;
         try {
-          const data = await api("POST", "/api/tokens", { name: name.value, days: Number(days.value), group });
+          const data = await api("POST", "/api/tokens", { name: name.value, days: Number(days.value), group, upgrades });
           issued = name.value.trim();
           const command = "agent-auth remote --url " + location.origin + " --token-file ./cli-token " +
-            (group ? "receive --follow" : (HUB ? "--machine NAME " : "") + "status codex");
+            (upgrades ? "upgrade status" : group ? "receive --follow" : (HUB ? "--machine NAME " : "") + "status codex");
           form.replaceWith(h("div", { class: "stack" },
             h("strong", {}, "Save this token now. It appears only once."),
             h("p", {}, "Save it in a private file readable only by your user."),
@@ -622,6 +688,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     closeStream();
     setConn("off", "Locked");
     $("check-all").hidden = true;
+    $("upgrades").hidden = true;
     $("tokens").hidden = true;
     $("conn").hidden = true;
     root.className = "cards";
@@ -691,6 +758,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   function showControls() {
     $("check-all").disabled = !HUB && !state.cards.size;
     $("check-all").hidden = false;
+    $("upgrades").hidden = !HUB;
     $("tokens").hidden = false;
     $("conn").hidden = false;
   }
@@ -1409,6 +1477,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     openStream();
   }
 
+  $("upgrades").addEventListener("click", upgrades);
   $("tokens").addEventListener("click", tokens);
   $("check-all").addEventListener("click", () => actions.checkAll());
   setInterval(tick, 1000);

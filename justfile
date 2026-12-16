@@ -30,6 +30,7 @@ lint:
 test:
     cargo test --all-targets --locked
     cargo test --doc --locked
+    bash scripts/test-managed-dashboard
 
 # Run only tests whose transitive inputs changed relative to base
 test-affected base="main":

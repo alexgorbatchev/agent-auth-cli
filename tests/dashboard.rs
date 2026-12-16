@@ -1965,6 +1965,25 @@ async fn hub_link_protocol_edges() {
     let view = wait_machine(&hub.server, "build-box", |m| m["state"] == "online").await;
     assert_eq!(view["providers"].as_array().unwrap().len(), 1);
     assert!(view["display_name"].is_null());
+    let (plan, ()) = tokio::join!(
+        hub.server.post(
+            "/api/upgrades/reconcile",
+            json!({"latest":env!("CARGO_PKG_VERSION"),"containers":[]})
+        ),
+        async {
+            let request = first.next().await.unwrap().unwrap();
+            let req: Value = serde_json::from_str(request.to_text().unwrap()).unwrap();
+            assert_eq!(req["method"], "UPGRADE");
+            assert_eq!(req["body"], env!("CARGO_PKG_VERSION"));
+            first
+                .send(Message::text(
+                    json!({"type":"reply","id":req["id"],"status":202,"body":null}).to_string(),
+                ))
+                .await
+                .unwrap();
+        }
+    );
+    assert_eq!(plan.1["machines"][0]["status"], "installing");
     let mut renamed = hello.clone();
     renamed["display_name"] = json!("  Friendly worker  ");
     first
@@ -2569,6 +2588,7 @@ function makeDom(mode) {
   const conn = new Element("span"); conn.id = "conn";
   const connText = new Element("span"); connText.id = "conn-text";
   const tokens = new Element("button"); tokens.id = "tokens"; body.append(tokens);
+  const upgrades = new Element("button"); upgrades.id = "upgrades"; body.append(upgrades);
   const checkAll = new Element("button"); checkAll.id = "check-all";
   const root = new Element("div"); root.id = "root";
   const toasts = new Element("div"); toasts.id = "toasts";
@@ -3247,4 +3267,92 @@ async fn token_administration_requires_dashboard_access_and_never_prints_secrets
         json!([])
     );
     server.stop().await;
+}
+
+#[tokio::test]
+async fn fleet_upgrade_permissions_persistence_and_policies() {
+    let fx = Fixture::new();
+    let entries = || vec![enrolled("desk", MACHINE_TOKEN)];
+    let mut hub = start_hub(entries(), AuthMode::Token, None).await;
+    hub.server.sign_in().await;
+    let s = &hub.server;
+    let key = fx.root.join("cli-key");
+    fs::write(&key, issue_token(s, "terminal", None).await).unwrap();
+    assert!(remote(&fx, s, &["upgrade", "status"], "").await.is_err());
+    let (code, issued) = s
+        .post(
+            "/api/tokens",
+            json!({"name":"ops","days":1,"upgrades":true}),
+        )
+        .await;
+    assert_eq!(code, 201);
+    let secret = issued["token"].as_str().unwrap();
+    fs::write(&key, secret).unwrap();
+    for path in [
+        "/api/upgrades/reconcile",
+        "/api/cli/machines/desk/providers/gh/login",
+        "/api/tokens",
+    ] {
+        let res = s
+            .http
+            .post(format!("{}{path}", s.base))
+            .bearer_auth(secret)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 401);
+    }
+    let status = remote(&fx, s, &["upgrade", "status"], "").await.unwrap();
+    assert_eq!(status["ready"], false);
+    assert!(remote(&fx, s, &["upgrade", "apply"], "").await.is_err());
+    assert!(
+        remote(&fx, s, &["upgrade", "policy", "manual"], "")
+            .await
+            .is_err()
+    );
+    let report = "/api/upgrades/reconcile";
+    for bad in [
+        json!({"latest":"bad","containers":[]}),
+        json!({"latest":"9.0.0","containers":["other"]}),
+        json!({"latest":"9.0.0","containers":[],"results":{"desk":"failed"}}),
+    ] {
+        assert_eq!(s.post(report, bad).await.0, 400);
+    }
+    let plan = s
+        .post(report, json!({"latest":"9.0.0","containers":["desk"]}))
+        .await
+        .1;
+    assert_eq!(plan["ready"], true);
+    assert_eq!(plan["machines"][0]["status"], "offline");
+    for bad in ["bad", "10.1.2"] {
+        assert!(
+            remote(&fx, s, &["--machine", "desk", "upgrade", "policy", bad], "")
+                .await
+                .is_err()
+        );
+    }
+    for p in ["2.0.0", "manual", "auto"] {
+        let v = remote(&fx, s, &["--machine", "desk", "upgrade", "policy", p], "")
+            .await
+            .unwrap();
+        assert_eq!(v["machines"][0]["policy"], p);
+        let applied = remote(&fx, s, &["--machine", "desk", "upgrade", "apply"], "").await;
+        assert_eq!(applied.is_err(), p == "2.0.0");
+    }
+    let plan = remote(&fx, s, &["upgrade", "apply"], "").await.unwrap();
+    assert_eq!(plan["hub"]["status"], "queued");
+    assert_eq!(plan["machines"][0]["target"], "9.0.0");
+    let v = s
+        .post(
+            report,
+            json!({"latest":"9.0.0","containers":["desk"],"results":{"":"rolled_back"}}),
+        )
+        .await
+        .1;
+    assert_eq!(v["hub"]["status"], "rolled_back");
+    hub.server.stop().await;
+    let hub = hub_at(hub._tmp, entries(), AuthMode::None, None).await;
+    assert_eq!(hub.server.get("/api/upgrades").await.1, v);
+    hub.server.stop().await;
 }

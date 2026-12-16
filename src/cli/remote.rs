@@ -31,7 +31,7 @@ pub fn command() -> Command {
     };
     let session = || Arg::new("id").required(true).help("Remote session ID");
     Command::new("remote")
-        .about("Use a dashboard CLI token to manage sign-ins or receive Codex access")
+        .about("Use a scoped token for remote sign-ins, Codex access or fleet upgrades")
         .subcommand_required(true)
         .arg(
             Arg::new("url")
@@ -53,6 +53,28 @@ pub fn command() -> Command {
             Arg::new("machine")
                 .long("machine")
                 .help("Enrolled name for hub actions"),
+        )
+        .subcommand(
+            Command::new("upgrade")
+                .about("Inspect or upgrade the fleet with an upgrade-only hub token")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new("status").about("Show versions, policies and rollout progress"),
+                )
+                .subcommand(
+                    Command::new("apply").about(
+                        "Upgrade the hub and automatic machines, or include a manual --machine",
+                    ),
+                )
+                .subcommand(
+                    Command::new("policy")
+                        .about("Set --machine to auto, manual or a pinned version")
+                        .arg(
+                            Arg::new("policy")
+                                .required(true)
+                                .help("auto, manual or MAJOR.MINOR.PATCH"),
+                        ),
+                ),
         )
         .subcommand(
             Command::new("status")
@@ -194,6 +216,22 @@ pub async fn execute(
     let machine = args.get_one::<String>("machine");
     if let Some(name) = machine {
         machines::validate_name(name).map_err(AuthError::Usage)?;
+    }
+    if action == "upgrade" {
+        let body = match leaf.subcommand() {
+            Some(("status", _)) if machine.is_none() => None,
+            Some(("apply", _)) => Some(json!({"action":"apply","machine":machine})),
+            Some(("policy", params)) if machine.is_some() => Some(
+                json!({"action":"policy","machine":machine,"policy":params.get_one::<String>("policy")}),
+            ),
+            _ => {
+                return Err(error(
+                    "Use --machine for policy and omit it for fleet status",
+                ));
+            }
+        };
+        let data: Value = remote.request("/upgrades", body).await?;
+        return super::token::print(&data, format, out, env.home.as_deref()).map(|_| 0);
     }
     if action == "receive" {
         if machine.is_some() {

@@ -184,6 +184,33 @@ docker run -v agent-auth-state:/data -p 7880:7880 -p 7881:7881 ghcr.io/alexgorba
   --public-url https://hub.example.com --auth none --trusted-user-header X-Forwarded-User
 ```
 
+## Upgrade the fleet
+
+Open **Upgrades** on the hub to compare the installed and latest verified releases. **Upgrade fleet** queues the hub first. Automatic machines follow the running hub, including machines that reconnect later. Choose **Manual** to upgrade a machine separately or **Pin** to hold its installed version. Active sign-ins defer an upgrade. A rolled-back release needs an explicit retry. Upgrades preserve provider accounts and configuration.
+
+![Fleet upgrades](docs/screenshots/upgrades-dark.png)
+
+Create a **Manage fleet upgrades** token in **CLI tokens**, or use `agent-auth token create NAME --upgrades --output FILE` with a hub page session. This permission is separate from sign-ins, Codex access and token administration.
+
+```sh
+export AGENT_AUTH_URL=https://hub.example.org AGENT_AUTH_TOKEN_FILE=./upgrade-token
+agent-auth remote upgrade status
+agent-auth remote --machine laptop upgrade policy manual
+agent-auth remote upgrade apply
+agent-auth remote --machine laptop upgrade apply
+agent-auth remote --machine laptop upgrade policy auto
+```
+
+### Set up a deployment manager
+
+A standalone dashboard never replaces itself. For a linked workstation, run the trusted `managed-dashboard` from the release archive as the service entry point, followed by the absolute path to the writable agent-auth executable and the usual `dashboard serve` arguments. Use one supervisor per binary. Requires Bash, curl, OpenSSL, tar and standard Unix utilities. The supervisor downloads only versioned project releases, verifies the signed SHA-256 manifest, stages the native executable and waits for a second idle check. It restores the previous executable if the dashboard fails to rejoin the hub within 60 seconds. Keep the supervisor and its embedded public key under local configuration management.
+
+Containers stay under their deployment manager. Run the following loop outside the hub, with page authorization and a persistent hub runtime directory.
+
+1. Resolve the latest stable tag from the project releases. Run `managed-dashboard image VERSION` with the numeric version to verify the signed image digest. Stop on failure.
+2. Every minute, POST `{"latest":"2.1.0","containers":["build-server"]}` to `/api/upgrades/reconcile` on the page listener. This publishes availability, dispatches eligible workstation updates and returns the same plan as `GET /api/upgrades`. After ten minutes without a report, new rollout requests are disabled.
+3. Deploy only a **queued** hub or online container, verifying the exact target digest and workload readiness immediately before deployment. Use `ghcr.io/alexgorbatchev/agent-auth:VERSION@DIGEST`. Check health and the reported version after deployment, restore the last healthy image on failure and post a fresh report. Include optional `results` keyed by machine name (empty string for the hub) with `queued`, `installing`, `failed` or `rolled_back`. Keep the management API and deployment credentials outside the hub.
+
 ## Sign in to Codex across the fleet
 
 On the hub, choose **Sign in** for a signed-out Codex. **Sign in across fleet** starts checked. Review the machine list, remove individual targets, or uncheck it to use just the selected machine’s native sign-in. Approve one device code and check each result. Offline, busy, unknown and already signed-in machines are excluded. A machine that misses delivery needs a new approval.

@@ -85,6 +85,7 @@ pub struct Gate {
     /// without it are refused, so a route that skips the proxy fails closed.
     pub user_header: Option<HeaderName>,
     pub(super) tokens: Arc<tokens::Tokens>,
+    pub(super) mode: PageMode,
     page: Arc<str>,
 }
 
@@ -107,6 +108,7 @@ impl Gate {
             allowed_origins,
             secure_cookie,
             user_header,
+            mode,
             tokens: Arc::default(),
             page,
         }

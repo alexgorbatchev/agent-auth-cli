@@ -43,7 +43,14 @@ pub fn command() -> Command {
         .subcommand(Command::new("list").about("List active tokens and available Codex groups"))
         .subcommand(
             Command::new("create")
-                .about("Write a new remote control or Codex receive token to a private file")
+                .about("Save a remote sign-in, fleet upgrade or Codex receive token")
+                .arg(
+                    Arg::new("upgrades")
+                        .long("upgrades")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("group")
+                        .help("Only manage fleet upgrades on a hub"),
+                )
                 .arg(
                     Arg::new("name")
                         .required(true)
@@ -82,6 +89,8 @@ struct Metadata {
     name: String,
     expires_at: i64,
     group: Option<String>,
+    #[serde(default)]
+    upgrades: bool,
 }
 #[derive(Deserialize, Serialize)]
 struct Group {
@@ -176,7 +185,7 @@ pub async fn execute(
             let mut file = tempfile::NamedTempFile::new_in(
                 path.parent().unwrap_or_else(|| std::path::Path::new(".")),
             )?;
-            let payload = json!({"name":leaf.get_one::<String>("name"),"days":leaf.get_one::<u16>("days"),"group":leaf.get_one::<String>("group")});
+            let payload = json!({"name":leaf.get_one::<String>("name"),"days":leaf.get_one::<u16>("days"),"group":leaf.get_one::<String>("group"),"upgrades":leaf.get_flag("upgrades")});
             let issued = send(client.post(&url).json(&payload), &cookie)
                 .await?
                 .json::<Issued>()
@@ -212,16 +221,25 @@ pub async fn execute(
         _ => unreachable!(),
     };
     report["schema_version"] = json!(1);
+    print(&report, format, out, env.home.as_deref())
+}
+
+pub(super) fn print(
+    report: &serde_json::Value,
+    format: OutputFormat,
+    out: &mut dyn Write,
+    home: Option<&std::path::Path>,
+) -> Result<()> {
     let text = match format {
         OutputFormat::Json => serde_json::to_string(&report)?,
         OutputFormat::Agent => report
             .as_object()
-            .unwrap()
+            .ok_or_else(invalid)?
             .iter()
             .map(|(k, v)| format!("{k}: {v}"))
             .collect::<Vec<_>>()
             .join("\n"),
         OutputFormat::Human => serde_json::to_string_pretty(&report)?,
     };
-    render::write_folded(out, &format!("{text}\n"), env.home.as_deref())
+    render::write_folded(out, &format!("{text}\n"), home)
 }

@@ -1,0 +1,125 @@
+#!/bin/bash
+# A trusted bootstrap for linked dashboards. Only a release number crosses the hub link.
+set -euo pipefail
+umask 077
+
+fetch() {
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 90 \
+        "https://github.com/alexgorbatchev/agent-auth-cli/releases/download/v$version/$1" -o "$work/$1"
+}
+
+download() (
+    set -e
+    local version=$2 work
+    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cat >"$work/public.pem" <<'KEY'
+-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAx1eSftYSgZ456eV0X+Df
+PZBnC8PPQ/1dimSMv9YSN6I+Ks0+oftUDjifaZ/idD3sEkf5jJhb9utDib64vvOa
+Poj9pb86dotIrphnZv5nOnryt09yIUmYDXFnRL9AvCBmdDMlEgDRvN7GH0FvfZik
+Kx0/EEQOfHwOuU9YjSbcF0nx2rCZiRJCEtAtLyC0bsGb8rnYaxtuYDyJL5RqJrIX
+VlCMz5xAvS0XT0X0YdeMHCkpAOW38O8ET3d3TJlHBamiOhFvkz/6kD4mLthRcCTv
+Da4NuOjPtmNPTTyZgQQW1uyxQgoYmDWVcaVfe5SdFhgjnApb/cgHHTCh5hjiJt1Z
+6rAoGtrnYB6JCfT8p832kiNFubyzxNboOyyBVabhaSLpa3oQB1Tc/WaLRE1YlQpE
+ER4OsXmHzLPYGhdz+gGpYpX5stIY5JsxrwyCevbZxyry+y65mBgv6HeEi/b7sU43
+AiXiqnuXaWHyIpiM2Sz3RjOzAfTavCyAIIORHH9hBGgHAgMBAAE=
+-----END PUBLIC KEY-----
+KEY
+    fetch checksums.txt
+    fetch checksums.sig
+    openssl dgst -sha256 -verify "$work/public.pem" -signature "$work/checksums.sig" "$work/checksums.txt" >/dev/null
+    case $1 in
+        image) asset="image-$version.txt";;
+        binary)
+            case $(uname -s) in Linux) os=linux;; Darwin) os=darwin;; *) exit 2;; esac
+            case $(uname -m) in x86_64) arch=amd64;; arm64|aarch64) arch=arm64;; *) exit 2;; esac
+            asset="agent-auth_${version}_${os}_${arch}.tar.gz";;
+        *) exit 2;;
+    esac
+    expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$work/checksums.txt")
+    [[ $expected =~ ^[a-f0-9]{64}$ ]]
+    fetch "$asset"
+    actual=$(openssl dgst -sha256 -r "$work/$asset" | awk '{print $1}')
+    [[ $actual == "$expected" ]]
+    if [[ $1 == image ]]; then
+        digest=$(cat "$work/$asset")
+        [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+        echo "$digest"
+    else
+        tar -xzOf "$work/$asset" agent-auth >"$work/agent-auth"
+        chmod 700 "$work/agent-auth"
+        [[ $("$work/agent-auth" --version) == "$version" ]]
+        install -m 700 "$work/agent-auth" "$3"
+    fi
+)
+
+# Run verification in a separate invocation so conditional callers cannot suppress errexit.
+case ${1:-} in
+    image|binary) download "$@"; exit;;
+    /*) bin=$1; shift;;
+    *) echo 'usage: managed-dashboard /absolute/path/agent-auth dashboard serve ...' >&2; exit 2;;
+esac
+self=$0
+previous=$bin.previous
+next=$bin.next
+export AGENT_AUTH_UPGRADE_DIR
+AGENT_AUTH_UPGRADE_DIR=$(mktemp -d)
+dir=$AGENT_AUTH_UPGRADE_DIR
+stop() {
+    if [[ -n ${child:-} ]]; then
+        kill "$child" 2>/dev/null || :
+        wait "$child" || :
+        child=
+    fi
+}
+cleanup() {
+    stop
+    rm -rf "$dir"
+    rm -f "$next"
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+start() {
+    rm -f "$dir/connected" "$dir/request" "$dir/install" "$dir/staged"
+    "$bin" "$@" &
+    child=$!
+}
+# A power loss between replacement and successful reconnection leaves the backup in place.
+if [[ -f $previous ]]; then mv -f "$previous" "$bin"; fi
+start "$@"
+while kill -0 "$child" 2>/dev/null; do
+    sleep 1
+    if [[ -f $dir/request ]]; then
+        request=$(cat "$dir/request")
+        rm -f "$dir/request" "$dir/staged" "$dir/install"
+        [[ $request =~ ^\"([0-9]+\.[0-9]+\.[0-9]+)\"$ ]] || continue
+        version=${BASH_REMATCH[1]}
+        if "$self" binary "$version" "$next"; then
+            rm -f "$dir/result"
+            printf %s "$version" >"$dir/staged"
+        else
+            printf 'failed %s' "$version" >"$dir/result"
+        fi
+    fi
+    [[ -f $dir/install && -f $dir/staged && -f $next ]] || continue
+    [[ $(cat "$dir/install") == "\"$version\"" ]] || continue
+    stop
+    ln "$bin" "$previous"
+    mv -f "$next" "$bin"
+    start "$@"
+    for ((i=0;i<60;i++)); do
+        [[ ! -f $dir/connected ]] && kill -0 "$child" 2>/dev/null || break
+        sleep 1
+    done
+    if [[ -f $dir/connected && $(cat "$dir/connected") == "$version" ]]; then
+        rm -f "$previous"
+    else
+        stop
+        mv -f "$previous" "$bin"
+        printf 'rolled_back %s' "$version" >"$dir/result"
+        start "$@"
+    fi
+done
+exit 1

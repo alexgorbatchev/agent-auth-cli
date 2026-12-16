@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh) and Atlassian Teamwork Graph CLI (twg), including CLI token management, fleet approvals and remote CLI handoff.
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh) and Atlassian Teamwork Graph CLI (twg), including CLI token management, fleet approvals remote CLI handoff and fleet upgrades.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-16 06:11
+  last_modified: 2026-12-16 06:51
   status: current
 ---
 
@@ -89,6 +89,7 @@ private file named by `AGENT_AUTH_TOKEN_FILE` and the page URL in `AGENT_AUTH_UR
 permission, `agent-auth remote --machine NAME status PROVIDER` continues a browser session (omit the
 machine on a standalone dashboard). With a Receive Codex permission,
 `agent-auth remote receive --follow` installs fleet Codex access on a signed-out terminal.
+Use a separate hub token created with `--upgrades` for `agent-auth remote upgrade status`, `apply` and per-machine `policy`. Check the plan before and after requesting a rollout.
 
 ## Exit codes
 

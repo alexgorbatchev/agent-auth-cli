@@ -205,6 +205,9 @@ async fn session(
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<HubMessage>(&text) {
                         Ok(HubMessage::Welcome { name }) => {
                             *welcomed = true;
+                            if let Some(dir) = supervisor_dir() {
+                                let _ = std::fs::write(dir.join("connected"), env!("CARGO_PKG_VERSION"));
+                            }
                             eprintln!("[hub] connected to {} as {name}", link.base);
                             None
                         }
@@ -218,6 +221,12 @@ async fn session(
                             None
                         }
                         Ok(HubMessage::Request { id, method, path, body }) => {
+                            if method == "UPGRADE" && path.is_empty() {
+                                let dir = supervisor_dir();
+                                let status = queue_upgrade(dir.as_deref(), &body, &dashboard.cards());
+                                let _ = replies_tx.try_send(MachineMessage::Reply { id, status, body: Value::Null });
+                                continue;
+                            }
                             let api = api.clone();
                             let tx = replies_tx.clone();
                             requests.spawn(async move {
@@ -296,9 +305,76 @@ async fn forward(api: Router, method: &str, path: &str, body: Value) -> (u16, Va
     (status, body)
 }
 
+fn supervisor_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("AGENT_AUTH_UPGRADE_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|d| d.is_absolute())
+}
+
+fn queue_upgrade(
+    dir: Option<&std::path::Path>,
+    body: &Value,
+    cards: &[super::api::ProviderCard],
+) -> u16 {
+    use super::hub::upgrades::{busy, version};
+    let Some(dir) = dir.filter(|d| d.is_absolute()) else {
+        return 404;
+    };
+    let Some(target) = body
+        .as_str()
+        .filter(|s| version(s) > version(env!("CARGO_PKG_VERSION")))
+    else {
+        return 400;
+    };
+    if busy(cards) {
+        return 423;
+    }
+    let result = std::fs::read_to_string(dir.join("result")).unwrap_or_default();
+    if result == format!("rolled_back {target}") {
+        let _ = std::fs::remove_file(dir.join("result"));
+        return 409;
+    }
+    // Staging can take minutes. Require a fresh idle check and unchanged policy before swapping.
+    let staged = std::fs::read_to_string(dir.join("staged")).unwrap_or_default();
+    let message = if staged == target {
+        "install"
+    } else {
+        "request"
+    };
+    if super::tokens::save(&dir.join(message), body).is_err()
+        || result == format!("failed {target}")
+    {
+        return 422;
+    }
+    202
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervisor_queue_requires_fresh_version_and_handles_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let send = |v| queue_upgrade(Some(path), &serde_json::json!(v), &[]);
+        assert_eq!(queue_upgrade(None, &Value::Null, &[]), 404);
+        for v in ["0.0.1", "9.2.3.4", "9.01.0", "9.1.2-beta", "9.1.2/abc"] {
+            assert_eq!(send(v), 400);
+        }
+        assert_eq!(send("9.1.2"), 202);
+        assert_eq!(
+            std::fs::read_to_string(path.join("request"))
+                .unwrap()
+                .trim(),
+            "\"9.1.2\""
+        );
+        for (result, code) in [("failed", 422), ("rolled_back", 409)] {
+            std::fs::write(path.join("result"), format!("{result} 9.1.2")).unwrap();
+            assert_eq!(send("9.1.2"), code);
+        }
+        assert_eq!(send("9.1.2"), 202);
+    }
 
     #[test]
     fn hub_urls_need_tls_unless_loopback() {
