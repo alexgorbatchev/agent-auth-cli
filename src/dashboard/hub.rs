@@ -1,9 +1,10 @@
 //! The hub: one page for every enrolled machine. Machines dial in on the connector listener with
-//! their tokens; people use the browser listener. The hub runs no providers itself.
+//! their tokens; people use the browser listener. Fleet logins run in private Codex homes.
 //!
 //! The two listeners are separate so a route meant for machines can never reach the page or its
 //! API, which may rely on an authenticating proxy in front of the browser listener.
 
+mod fleet;
 use crate::{
     dashboard::{
         api::{
@@ -62,6 +63,8 @@ const MAX_PROVIDERS: usize = 32;
 /// Options for `agent-auth dashboard hub`.
 #[derive(Clone, Debug)]
 pub struct HubOptions {
+    pub runtime_dir: std::path::PathBuf,
+    pub codex_bin: Option<std::path::PathBuf>,
     pub listen: SocketAddr,
     pub connect_listen: SocketAddr,
     pub public_url: Option<Url>,
@@ -283,6 +286,20 @@ impl Hub {
         path: &str,
         body: Value,
     ) -> std::result::Result<(u16, Value), ApiError> {
+        self.send(name, |id| HubMessage::Request {
+            id,
+            method: "POST".into(),
+            path: path.into(),
+            body,
+        })
+        .await
+    }
+
+    async fn send(
+        &self,
+        name: &str,
+        make: impl FnOnce(u64) -> HubMessage,
+    ) -> std::result::Result<(u16, Value), ApiError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (reply_tx, reply_rx) = oneshot::channel();
         let tx = {
@@ -297,12 +314,7 @@ impl Hub {
             conn.pending.insert(id, reply_tx);
             conn.tx.clone()
         };
-        let request = HubMessage::Request {
-            id,
-            method: "POST".into(),
-            path: path.to_owned(),
-            body,
-        };
+        let request = make(id);
         if tx.send(request).await.is_err() {
             return Err(ApiError::machine_offline(name));
         }
@@ -342,6 +354,7 @@ fn sanitize(providers: Vec<ProviderCard>) -> Vec<ProviderCard> {
 
 #[derive(Clone)]
 struct HubState {
+    fleet: Arc<fleet::Fleet>,
     hub: Arc<Hub>,
     gate: Gate,
 }
@@ -372,6 +385,7 @@ pub struct BoundHub {
     connector: TcpListener,
     state: HubState,
     report: HubStatusReport,
+    _lock: runtime::InstanceLock,
 }
 
 impl BoundHub {
@@ -413,17 +427,24 @@ impl BoundHub {
             machines: opts.machines.iter().map(|m| m.name.clone()).collect(),
             url,
         };
-        let gate = Gate::new(
+        let mut gate = Gate::new(
             PageMode::Hub,
             token,
             allowed_origins,
             opts.public_url.is_some_and(|u| u.scheme() == "https"),
             opts.user_header,
         );
+        let dir = std::path::absolute(opts.runtime_dir.join("hub"))?;
+        crate::session::store::ensure_runtime_dir(&dir)?;
+        let _lock = runtime::InstanceLock::acquire(&dir)?;
+        gate.tokens = Arc::new(super::tokens::Tokens::open(dir.join("cli-tokens.json"))?);
+        let fleet = Arc::new(fleet::Fleet::new(dir, opts.codex_bin));
         Ok(Self {
+            _lock,
             browser,
             connector,
             state: HubState {
+                fleet,
                 hub: Hub::new(opts.auth, opts.machines),
                 gate,
             },
@@ -441,6 +462,7 @@ impl BoundHub {
         F: Future<Output = ()> + Send + 'static,
     {
         let hub = Arc::clone(&self.state.hub);
+        self.state.fleet.resume(&hub, &self.state.gate.tokens)?;
         let mut stop_browser = hub.shutdown.subscribe();
         let mut stop_connector = hub.shutdown.subscribe();
         let browser = axum::serve(self.browser, browser_router(self.state.clone()))
@@ -457,6 +479,7 @@ impl BoundHub {
             stopper.shutdown.send_replace(true);
         });
         let (a, b) = tokio::join!(async { browser.await }, async { connector.await });
+        self.state.fleet.drain().await;
         a.and(b).map_err(AuthError::Io)
     }
 }
@@ -464,6 +487,12 @@ impl BoundHub {
 fn browser_router(state: HubState) -> Router {
     http::page_routes()
         .route("/api/hub", get(hub_report))
+        .route("/api/cli/hub", get(hub_report))
+        .route("/api/cli/machines/{name}/{*rest}", post(machine_request))
+        .route("/api/cli/codex", post(super::tokens::receive))
+        .route("/api/fleet/codex", post(fleet::start))
+        .route("/api/fleet/{id}", get(fleet::status))
+        .route("/api/fleet/{id}/cancel", post(fleet::cancel))
         .route("/api/events", get(events))
         .route("/api/check", post(check_all))
         .route("/api/machines/{name}/{*rest}", post(machine_request))
@@ -487,6 +516,7 @@ async fn hub_report(State(state): State<HubState>) -> Json<HubReport> {
     Json(HubReport {
         schema_version: SCHEMA_VERSION,
         hub: HubInfo {
+            codex_fleet: state.fleet.available(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             auth: hub.auth,
             started_at: hub.started_at.clone(),
@@ -522,7 +552,11 @@ async fn events(
 }
 
 fn log_action(state: &HubState, headers: &HeaderMap, machine: &str, path: &str) {
-    let user = state.gate.user(headers).unwrap_or_else(|| "-".into());
+    let user = if headers.contains_key(header::AUTHORIZATION) {
+        "cli".into()
+    } else {
+        state.gate.user(headers).unwrap_or_else(|| "-".into())
+    };
     eprintln!("[hub] {user}: {machine} POST {path}");
 }
 

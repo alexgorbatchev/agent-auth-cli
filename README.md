@@ -20,7 +20,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 # How it Really Works
 
 - `agent-auth provider login` spawns a short-lived detached worker process for that single session and creates a private `0600` Unix domain socket and metadata file in a `0700` per-user runtime directory (`$AGENT_AUTH_RUNTIME_DIR`, `$XDG_RUNTIME_DIR/agent-auth` on Linux, or `/tmp/agent-auth-<uid>`). No permanent system daemon is installed.
-- Credentials remain owned by each provider's native CLI and storage; `agent-auth` never writes authorization codes, callback URLs, or OAuth tokens to disk or logs.
+- Native sign-ins use the provider’s own storage. Codex fleet sign-in also writes short-lived access to each selected machine’s native store. Submitted codes and callback URLs stay out of logs and persistent state.
 - For `codex`, `agent-auth` speaks JSON-RPC to `codex app-server --stdio` (`chatgptDeviceCode` by default, or `chatgpt` with `--method oauth`, strictly validating loopback `http://127.0.0.1:<port>/auth/callback` URLs before replaying them locally, and reading rate limits via `account/rateLimits/read`).
 - For `claude`, `agent-auth` runs `claude auth login` with a no-op `BROWSER` opener so no browser opens, captures the manual OAuth URL, and delivers the pasted code over stdin (a pasted landing-page address is turned into `code#state` from its query arguments after its `state` is checked against the session); `provider status` reads `claude auth status`, and `provider usage` queries `get_usage` (`skip_behaviors: true`) over Claude's `stream-json` control channel.
 - For `agy` (also accepted as `antigravity`), `agent-auth` runs `agy acp --login` with stdin held open until the code or callback URL is submitted; `provider status` probes `agy -p /usage --output-format json` inside a browser-blocked environment, aborts immediately if `agy` prompts for login, and returns parsed quota buckets when authenticated; `provider logout` signs out through the `logout` method of `agy acp`.
@@ -173,7 +173,7 @@ agent-auth dashboard serve --hub https://hub-connect.example.com --hub-token-fil
 
 - The hub listens on two addresses: `--listen` (default `127.0.0.1:7880`) for the page and `--connect-listen` (default `127.0.0.1:7881`) for machines. The connector serves only the machine connection and `/health`, so it can be exposed without the page's sign-in while the page stays behind it.
 - Each machine has its own token. The hub keeps only `<name> sha256:<hex>` entries, from the `--machines` file or repeated `--machine <name>=sha256:<hex>` flags, and a token connects only as the machine it was enrolled for. Remove a machine's entry and restart the hub to revoke it.
-- Behind an authenticating reverse proxy, run the page with `--auth none --trusted-user-header <header>`, naming a header the proxy sets on every request it lets through. The hub then refuses requests without it, so a route that skips the proxy fails closed, and it logs the header's value with every action.
+- Behind an authenticating reverse proxy, run the page with `--auth none --trusted-user-header <header>`, naming a header the proxy sets on every request it lets through. Browser routes require that header. The separate CLI routes require bearer authentication.
 - Machines refuse a plain `http://` hub address unless it is on a loopback host, because sign-in codes travel over that connection.
 - The container image `ghcr.io/alexgorbatchev/agent-auth` runs the hub as a non-root user and listens on ports 7880 and 7881. By default it reads the machines file from `/config/machines`; passing the machines as `--machine` flags needs no file at all. `agent-auth dashboard probe http://127.0.0.1:7881/health` works as its health check.
 
@@ -183,6 +183,42 @@ docker run -p 7880:7880 -p 7881:7881 ghcr.io/alexgorbatchev/agent-auth:latest \
   --machine workstation=sha256:<hex> --machine build-server=sha256:<hex> \
   --public-url https://hub.example.com --auth none --trusted-user-header X-Forwarded-User
 ```
+
+## Sign in to Codex across the fleet
+
+On the hub, choose **Sign in** for a signed-out Codex. **Sign in across fleet** starts checked. Review the machine list, remove individual targets, or uncheck it to use just the selected machine’s native sign-in. Approve one device code and check each result. Offline, busy, unknown and already signed-in machines are excluded. A machine that misses delivery needs a new approval.
+
+![Codex approval with two selected machines](docs/screenshots/fleet-dark.png)
+
+The hub needs Codex on its PATH or via `dashboard hub --provider-bin <path>`. The image includes Codex 0.177.3. Each approval creates an isolated native login on the hub. Its refresh token stays there. Selected machines receive the same short-lived ChatGPT access token over their private connections. Only use this with machines and operators you trust with that account. The integration depends on Codex’s file-backed external login format. Keyring and automatic storage selections are excluded. Other providers keep their own sign-in flows.
+
+The hub renews access while connected. If disconnected, a machine can use its current access until expiry. Reconnecting resumes renewal while the managed login is intact. Use **Sign in again** on the machine dashboard to replace it independently, or **Sign out** to leave the group. Cancellation preserves the existing login. A new fleet approval never copies an existing local account.
+
+Keep `--runtime-dir` on private persistent storage. The hub stores native credentials and group membership there alongside CLI token hashes. For containers, mount a directory writable by UID 65532 and pass `--runtime-dir /data` before `dashboard hub`. Losing that state requires fresh approvals and CLI tokens.
+
+## Hand off to a terminal
+
+Open **CLI tokens** on the dashboard or hub. Choose a name, lifetime and permission. Save the token when shown in a file readable only by you (mode 0600). The dashboard lists expiry dates and lets you revoke tokens. Anyone with dashboard access can create tokens. Keep the page and its API behind authentication.
+
+![Create a scoped CLI token](docs/screenshots/tokens-dark.png)
+
+- **Manage remote sign-ins** reads status and starts, completes or cancels native sessions on that dashboard or all enrolled machines. Omit `--machine` for a single dashboard. Use `remote status` to continue a session started in the browser.
+- **Receive Codex** grants access to one approved fleet account. Choose the group by machine names. Run `receive --follow` to keep renewing in the foreground. Without `--follow`, access lasts until the current token expires. Revoking a handoff stops further renewals. It cannot invalidate an access token already delivered. Renewal also ends when the group loses its last enrolled member.
+
+```sh
+export AGENT_AUTH_URL=https://hub.example.com
+export AGENT_AUTH_TOKEN_FILE="$HOME/.config/agent-auth/control"
+agent-auth remote --machine workstation status claude
+agent-auth remote --machine workstation login claude
+# For a session requesting input, pipe the code or callback to this command.
+agent-auth remote --machine workstation submit SESSION_ID
+agent-auth remote --machine workstation cancel SESSION_ID
+
+# On a signed-out terminal, use a separate Receive Codex token.
+agent-auth remote --token-file "$HOME/.config/agent-auth/handoff" receive --follow
+```
+
+Use the page URL without the access fragment. HTTPS is required off loopback. If a proxy requires browser login, forward only `/api/cli/` to the page listener with the `Authorization` header intact and request logging of secrets disabled. Those routes always require a valid scoped bearer token, including with `--auth none`. Keep the proxy’s identity checks on all other routes.
 
 The hub API and the machine connection protocol are documented in [the skill's command reference](skills/agent-auth/references/commands.md#hub-api).
 
@@ -270,6 +306,7 @@ The hub API and the machine connection protocol are documented in [the skill's c
 | `--machines <path>` | | required without `--machine` | File of `<name> sha256:<hex>` lines printed by `dashboard enroll` |
 | `--machine <name=sha256:hex>` | | unset | Enroll one machine without a file, as printed by `dashboard enroll` (repeatable) |
 | `--listen <addr:port>` | | `127.0.0.1:7880` | Socket address for the page |
+| `--provider-bin <path>` | | `codex` on PATH | Native Codex executable for fleet approval and renewal |
 | `--connect-listen <addr:port>` | | `127.0.0.1:7881` | Socket address machines connect to |
 | `--public-url <url>` | | unset | External base URL of the page for printed links and the allowed `Origin` |
 | `--auth <mode>` | | `token` | `token` or `none`; `none` off loopback needs `--trusted-user-header` |

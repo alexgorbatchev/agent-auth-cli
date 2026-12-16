@@ -208,6 +208,15 @@ async fn session(
                             eprintln!("[hub] connected to {} as {name}", link.base);
                             None
                         }
+                        Ok(HubMessage::CodexGrant { id, grant, renew }) => {
+                            let dashboard = dashboard.clone();
+                            let tx = replies_tx.clone();
+                            requests.spawn(async move {
+                                let status = dashboard.accept_grant(grant, renew).await;
+                                let _ = tx.send(MachineMessage::Reply { id, status, body: Value::Null }).await;
+                            });
+                            None
+                        }
                         Ok(HubMessage::Request { id, method, path, body }) => {
                             let api = api.clone();
                             let tx = replies_tx.clone();

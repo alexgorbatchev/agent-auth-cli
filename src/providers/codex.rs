@@ -1,4 +1,5 @@
 use crate::{
+    dashboard::lease::Replacement,
     error::{AuthError, FailureReason, Result},
     process,
     protocol::{
@@ -36,10 +37,22 @@ impl AppServerClient {
         cmd.args(["app-server", "--stdio"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
         ctx.apply_env(&mut cmd);
         if let Some(home) = &ctx.home {
             cmd.env("CODEX_HOME", home.join(".codex"));
+        }
+        if ctx.extra_env.contains_key("AGENT_AUTH_FLEET_OWNER") {
+            cmd.current_dir(ctx.home.as_ref().expect("broker has a private home"));
+            for key in [
+                "OPENAI_API_KEY",
+                "CODEX_API_KEY",
+                "CODEX_ACCESS_TOKEN",
+                "AGENT_AUTH_FLEET_OWNER",
+            ] {
+                cmd.env_remove(key);
+            }
         }
         process::configure_process_group(&mut cmd);
 
@@ -144,7 +157,33 @@ impl AppServerClient {
     }
 }
 
+/// Only the hub's isolated, freshly approved Codex instance may supply a fleet grant.
+/// Native Codex serializes refresh and renews near expiry when resolving getAuthStatus.
+pub(crate) async fn fleet_access(ctx: &ProviderContext) -> Result<String> {
+    if !ctx.extra_env.contains_key("AGENT_AUTH_FLEET_OWNER") || ctx.home.is_none() {
+        return Err(AuthError::InvalidInput("Missing fleet owner".into()));
+    }
+    let mut client = AppServerClient::spawn(ctx).await?;
+    let timeout = Duration::from_secs(15);
+    let result = async {
+        client.initialize(timeout).await?;
+        let result = client
+            .request("getAuthStatus", json!({"includeToken":true}), timeout)
+            .await?;
+        if result["authMethod"] != "chatgpt" {
+            return Err(AuthError::InvalidInput(
+                "Expected a fleet ChatGPT sign-in".into(),
+            ));
+        }
+        required_json_str(&result, "authToken", "fleet login")
+    }
+    .await;
+    client.shutdown().await;
+    result
+}
+
 pub struct CodexActiveLogin {
+    replacement: Option<Replacement>,
     client: AppServerClient,
     login_id: String,
     method: AuthMethod,
@@ -208,6 +247,9 @@ impl ActiveLogin for CodexActiveLogin {
                                     ..AccountInfo::default()
                                 });
                             self.client.shutdown().await;
+                            if let Some(replacement) = self.replacement.take() {
+                                replacement.commit()?;
+                            }
                             return Ok(account);
                         }
                         let reason = params
@@ -422,6 +464,9 @@ impl ProviderAdapter for CodexProvider {
             AuthMethod::Device => json!({ "type": "chatgptDeviceCode" }),
             AuthMethod::Oauth => json!({ "type": "chatgpt" }),
         };
+        let replacement = Replacement::prepare(ctx)?;
+        let staged = replacement.as_ref().map(|r| r.context(ctx));
+        let ctx = staged.as_ref().unwrap_or(ctx);
         let mut client = AppServerClient::spawn(ctx).await?;
         if let Err(err) = client.initialize(start_timeout).await {
             client.shutdown().await;
@@ -477,6 +522,7 @@ impl ProviderAdapter for CodexProvider {
         };
 
         Ok(Box::new(CodexActiveLogin {
+            replacement,
             client,
             login_id,
             method,

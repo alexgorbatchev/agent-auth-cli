@@ -198,7 +198,16 @@ impl Dashboard {
         } else {
             (None, None)
         };
+        let fleet_home = (id == "codex" && descriptor.available)
+            .then(|| self.context(self.registry.get(id).ok()?.as_ref()).ok())
+            .flatten()
+            .and_then(|ctx| super::lease::home(&ctx));
         ProviderCard {
+            fleet_capable: fleet_home.is_some(),
+            fleet_managed: fleet_home
+                .as_deref()
+                .and_then(super::lease::managed)
+                .is_some(),
             schema_version: SCHEMA_VERSION,
             descriptor,
             check: CheckInfo {
@@ -355,6 +364,55 @@ impl Dashboard {
         }
     }
 
+    pub(super) async fn accept_grant(
+        self: &Arc<Self>,
+        grant: super::lease::Grant,
+        renew: bool,
+    ) -> u16 {
+        let Ok(adapter) = self.adapter("codex") else {
+            return 403;
+        };
+        let _guard = self.login_locks["codex"].lock().await;
+        if self.card("codex").logout.state == LogoutState::Running
+            || self.active_session("codex").await.is_some()
+        {
+            return 423;
+        }
+        let Some(home) = self
+            .context(adapter.as_ref())
+            .ok()
+            .and_then(|ctx| super::lease::home(&ctx))
+        else {
+            return 403;
+        };
+        if !renew
+            && !self
+                .run_status(adapter.as_ref())
+                .await
+                .is_some_and(|r| r.status == ProviderAuthState::Unauthenticated)
+        {
+            return 409;
+        }
+        match super::lease::install(&home, &grant, renew) {
+            Ok(true) => {}
+            Ok(false) => return 409,
+            Err(_) => return 422,
+        }
+        let report = self.run_status(adapter.as_ref()).await;
+        if report.as_ref().is_some_and(super::lease::verified)
+            && super::lease::managed(&home).as_ref() == Some(&grant.group)
+        {
+            self.update("codex", |entry| entry.finish_check(report));
+            200
+        } else {
+            if !renew {
+                let _ = super::lease::rollback(&home, &grant.group);
+            }
+            let _ = self.check("codex");
+            422
+        }
+    }
+
     /// Start a provider logout; 409 `unsupported_operation` when the provider has none.
     pub async fn logout(self: &Arc<Self>, id: &str) -> std::result::Result<ProviderCard, ApiError> {
         let adapter = self.adapter(id)?;
@@ -363,6 +421,7 @@ impl Dashboard {
             return Err(ApiError::from_auth(&err, self.home()));
         }
         let id = adapter.id().to_owned();
+        let _guard = self.login_locks[&id].lock().await;
         let (card, started) = self.update(&id, |entry| {
             if entry.logout_running {
                 return false;

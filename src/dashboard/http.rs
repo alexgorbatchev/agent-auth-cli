@@ -1,6 +1,7 @@
 //! HTTP pieces shared by the machine dashboard and the hub: the page, fonts, the access-token
 //! cookie, and the request guard.
 
+use super::tokens;
 use crate::dashboard::api::{AccessRequest, ApiError};
 use axum::{
     Router,
@@ -80,9 +81,10 @@ pub struct Gate {
     pub allowed_origins: Vec<String>,
     /// Mark the cookie `Secure` (the page is served over HTTPS).
     pub secure_cookie: bool,
-    /// Header an authenticating proxy sets on every request it lets through. When set, requests
+    /// Header an authenticating proxy sets on browser traffic. When set, browser requests
     /// without it are refused, so a route that skips the proxy fails closed.
     pub user_header: Option<HeaderName>,
+    pub(super) tokens: Arc<tokens::Tokens>,
     page: Arc<str>,
 }
 
@@ -105,6 +107,7 @@ impl Gate {
             allowed_origins,
             secure_cookie,
             user_header,
+            tokens: Arc::default(),
             page,
         }
     }
@@ -121,13 +124,31 @@ impl Gate {
     }
 
     fn check(&self, req: &Request) -> Option<Response> {
-        if self.user_header.is_some() && self.user(req.headers()).is_none() {
+        let path = req.uri().path();
+        let cli = path.starts_with("/api/cli/");
+        if !cli && self.user_header.is_some() && self.user(req.headers()).is_none() {
             return Some(ApiError::untrusted_request().into_response());
         }
         if req.method() == Method::POST && !post_allowed(req.headers(), &self.allowed_origins) {
             return Some(ApiError::forbidden_origin().into_response());
         }
-        let path = req.uri().path();
+        let authorization = req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok());
+        if cli {
+            return (!authorization.is_some_and(|v| self.tokens.permits(v, path)))
+                .then(|| ApiError::unauthorized().into_response());
+        }
+        // Never upgrade a CLI credential to browser privileges, even in auth-none mode.
+        if path.starts_with("/api/")
+            && authorization.is_some_and(|v| {
+                v.split_once(' ')
+                    .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+            })
+        {
+            return Some(ApiError::unauthorized().into_response());
+        }
         if path.starts_with("/api/") && path != "/api/access" && !self.authorized(req.headers()) {
             return Some(ApiError::unauthorized().into_response());
         }
@@ -150,10 +171,17 @@ impl Gate {
 
 /// Middleware: enforce the gate on every request.
 pub async fn guard(State(gate): State<Gate>, req: Request, next: Next) -> Response {
-    match gate.check(&req) {
+    let api = req.uri().path().starts_with("/api/");
+    let mut response = match gate.check(&req) {
         Some(refused) => refused,
         None => next.run(req).await,
+    };
+    if api {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
+    response
 }
 
 /// The page, its fonts, and the token exchange.
@@ -169,6 +197,8 @@ where
         .route("/fonts/LICENSE.txt", get(font_license))
         .route("/fonts/{name}", get(font))
         .route("/api/access", post(access))
+        .route("/api/tokens", get(tokens::list).post(tokens::create))
+        .route("/api/tokens/{id}/revoke", post(tokens::revoke))
 }
 
 fn post_allowed(headers: &HeaderMap, allowed_origins: &[String]) -> bool {

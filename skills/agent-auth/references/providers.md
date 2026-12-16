@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-15 16:37
+last_modified: 2026-12-16 05:03
 status: current
 ---
 
@@ -33,6 +33,8 @@ Run `agent-auth provider login gh` to start device authorization. Give the user 
 Run `agent-auth provider status remarkable` on the target machine. Missing or rejected credentials give `unauthenticated`. Cloud failures are errors. To pair, run `agent-auth provider login remarkable` (method `pairing`), open [the pairing page](https://my.remarkable.com/device/desktop/connect), and submit the eight-character code via `agent-auth session submit <id> --input-stdin` or the masked dashboard field. **Submitting replaces existing credentials on that machine.** Obtain explicit consent before re-pairing. The native CLI accepts the code only as a process argument, briefly visible to local process inspection. It selects credentials using `REMARKABLE_CONFIG`, its XDG configuration or `~/.rmapi`. The worker verifies cloud access with `remarkable auth status` after pairing. If verification fails, check status before pairing again. Never transfer device tokens between machines. Usage and logout are unsupported.
 
 ### `codex`
+
+For fleet sign-in, the hub uses a fresh, isolated device login per approval. It needs a compatible Codex executable (container version 0.177.3). The hub keeps native refresh credentials and sends short-lived ChatGPT access only to selected signed-out machines or a CLI with that group’s handoff token. Targets must use file storage in their Codex home. A managed login uses the external token format with an empty refresh token. After installation the target checks the account with Codex. Never copy an existing native credential file. Local sign-out or independent replacement stops renewal. A disconnected target can use its current access until expiry.
 - **Default method:** `device` (`chatgptDeviceCode` via `codex app-server --stdio`).
 - **Supported methods:** `device`, `oauth`.
 - **Browser policy:** Never invokes `codex login`; `codex app-server --stdio` never launches a browser.
@@ -78,4 +80,4 @@ Only `unreachable` sets `retryable` for these provider failures. A retry flag ne
 - `SessionSnapshot` fields: `schema_version`, `session_id`, `provider`, `method`, `status`, `auth_url`, `user_code`, `expected_input`, `account`, `expires_at`, `error`.
 - Failure output in `--json` mode writes `{"schema_version":1,"error":{"code":...,"reason":...,"message":...,"retryable":...,"hint":...}}` to stderr.
 - Home directory paths printed to stdout or stderr are folded to `~` using whole-segment matching.
-- Authorization codes and callback URLs are transmitted only over `0600` Unix domain sockets and are never written to disk or logs.
+- Submit codes and callbacks through stdin. Local workers use private sockets. Remote submissions use the authenticated dashboard API and, for hub requests, the machine connection. Never persist or log submitted values.

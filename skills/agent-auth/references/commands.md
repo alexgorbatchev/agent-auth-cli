@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-15 16:37
+last_modified: 2026-12-16 05:03
 status: current
 ---
 
@@ -24,7 +24,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth dashboard`: web dashboard command group.
 - `agent-auth dashboard serve`: run the web dashboard in the foreground until `SIGINT` or `SIGTERM` (for launchd, systemd, or containers). Writes a `0600` state file (`dashboard.json`: pid, listen address, public URL, auth mode, start time, token) in the runtime directory and removes it on exit, prints the access URL once at startup, checks only enabled, installed providers once, and watches their sessions in the runtime directory. A second instance on the same runtime directory exits `1` with `dashboard_already_running`. `--auth none` off a loopback `--listen` address exits `2` with `invalid_arguments`.
   With `--hub <url> --hub-token-file <path>` it also keeps one outbound WebSocket to that hub's connector (`<url>/connect`, bearer token), reports only enabled provider cards, and runs the actions the hub forwards. It reconnects with backoff (1 s doubling to 60 s), pings every 30 seconds, and logs connection changes to stderr. `--hub` must be `https://` (or `http://` on a loopback host); a missing or empty token file exits `1` with `invalid_input`.
-- `agent-auth dashboard hub`: serve one page for every machine listed in `--machines`, in the foreground until `SIGINT` or `SIGTERM`. Runs no providers and writes no runtime files. Listens on two addresses: `--listen` for the page and its API, `--connect-listen` for machine connections (`GET /connect` and `GET /health` only). Prints the access URL once at startup. Logs connections, refused tokens, and each forwarded action (`[hub] <user>: <machine> POST <path>`, user from `--trusted-user-header` or `-`) to stderr; request bodies are never logged. An empty machines file exits `1` with `invalid_input`; `--auth none` on a non-loopback `--listen` without `--trusted-user-header` exits `2` with `invalid_arguments`.
+- `agent-auth dashboard hub`: serve one page for every machine listed in `--machines`, in the foreground until `SIGINT` or `SIGTERM`. Keeps CLI token hashes, membership and isolated native Codex logins under the runtime directory’s hub subdirectory. Listens on two addresses: `--listen` for the page and its API, `--connect-listen` for machine connections (`GET /connect` and `GET /health` only). Prints the access URL once at startup. Logs connections, refused tokens, and each forwarded action (`[hub] <user>: <machine> POST <path>`, user from `--trusted-user-header` or `-`) to stderr; request bodies are never logged. An empty machines file exits `1` with `invalid_input`; `--auth none` on a non-loopback `--listen` without `--trusted-user-header` exits `2` with `invalid_arguments`.
 - `agent-auth dashboard enroll <name>`: create the machine's hub token in `--token-file` (`0600`, kept when it already exists) and print the line for the hub's machines file: `<name> sha256:<hex>`. Names are 1 to 63 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit.
 - `agent-auth dashboard probe <url>`: `GET` an `http://` address and exit `0` on a 2xx answer, for container health checks (`agent-auth dashboard probe http://127.0.0.1:7881/health`). Any other answer exits `1` (`protocol_error`, `timeout`, or `io_error`); an `https://` address exits `2`.
 - `agent-auth dashboard status`: report `running` or `stopped` with listen address, public URL, auth mode, pid, start time, and the hub URL when started with `--hub`. Never prints the token. Removes a stale state file whose pid is gone.
@@ -33,6 +33,16 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth completion script <shell>`: print a completion script for `<shell>` (`bash`, `zsh`, `fish`, or `powershell`).
 - `agent-auth skill`: print the offline Skills CLI install command and canonical skill URL identically in human and agent modes. Accepts no positional arguments or command-specific flags.
 - `agent-auth help [COMMAND...]`: print help for any command path. `--help` and `-h` print help on every command; agent help starts with the skill alert.
+
+## Remote commands
+
+Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` before the action. The URL and machine name are string values. The page base URL defaults to `AGENT_AUTH_URL` and the private CLI token file to `AGENT_AUTH_TOKEN_FILE`. Both are required. HTTPS is required except on loopback. Credentials, fragments, queries and redirects are rejected. Specify an enrolled machine only for hub control.
+
+- `agent-auth remote status <provider>` returns the active SessionSnapshot or latest ProviderStatusReport.
+- `agent-auth remote login <provider>` starts the default native method and returns a SessionSnapshot.
+- `agent-auth remote submit <id>` reads the requested input to EOF from stdin and returns a SessionSnapshot.
+- `agent-auth remote cancel <id>` cancels that session and returns a SessionSnapshot.
+- `agent-auth remote receive` uses a group-specific token from the hub to install and verify local Codex access. It preserves existing independent credentials and prints a ProviderStatusReport. Optional `--home <dir>` and `--provider-bin <path>` select the local home and Codex binary. The defaults use normal Codex resolution. `--follow` (bool) defaults to `false`. When set it keeps polling once a minute, reporting each renewal until interrupted, revoked, expired or replaced locally.
 
 ## Global flags
 
@@ -81,6 +91,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 | `--hub <url>` | value (https URL; http on loopback) | unset | `dashboard serve` | Hub connector address to connect to; requires `--hub-token-file` |
 | `--display-name <name>` | string, 1–80 characters, trimmed, no control characters | enrolled name | `dashboard serve` | Human-readable hub label; requires `--hub`; does not change routing or credentials |
 | `--hub-token-file <path>` | path | unset | `dashboard serve` | This machine's hub token from `dashboard enroll`; requires `--hub` |
+| `--provider-bin <path>` | path | `codex` on PATH | `dashboard hub` | Native Codex for fleet approval and renewal |
 | `--machines <path>` | path | unset; required without `--machine` | `dashboard hub` | Machines file: one `<name> sha256:<hex>` line per machine, `#` comments; read at start |
 | `--machine <name=sha256:hex>` | value, repeatable | unset | `dashboard hub` | Enroll one machine without a file, as printed in `machine_flag` by `dashboard enroll`; combines with `--machines`. A name or token listed twice across both exits `2` |
 | `--listen <addr:port>` | value (socket address) | `127.0.0.1:7880` | `dashboard hub` | Address of the page and its API |
@@ -120,7 +131,7 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 
 ## Hub API
 
-The hub page uses the same `GET /`, fonts, `POST /api/access`, cookie, and `POST` rules as a machine's dashboard; with `--trusted-user-header` every request on `--listen` also needs that header.
+The hub page uses the same `GET /`, fonts, `POST /api/access`, cookie, and `POST` rules as a machine's dashboard; with `--trusted-user-header` every browser request on `--listen` also needs that header.
 
 - `GET /api/hub`: `{"schema_version":1,"hub":{"version","auth","started_at"},"machines":[MachineView...]}` in machines-file order.
 - `MachineView`: `{"name","display_name":string|null,"state":"waiting"|"online"|"offline","since":RFC3339|null,"version":string|null,"providers":[ProviderCard...]}`. `waiting` means not connected since the hub started; `offline` keeps the last cards the machine reported. `since` is when it connected (online) or disconnected (offline).
@@ -130,6 +141,14 @@ The hub page uses the same `GET /`, fonts, `POST /api/access`, cookie, and `POST
 - Machine connection (`GET /connect` on `--connect-listen`): a WebSocket upgrade with `Authorization: Bearer <machine token>`; an unknown token gets `401`. Frames are JSON text, at most 1 MiB. The machine sends `{"type":"hello","protocol":1,"version","display_name":string|null,"providers":[ProviderCard...]}` first, then `{"type":"card","card"}` on every change and `{"type":"reply","id","status","body"}` for each request. The hub sends `{"type":"welcome","name"}` and `{"type":"request","id","method":"POST","path","body"}`. A different `protocol` is closed with a reason; a newer connection for the same machine replaces the older one; either side drops a connection silent for 75 seconds. Cards with provider ids outside `[a-z0-9_-]` are ignored.
 
 Dashboard error codes and HTTP statuses: `dashboard_unauthorized` (401), `dashboard_forbidden_origin` and `dashboard_untrusted_request` (403), `machine_not_found` (404), `machine_offline` (503), `machine_timeout` (504), `not_found` (404, unknown API path), `unsupported_provider` and `session_not_found` (404), `invalid_input` and `unsupported_method` (400), `session_active`, `unsupported_operation`, and `callback_port_in_use` (409), `session_expired` (410), `provider_not_found` (422), `timeout` (504), `io_error` (500), other provider failures (502). CLI-only codes: `dashboard_already_running` and `dashboard_not_running` (exit `1`), `invalid_arguments` (exit `2`).
+
+## Fleet and CLI API
+
+Browser authorization controls token administration on both page listeners. `GET /api/tokens` lists active token metadata and available Codex groups. `POST /api/tokens` takes `{"name":"terminal","days":30,"group":null}` and returns the secret once (201). The lifetime is 1–365 days. Omit the group for remote control, or supply one listed group ID for receive-only access. `POST /api/tokens/{id}/revoke` returns 204. Store the secret privately. The service persists only a digest and metadata.
+
+Only `/api/cli/` bypasses the proxy identity header. It requires `Authorization: Bearer <CLI token>` even with a cookie or `--auth none`. Forward that prefix to the page listener. Control tokens allow GET of `dashboard` or `hub` under this prefix and POST of `providers/{id}/login`, `sessions/{id}/submit` or `sessions/{id}/cancel` with the normal JSON bodies. Prefix hub actions with `machines/{name}/`. A handoff token allows only `POST /api/cli/codex` with `{}`, returning the selected group and its current access credential. Never record that response. Revoking the token prevents new grants. Current access lasts until expiry.
+
+The hub advertises `codex_fleet`. Provider cards indicate `fleet_capable` and `fleet_managed`. From the browser, `POST /api/fleet/codex` with `{"machines":["workstation"]}` starts device approval for eligible signed-out machines. Poll `GET /api/fleet/{id}` for status, challenge and per-machine results. `POST /api/fleet/{id}/cancel` cancels pending approval. The private link delivers a `codex_grant` with a request ID, group and temporary access in `grant`, and a `renew` flag. Never log frames. Enrollment changes invalidate membership. Keep the hub runtime directory private and persistent across restarts. Groups end when no enrolled machine remains managed.
 
 ## Completion flags
 

@@ -1,4 +1,5 @@
 pub mod command;
+mod remote;
 pub mod render;
 
 pub use command::{command, help_options};
@@ -156,6 +157,7 @@ async fn execute_inner(
     let registry = ProviderRegistry::new();
 
     match matches.subcommand() {
+        Some(("remote", args)) => remote::execute(args, environment, format, stdin, output).await,
         Some(("__noop-opener", sub)) => {
             let extra: Vec<OsString> = sub
                 .get_many::<String>("args")
@@ -506,6 +508,8 @@ async fn execute_inner(
                     _ => None,
                 };
                 let opts = HubOptions {
+                    runtime_dir,
+                    codex_bin: leaf.get_one::<PathBuf>("provider-bin").cloned(),
                     listen,
                     connect_listen: *leaf.get_one::<SocketAddr>("connect-listen").unwrap(),
                     public_url: leaf.get_one::<url::Url>("public-url").cloned(),

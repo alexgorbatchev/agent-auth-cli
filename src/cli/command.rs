@@ -267,6 +267,9 @@ pub fn command(mode: Mode) -> Command {
                 ),
         )
         .subcommand(
+            super::remote::command(),
+        )
+        .subcommand(
             Command::new("dashboard")
                 .about("Run and inspect the web sign-in dashboard")
                 .subcommand_required(true)
@@ -346,6 +349,7 @@ pub fn command(mode: Mode) -> Command {
                 )
                 .subcommand(
                     Command::new("hub")
+                        .arg(provider_bin_arg().help("Override the hub Codex executable for fleet sign-in"))
                         .about("Serve one page for every enrolled machine until SIGINT or SIGTERM")
                         .arg(
                             Arg::new("machines")

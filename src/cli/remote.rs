@@ -1,0 +1,364 @@
+//! Explicit remote actions. No redirects, secrets in arguments, or fallback to a local login.
+use super::{Environment, OutputFormat, render};
+use crate::{
+    dashboard::{
+        api::{DashboardReport, HubReport},
+        lease::{self, Grant},
+        machines,
+    },
+    error::{AuthError, Result},
+    protocol::{ProviderAuthState, SessionSnapshot},
+    providers::{ProviderAdapter, ProviderRegistry, codex::CodexProvider},
+    sandbox::Sandbox,
+    session::store,
+};
+use clap::{Arg, ArgMatches, Command};
+use reqwest::{Client, redirect};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+
+pub fn command() -> Command {
+    let provider = || {
+        Arg::new("provider")
+            .required(true)
+            .help("Provider ID on the selected machine")
+    };
+    let session = || Arg::new("id").required(true).help("Remote session ID");
+    Command::new("remote")
+        .about("Use a dashboard CLI token to manage sign-ins or receive Codex access")
+        .subcommand_required(true)
+        .arg(
+            Arg::new("url")
+                .long("url")
+                .env("AGENT_AUTH_URL")
+                .required(true)
+                .help("Dashboard or hub page base URL, without the access link fragment"),
+        )
+        .arg(
+            Arg::new("token-file")
+                .long("token-file")
+                .env("AGENT_AUTH_TOKEN_FILE")
+                .required(true)
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("File containing a dashboard-issued CLI token"),
+        )
+        .arg(
+            Arg::new("machine")
+                .long("machine")
+                .help("Enrolled name for hub actions"),
+        )
+        .subcommand(
+            Command::new("status")
+                .about("Show a remote sign-in session or the latest account check")
+                .arg(provider()),
+        )
+        .subcommand(
+            Command::new("login")
+                .about("Start sign-in on the remote machine")
+                .arg(provider()),
+        )
+        .subcommand(
+            Command::new("submit")
+                .about("Read a code or callback from stdin for the remote session")
+                .arg(session()),
+        )
+        .subcommand(
+            Command::new("cancel")
+                .about("Cancel a remote sign-in")
+                .arg(session()),
+        )
+        .subcommand(
+            Command::new("receive")
+                .about("Sign local Codex into a hub-managed account with a handoff token")
+                .arg(
+                    Arg::new("follow")
+                        .long("follow")
+                        .action(clap::ArgAction::SetTrue)
+                        .help(
+                            "Keep running to renew until interrupted, revoked or replaced locally",
+                        ),
+                )
+                .arg(
+                    Arg::new("home")
+                        .long("home")
+                        .value_parser(clap::value_parser!(PathBuf))
+                        .help("Override the local provider home"),
+                )
+                .arg(
+                    Arg::new("provider-bin")
+                        .long("provider-bin")
+                        .value_parser(clap::value_parser!(PathBuf))
+                        .help("Override the local Codex executable"),
+                ),
+        )
+}
+
+struct Remote {
+    client: Client,
+    base: String,
+    key: String,
+}
+fn error(msg: &str) -> AuthError {
+    AuthError::InvalidInput(msg.into())
+}
+
+impl Remote {
+    fn new(args: &ArgMatches) -> Result<Self> {
+        let url = url::Url::parse(args.get_one::<String>("url").unwrap())
+            .map_err(|_| error("Invalid dashboard URL"))?;
+        let loopback = match url.host() {
+            Some(url::Host::Ipv4(v)) => v.is_loopback(),
+            Some(url::Host::Ipv6(v)) => v.is_loopback(),
+            Some(url::Host::Domain("localhost")) => true,
+            _ => false,
+        };
+        if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || url.query().is_some()
+        {
+            return Err(error(
+                "Use an HTTPS base URL without credentials, query or fragment. HTTP requires loopback.",
+            ));
+        }
+        let key = std::fs::read_to_string(args.get_one::<PathBuf>("token-file").unwrap())?
+            .trim()
+            .to_owned();
+        if !key.starts_with("aa_") || key.len() != 67 {
+            return Err(error("Use a CLI token created in the dashboard"));
+        }
+        let client = Client::builder()
+            .redirect(redirect::Policy::none())
+            .timeout(Duration::from_secs(50))
+            .build()
+            .map_err(|_| error("Cannot initialize the dashboard client"))?;
+        Ok(Self {
+            client,
+            base: format!("{}/api/cli", url.as_str().trim_end_matches('/')),
+            key,
+        })
+    }
+    async fn request<T: DeserializeOwned>(&self, path: &str, body: Option<Value>) -> Result<T> {
+        let url = format!("{}{path}", self.base);
+        let req = match body {
+            Some(data) => self.client.post(url).json(&data),
+            None => self.client.get(url),
+        };
+        let response = req
+            .bearer_auth(&self.key)
+            .send()
+            .await
+            .map_err(|_| AuthError::Timeout("Cannot reach dashboard".into()))?;
+        if response.status().is_server_error() {
+            return Err(AuthError::Timeout(
+                "Dashboard or fleet login unavailable".into(),
+            ));
+        }
+        if !response.status().is_success() {
+            return Err(error(match response.status().as_u16() {
+                401 | 403 => "CLI token expired, revoked or lacks permission",
+                409 => "A session is already active. Use remote status to continue it.",
+                _ => "Dashboard rejected the request",
+            }));
+        }
+        response
+            .json()
+            .await
+            .map_err(|_| error("Invalid dashboard response"))
+    }
+}
+
+pub async fn execute(
+    args: &ArgMatches,
+    env: &Environment,
+    format: OutputFormat,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Result<i32> {
+    let remote = Remote::new(args)?;
+    let (action, leaf) = args.subcommand().unwrap();
+    let machine = args.get_one::<String>("machine");
+    if let Some(name) = machine {
+        machines::validate_name(name).map_err(AuthError::Usage)?;
+    }
+    if action == "receive" {
+        if machine.is_some() {
+            return Err(error("Receive targets this terminal. Omit --machine."));
+        }
+        return receive(&remote, leaf, env, format, out).await;
+    }
+    let prefix = machine
+        .map(|m| format!("/machines/{m}"))
+        .unwrap_or_default();
+    let home = env.home.as_deref();
+    let id = leaf
+        .get_one::<String>(if matches!(action, "login" | "status") {
+            "provider"
+        } else {
+            "id"
+        })
+        .unwrap();
+    store::validate_session_id(id)?;
+    let mut snap: SessionSnapshot = match action {
+        "status" => {
+            let cards = if let Some(name) = machine {
+                let hub: HubReport = remote.request("/hub", None).await?;
+                hub.machines
+                    .into_iter()
+                    .find(|m| {
+                        m.name == *name && m.state == crate::dashboard::api::MachineState::Online
+                    })
+                    .ok_or_else(|| error("Unknown or offline machine"))?
+                    .providers
+            } else {
+                remote
+                    .request::<DashboardReport>("/dashboard", None)
+                    .await?
+                    .providers
+            };
+            let card = cards
+                .into_iter()
+                .find(|c| c.descriptor.id == *id)
+                .ok_or_else(|| error("Provider is not enabled on the dashboard"))?;
+            if let Some(snap) = card
+                .session
+                .filter(|s| !s.status.is_terminal() || card.check.report.is_none())
+            {
+                snap
+            } else {
+                let report = card
+                    .check
+                    .report
+                    .ok_or_else(|| error("Provider has no completed status check"))?;
+                render::render_provider_status(out, &report, format, home)?;
+                return Ok(0);
+            }
+        }
+        "login" => {
+            remote
+                .request(&format!("{prefix}/providers/{id}/login"), Some(json!({})))
+                .await?
+        }
+        _ => {
+            let mut body = json!({});
+            if action == "submit" {
+                let mut input = String::new();
+                stdin.read_to_string(&mut input)?;
+                body["input"] = json!(input.trim());
+            }
+            remote
+                .request(&format!("{prefix}/sessions/{id}/{action}"), Some(body))
+                .await?
+        }
+    };
+    if let Some(input) = &mut snap.expected_input {
+        input.prompt = if input.required {
+            format!(
+                "Pipe the requested input to remote submit {}",
+                snap.session_id
+            )
+        } else {
+            format!("Complete approval and run remote status {}", snap.provider)
+        };
+    }
+    render::render_session_snapshot(out, &snap, format, home)?;
+    Ok(0)
+}
+
+async fn receive(
+    remote: &Remote,
+    args: &ArgMatches,
+    env: &Environment,
+    format: OutputFormat,
+    out: &mut dyn Write,
+) -> Result<i32> {
+    store::ensure_runtime_dir(&env.runtime_dir)?;
+    let ctx = ProviderRegistry::new().build_context(
+        &CodexProvider,
+        args.get_one::<PathBuf>("provider-bin").map(|p| p.as_path()),
+        args.get_one::<PathBuf>("home").cloned(),
+        Arc::new(Sandbox::new_in(&env.runtime_dir, "receive")?),
+    )?;
+    let home = lease::home(&ctx).ok_or_else(|| error("Codex must use file storage"))?;
+    let mut last = None;
+    loop {
+        let grant: Grant = match remote.request("/codex", Some(json!({}))).await {
+            Err(AuthError::Timeout(_)) if last.is_some() && lease::managed(&home).is_some() => {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                continue;
+            }
+            result => result?,
+        };
+        let renew = lease::managed(&home).as_ref() == Some(&grant.group);
+        if !renew
+            && (last.is_some()
+                || CodexProvider
+                    .status(&ctx, Duration::from_secs(15))
+                    .await?
+                    .status
+                    != ProviderAuthState::Unauthenticated)
+        {
+            return Err(error("Local login changed. Leaving it alone."));
+        }
+        let digest = machines::hash_token(&grant.access);
+        if last.as_ref() != Some(&digest) {
+            if !lease::install(&home, &grant, renew)? {
+                return Err(error("Existing Codex login preserved"));
+            }
+            let result = CodexProvider.status(&ctx, Duration::from_secs(15)).await;
+            if !result.as_ref().is_ok_and(lease::verified) {
+                if !renew {
+                    lease::rollback(&home, &grant.group)?
+                }
+                return Err(error("Could not verify the local Codex login"));
+            }
+            render::render_provider_status(out, &result?, format, env.home.as_deref())?;
+            out.flush()?;
+            last = Some(digest);
+        }
+        if !args.get_flag("follow") {
+            return Ok(0);
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_unsafe_or_ambiguous_dashboard_addresses_before_reading_a_token() {
+        for addr in [
+            "http://example.test",
+            "https://user:password@example.test",
+            "file:///tmp",
+            "https://example.test/?token=bad",
+            "https://example.test/#token=bad",
+        ] {
+            let matches = command()
+                .try_get_matches_from([
+                    "remote",
+                    "--url",
+                    addr,
+                    "--token-file",
+                    "unused",
+                    "status",
+                    "gh",
+                ])
+                .unwrap();
+            assert!(matches!(
+                Remote::new(&matches),
+                Err(AuthError::InvalidInput(_))
+            ));
+        }
+    }
+}

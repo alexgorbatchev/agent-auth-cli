@@ -99,8 +99,16 @@ for raw in sys.stdin:
     method, req_id = msg.get("method"), msg.get("id")
     if method == "initialize":
         resp = {"id": req_id, "result": {"codexHome": state_dir, "platformFamily": "unix", "platformOs": "linux", "userAgent": "fake"}}
+    elif method == "account/login/start":
+        assert not os.path.exists(auth_file)
+        os.makedirs(state_dir,exist_ok=True)
+        json.dump({"type":"chatgpt","email":"local@example.test"},open(auth_file,"w"),separators=(",",":"))
+        print(json.dumps({"id":req_id,"result":{"loginId":"local","verificationUrl":"https://example.test/device","userCode":"TEST-CODE"}}),flush=True)
+        resp={"method":"account/login/completed","params":{"loginId":"local","success":True}}
     elif method == "account/read":
         account = json.load(open(auth_file)) if os.path.exists(auth_file) else None
+        if account and account.get("auth_mode")=="chatgptAuthTokens":
+            account={"type":"chatgpt","email":"sample@example.test"}
         resp = {"id": req_id, "result": {"account": account, "requiresOpenaiAuth": True}}
     else:
         continue
@@ -1253,6 +1261,7 @@ fn enrolled(name: &str, token: &str) -> MachineEntry {
 }
 
 struct Hub {
+    _tmp: tempfile::TempDir,
     server: Server,
     connect: String,
 }
@@ -1262,7 +1271,18 @@ async fn start_hub(
     auth: AuthMode,
     user_header: Option<&'static str>,
 ) -> Hub {
+    hub_at(tempfile::tempdir().unwrap(), entries, auth, user_header).await
+}
+
+async fn hub_at(
+    tmp: tempfile::TempDir,
+    entries: Vec<MachineEntry>,
+    auth: AuthMode,
+    user_header: Option<&'static str>,
+) -> Hub {
     let bound = BoundHub::bind(HubOptions {
+        runtime_dir: tmp.path().into(),
+        codex_bin: Some(tmp.path().join("missing-codex")),
         listen: "127.0.0.1:0".parse().unwrap(),
         connect_listen: "127.0.0.1:0".parse().unwrap(),
         public_url: Some("https://hub.example.test/".parse().unwrap()),
@@ -1281,6 +1301,7 @@ async fn start_hub(
         let _ = rx.await;
     }));
     Hub {
+        _tmp: tmp,
         server: Server {
             base: format!("http://{}", report.listen),
             token,
@@ -1771,7 +1792,7 @@ async fn hub_refuses_unknown_tokens_and_keeps_machine_routes_apart() {
     let http = Client::new();
     let base = &hub.server.base;
 
-    // Without the proxy's header nothing is served, not even the page.
+    // Browser pages and token management require the proxy identity.
     let resp = http.get(format!("{base}/")).send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     let body: Value = resp.json().await.unwrap();
@@ -1784,6 +1805,46 @@ async fn hub_refuses_unknown_tokens_and_keeps_machine_routes_apart() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
+    let issued: Value = http
+        .post(format!("{base}/api/tokens"))
+        .header("x-forwarded-user", "dana")
+        .json(&json!({"name":"proxy","days":1}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = issued["token"].as_str().unwrap();
+    let cli = format!("{base}/api/cli/hub");
+    assert_eq!(http.get(&cli).send().await.unwrap().status(), 401);
+    let report = http.get(&cli).bearer_auth(token).send().await.unwrap();
+    assert_eq!(report.status(), 200);
+    assert_eq!(report.headers()["cache-control"], "no-store");
+    assert_eq!(
+        http.get(format!("{base}/api/tokens"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    for suffix in [
+        "providers/codex/logout",
+        "providers/codex%2F..%2Flogout/login",
+        "sessions/foo/dismiss",
+    ] {
+        let resp = http
+            .post(format!("{base}/api/cli/machines/build-box/{suffix}"))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 401);
+    }
+
     // The connector listener serves the machine connection and a health check, nothing else.
     let connect = &hub.connect;
     let resp = http.get(format!("{connect}/health")).send().await.unwrap();
@@ -1794,6 +1855,9 @@ async fn hub_refuses_unknown_tokens_and_keeps_machine_routes_apart() {
         "/favicon.ico",
         "/api/hub",
         "/api/machines/build-box/check",
+        "/api/cli/hub",
+        "/api/tokens",
+        "/api/cli/codex",
     ] {
         let resp = http.get(format!("{connect}{path}")).send().await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
@@ -2504,6 +2568,7 @@ function makeDom(mode) {
   const sub = new Element("span"); sub.id = "sub";
   const conn = new Element("span"); conn.id = "conn";
   const connText = new Element("span"); connText.id = "conn-text";
+  const tokens = new Element("button"); tokens.id = "tokens"; body.append(tokens);
   const checkAll = new Element("button"); checkAll.id = "check-all";
   const root = new Element("div"); root.id = "root";
   const toasts = new Element("div"); toasts.id = "toasts";
@@ -2776,4 +2841,330 @@ const timeoutErr = {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+async fn issue_token(server: &Server, name: &str, group: Option<&str>) -> String {
+    let (code, body) = server
+        .post("/api/tokens", json!({"name":name,"days":7,"group":group}))
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    body["token"].as_str().unwrap().into()
+}
+
+async fn remote(
+    fx: &Fixture,
+    server: &Server,
+    args: &[&str],
+    input: &str,
+) -> agent_auth_cli::Result<Value> {
+    let file = fx.root.join("cli-key");
+    let mut argv = vec![
+        "agent-auth",
+        "--json",
+        "remote",
+        "--url",
+        &server.base,
+        "--token-file",
+        file.to_str().unwrap(),
+    ];
+    argv.extend_from_slice(args);
+    let mut out = vec![];
+    cli::execute_with_io(argv, &fx.env(Mode::Agent), &mut input.as_bytes(), &mut out).await?;
+    Ok(serde_json::from_slice(&out).unwrap())
+}
+
+#[tokio::test]
+async fn dashboard_tokens_control_sessions_without_administration() {
+    let fx = Fixture::new();
+    let mut server = fx.start(AuthMode::Token).await;
+    assert_eq!(server.get("/api/tokens").await.0, 401);
+    server.sign_in().await;
+    assert_eq!(
+        server
+            .post("/api/tokens", json!({"name":"","days":0}))
+            .await
+            .0,
+        400
+    );
+    let token = issue_token(&server, "terminal", None).await;
+    fs::write(fx.root.join("cli-key"), &token).unwrap();
+    assert_eq!(
+        server
+            .post("/api/tokens", json!({"name":"terminal","days":1}))
+            .await
+            .0,
+        409
+    );
+    for path in [
+        "/api/tokens",
+        "/api/providers/claude/logout",
+        "/api/cli/providers/claude/logout",
+        "/api/cli/tokens",
+        "/api/cli/codex",
+        "/api/access",
+    ] {
+        let resp = server
+            .http
+            .post(format!("{}{path}", server.base))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 401);
+    }
+    let listed = server.get("/api/tokens").await.1;
+    assert!(!listed.to_string().contains(&token));
+    assert!(!listed.to_string().contains("digest"));
+    assert!(
+        !fs::read_to_string(fx.rt.join("cli-tokens.json"))
+            .unwrap()
+            .contains(&token)
+    );
+    let id = listed["tokens"][0]["id"].as_str().unwrap();
+    let session = remote(&fx, &server, &["login", "claude"], "")
+        .await
+        .unwrap();
+    let sid = session["session_id"].as_str().unwrap();
+    assert_eq!(
+        remote(&fx, &server, &["status", "claude"], "")
+            .await
+            .unwrap()["session_id"],
+        sid
+    );
+    assert_eq!(
+        remote(&fx, &server, &["cancel", sid], "").await.unwrap()["status"],
+        "cancelled"
+    );
+    server
+        .wait_card("claude", |c| c["session"]["status"] == "cancelled")
+        .await;
+    let (_, session) = server.post("/api/providers/claude/login", json!({})).await;
+    let sid = session["session_id"].as_str().unwrap();
+    remote(&fx, &server, &["submit", sid], GOOD_CODE)
+        .await
+        .unwrap();
+    server
+        .wait_card("claude", |c| c["session"]["status"] == "authenticated")
+        .await;
+    server.stop().await;
+    let mut server = fx.start(AuthMode::Token).await;
+    server.sign_in().await;
+    server
+        .wait_card("claude", |c| {
+            c["check"]["report"]["status"] == "authenticated"
+        })
+        .await;
+    assert_eq!(
+        remote(&fx, &server, &["status", "claude"], "")
+            .await
+            .unwrap()["status"],
+        "authenticated"
+    );
+    assert_eq!(
+        server
+            .post(&format!("/api/tokens/{id}/revoke"), json!({}))
+            .await
+            .0,
+        204
+    );
+    assert!(
+        remote(&fx, &server, &["status", "claude"], "")
+            .await
+            .is_err()
+    );
+    server.stop().await;
+}
+
+fn fake_owner(path: &Path) {
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o755)
+        .open(path)
+        .unwrap();
+    f.write_all(br#"#!/usr/bin/env python3
+import os,sys,json,base64,time
+assert os.environ["NO_BROWSER"]=="1"
+assert os.environ["CODEX_HOME"]==os.path.join(os.getcwd(),".codex")
+for line in sys.stdin:
+    msg=json.loads(line)
+    method=msg["method"]
+    if method=="initialize": result={}
+    elif method=="account/login/start":
+        assert msg["params"]["type"]=="chatgptDeviceCode"
+        result={"loginId":"fresh","verificationUrl":"https://example.test/device","userCode":"TEST-CODE"}
+    elif method=="account/read": result={"account":{"type":"chatgpt","email":"sample@example.test"}}
+    elif method=="getAuthStatus":
+        assert os.path.isfile("approved")
+        claims={"exp":int(time.time())+3600,"https://api.openai.com/auth":{"chatgpt_account_id":"sample"}}
+        access="e30."+base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")+"."+os.urandom(8).hex()
+        result={"authMethod":"chatgpt","authToken":access}
+    else:continue
+    print(json.dumps({"id":msg["id"],"result":result}),flush=True)
+    if method=="account/login/start" and not os.path.isfile("../../pause"):
+        open("approved","w").close()
+        print(json.dumps({"method":"account/login/completed","params":{"loginId":"fresh","success":True}}),flush=True)
+"#).unwrap();
+}
+
+#[tokio::test]
+async fn fleet_approval_handoff_restart_and_local_override() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_owner(&dir.path().join("missing-codex"));
+    let entries = vec![
+        enrolled("one", MACHINE_TOKEN),
+        enrolled("two", "other-fixture-token"),
+    ];
+    let hub = hub_at(dir, entries.clone(), AuthMode::None, None).await;
+    let first = Fixture::new();
+    let second = Fixture::new();
+    let attach = async |hub: &Hub, fx: &Fixture, token: &str| {
+        write_fake_codex(&fx.root.join("missing-codex"));
+        fx.start_selected(AuthMode::None, Some(link(hub, token)), vec!["codex".into()])
+            .await
+    };
+    let a = attach(&hub, &first, MACHINE_TOKEN).await;
+    let b = attach(&hub, &second, "other-fixture-token").await;
+    for name in ["one", "two"] {
+        wait_machine(&hub.server, name, |v| {
+            v["providers"][0]["check"]["report"]["status"] == "unauthenticated"
+        })
+        .await;
+    }
+    let terminal = Fixture::new();
+    let control = issue_token(&hub.server, "control", None).await;
+    fs::write(terminal.root.join("cli-key"), control).unwrap();
+    assert_eq!(
+        remote(
+            &terminal,
+            &hub.server,
+            &["--machine", "one", "status", "codex"],
+            ""
+        )
+        .await
+        .unwrap()["status"],
+        "unauthenticated"
+    );
+    let start = "/api/fleet/codex";
+    let selection = json!({"machines":["one","two"]});
+    assert_eq!(
+        hub.server
+            .post(start, json!({"machines":["unknown"]}))
+            .await
+            .0,
+        409
+    );
+    fs::write(hub._tmp.path().join("pause"), "").unwrap();
+    let (code, job) = hub.server.post(start, selection.clone()).await;
+    assert_eq!(code, 200, "{job}");
+    let path = format!("/api/fleet/{}", job["id"].as_str().unwrap());
+    assert_eq!(hub.server.post(start, selection.clone()).await.0, 409);
+    assert_eq!(
+        hub.server
+            .post(&format!("{path}/cancel"), json!({}))
+            .await
+            .0,
+        204
+    );
+    let wait = async |path: &str, wanted: &str| {
+        for _ in 0..100 {
+            let result = hub.server.get(path).await.1;
+            if result["status"] == wanted {
+                return result;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("fleet did not reach {wanted}")
+    };
+    wait(&path, "cancelled").await;
+    fs::remove_file(hub._tmp.path().join("pause")).unwrap();
+    let (_, job) = hub.server.post(start, selection.clone()).await;
+    assert_eq!(job["user_code"], "TEST-CODE");
+    let id = job["id"].as_str().unwrap();
+    let result = wait(&format!("/api/fleet/{id}"), "complete").await;
+    assert_eq!(
+        result["machines"],
+        json!({"one":"signed_in","two":"signed_in"})
+    );
+    assert!(result["user_code"].is_null());
+    let auth = first.home.join(".codex/auth.json");
+    let initial = fs::read_to_string(&auth).unwrap();
+    let doc: Value = serde_json::from_str(&initial).unwrap();
+    assert_eq!(doc["tokens"]["refresh_token"], "");
+    let access = doc["tokens"]["access_token"].as_str().unwrap();
+    assert!(
+        !hub.server
+            .get("/api/hub")
+            .await
+            .1
+            .to_string()
+            .contains(access)
+    );
+    assert_eq!(hub.server.post("/api/cli/codex", json!({})).await.0, 401);
+    let token = issue_token(&hub.server, "receiver", Some(id)).await;
+    fs::write(terminal.root.join("cli-key"), &token).unwrap();
+    assert!(
+        remote(
+            &terminal,
+            &hub.server,
+            &["--machine", "one", "status", "codex"],
+            ""
+        )
+        .await
+        .is_err()
+    );
+    let bin = terminal.root.join("codex");
+    write_fake_codex(&bin);
+    let args = [
+        "receive",
+        "--provider-bin",
+        bin.to_str().unwrap(),
+        "--home",
+        terminal.home.to_str().unwrap(),
+    ];
+    let output = remote(&terminal, &hub.server, &args, "").await.unwrap();
+    assert_eq!(output["status"], "authenticated");
+    assert!(!output.to_string().contains(access));
+    let local = second.home.join(".codex/auth.json");
+    let independent = r#"{"type":"chatgpt","email":"local@example.test"}"#;
+    let (code, body) = b.post("/api/providers/codex/login", json!({})).await;
+    assert_eq!(code, 200, "{body}");
+    b.wait_card("codex", |c| {
+        c["session"]["status"] == "authenticated" && c["fleet_managed"] == false
+    })
+    .await;
+    assert_eq!(fs::read_to_string(&local).unwrap(), independent);
+    a.stop().await;
+    b.stop().await;
+    hub.server.stop().await;
+    let hub = hub_at(hub._tmp, entries, AuthMode::None, None).await;
+    let a = attach(&hub, &first, MACHINE_TOKEN).await;
+    let b = attach(&hub, &second, "other-fixture-token").await;
+    tokio::time::timeout(Duration::from_secs(12), async {
+        while fs::read_to_string(&auth).unwrap() == initial {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(fs::read_to_string(&local).unwrap(), independent);
+    // The last member leaves. A terminal with the old permission cannot renew.
+    fs::remove_file(&auth).unwrap();
+    assert_eq!(a.post("/api/providers/codex/check", json!({})).await.0, 202);
+    tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            let listed = hub.server.get("/api/tokens").await.1;
+            if listed["groups"] == json!([]) && listed["tokens"].as_array().unwrap().len() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(remote(&terminal, &hub.server, &args, "").await.is_err());
+    a.stop().await;
+    b.stop().await;
+    hub.server.stop().await;
 }

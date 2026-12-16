@@ -42,6 +42,12 @@ pub enum MachineMessage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HubMessage {
+    /// Private delivery over the enrolled connection. Never an HTTP action.
+    CodexGrant {
+        id: u64,
+        grant: super::lease::Grant,
+        renew: bool,
+    },
     /// The hub accepted the machine under this name.
     Welcome { name: String },
     /// Run one dashboard API request on the machine, for example `POST /api/providers/codex/login`.

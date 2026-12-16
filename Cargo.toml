@@ -32,8 +32,8 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 url = "2"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
-[dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 tempfile = "3"
 
 [profile.dev]

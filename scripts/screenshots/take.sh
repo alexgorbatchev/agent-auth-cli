@@ -105,7 +105,7 @@ start_hub() {
   local port connect
   port="$(free_port)"
   connect="$(free_port)"
-  AGENT=1 "$bin" dashboard hub --machines "$machines" --listen "127.0.0.1:$port" \
+  AGENT=1 "$bin" --runtime-dir "$work/hub-rt" dashboard hub --provider-bin "$here/fake-codex" --machines "$machines" --listen "127.0.0.1:$port" \
     --connect-listen "127.0.0.1:$connect" >"$work/hub.log" 2>&1 &
   local pid=$!
   servers+=("$pid")
@@ -226,3 +226,33 @@ ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 7)
 
 # Overview keeps details out of sight, uses CSS SVG icons, and preserves badge geometry.
 ab eval 'for (const host of document.querySelectorAll("#grid-healthy > .machine")) { if (host.querySelector("summary .machine-provider") || host.querySelectorAll("summary .host-icon-check").length !== 1) throw new Error("healthy summary is not minimal"); } for (const badge of document.querySelectorAll("summary .machine-provider")) { const css = getComputedStyle(badge); if (css.borderRadius !== "999px" || css.fontSize !== "12px" || css.borderTopWidth !== "1px") throw new Error("badge styling changed"); if (!getComputedStyle(badge.querySelector(".host-icon")).maskImage.includes("data:image/svg+xml")) throw new Error("status icon is not CSS SVG"); } const host = document.querySelector("#machine-build-server"); if (getComputedStyle(host).borderRadius !== "1.5px" || getComputedStyle(host).borderLeftWidth !== "0px") throw new Error("host styling changed"); if (host.querySelector("summary .machine-issues")) throw new Error("sign-out details shown in overview");'
+
+# Select two different targets, including individual and fleet-wide opt-out.
+ab click '#machine-build-server summary'
+ab click '#card-build-server--codex button[data-focus="logout"]'
+ab click '#card-build-server--codex .danger.solid'
+ab wait --fn '!!document.querySelector("#card-build-server--codex .slot-signin button.primary:not(:disabled)")'
+open_page "$hub_url" dark 960 720 '!!document.querySelector("#card-workstation--codex .slot-signin button.primary:not(:disabled)")'
+ab click '#machine-workstation summary'
+ab eval 'const refs = [...document.querySelectorAll(".mark svg [id]")].map(el => el.id); if (!refs.length || new Set(refs).size !== refs.length) throw new Error("provider marks share SVG IDs");'
+ab click '#card-workstation--codex .slot-signin button'
+ab wait --fn 'document.querySelector("dialog").textContent.includes("Will sign in on 2 machines")'
+ab screenshot "$out/fleet-dark.png"
+ab click 'dialog .targets label:first-child'
+ab wait --fn 'document.querySelector("dialog").textContent.includes("Will sign in on 1 machine")'
+ab click '#fleet-all'
+ab wait --fn 'document.querySelector("dialog .targets").offsetHeight === 0'
+ab select 'dialog select' oauth
+ab click '#fleet-all'
+ab click '#fleet-start'
+ab wait --fn 'document.querySelector("dialog .code")?.textContent === "K7QF-2MXR"'
+ab press Escape
+ab click '#tokens'
+ab wait --fn '!!document.querySelector("#token-name")'
+ab fill '#token-name' 'Build runner'
+ab screenshot "$out/tokens-dark.png"
+ab click 'dialog button[type=submit]'
+ab wait --fn '!!document.querySelector("dialog .token")'
+ab click 'dialog .token button'
+ab click 'dialog .token button'
+ab wait --fn '!document.querySelector("dialog .token")'

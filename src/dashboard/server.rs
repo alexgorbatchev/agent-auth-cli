@@ -96,13 +96,16 @@ impl BoundDashboard {
         };
         runtime::write_state(&runtime_dir, &state)?;
         let state_guard = StateFileGuard::new(&runtime_dir);
-        let gate = Gate::new(
+        let mut gate = Gate::new(
             PageMode::Machine,
             token,
             allowed_origins,
             opts.public_url.is_some_and(|u| u.scheme() == "https"),
             None,
         );
+        gate.tokens = Arc::new(super::tokens::Tokens::open(
+            runtime_dir.join("cli-tokens.json"),
+        )?);
         Ok(Self {
             listener,
             app: AppState { dashboard, gate },
@@ -165,6 +168,10 @@ fn action_routes() -> Router<AppState> {
 fn router(app: AppState) -> Router {
     http::page_routes()
         .route("/api/dashboard", get(dashboard_report))
+        .route("/api/cli/dashboard", get(dashboard_report))
+        .route("/api/cli/providers/{id}/login", post(login))
+        .route("/api/cli/sessions/{id}/submit", post(submit))
+        .route("/api/cli/sessions/{id}/cancel", post(cancel))
         .route("/api/events", get(events))
         .merge(action_routes())
         .fallback(http::fallback)

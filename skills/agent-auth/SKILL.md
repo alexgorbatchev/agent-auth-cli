@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh) and Atlassian Teamwork Graph CLI (twg).
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh) and Atlassian Teamwork Graph CLI (twg), including fleet approvals and remote CLI handoff.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-15 16:37
+  last_modified: 2026-12-16 05:03
   status: current
 ---
 
@@ -84,6 +84,12 @@ See [commands](references/commands.md#dashboard-api) for flags, error codes, and
 Pass `--display-name "Build worker"` on the machine to provide a human-readable label. It defaults to the enrolled name; labels do not change enrollment or API routing. The hub groups compact host cards into Needs attention and Healthy, sorted by label, with full provider controls available by expanding a host. Healthy host summaries show one check beside the name. Online hosts show badges only for providers needing attention. Expand a host for its enabled, installed tools and select a provider name to see account details.
 
 The hub listens on two addresses: `--listen` for the page and `--connect-listen` for machines. Route only the connector address to machines, without the page's sign-in proxy. Behind an authenticating proxy, run the page with `--auth none --trusted-user-header <header the proxy sets>` so requests that bypass the proxy are refused. Use `agent-auth dashboard probe http://127.0.0.1:<connect port>/health` as a container health check. See [commands](references/commands.md#hub-api) for the hub API and the machine link protocol.
+
+## Fleet sign-in and CLI handoff
+
+For a shared Codex account, use **Sign in** on a signed-out machine in the hub. Review the checked targets before approving the device code. Uncheck **Sign in across fleet** for native sign-in on one machine. Each machine still enables Codex explicitly. The hub keeps the refresh login. An independent sign-in on a machine replaces its managed access.
+
+Use **CLI tokens** to issue a short-lived permission. Keep the secret out of chat and arguments. Use a private file via `AGENT_AUTH_TOKEN_FILE` and the page base URL via `AGENT_AUTH_URL`. With remote control permission, run `agent-auth remote --machine NAME status PROVIDER` to continue a browser session. Omit the machine on a standalone dashboard. With a separate Receive Codex permission for one fleet group, run `agent-auth remote receive --follow` on a signed-out terminal. Revocation stops future renewals. See [remote commands](references/commands.md#remote-commands).
 
 ## Exit codes
 

@@ -313,6 +313,26 @@ select.btn.menu:disabled { opacity: 1; }
   .title { flex: 1 1 120px; }
   .status { margin-left: auto; }
 }
+dialog { color: var(--text); background: var(--surface); width: min(450px, 94vw); padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); }
+dialog::backdrop { background: #070910a8; }
+dialog .row, dialog .choice { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+dialog .row { justify-content: space-between; }
+dialog h2 { font-size: 17px; margin: 0; }
+dialog > .row { margin-bottom: 18px; }
+dialog .stack:not([hidden]) { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+dialog p, dialog small { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+dialog .targets, dialog code { background: var(--surface-2); padding: 10px 12px; border-radius: 6px; overflow-wrap: anywhere; }
+dialog .choice { cursor: pointer; min-height: 32px; }
+dialog .choice small { margin-left: auto; overflow-wrap: anywhere; }
+dialog input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: none; }
+dialog .token-fields { display: grid; grid-template-columns: minmax(0,1fr) 108px; gap: 12px; }
+dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; height: 36px; padding: 0 8px; margin-top: 5px; font: inherit; background: var(--surface-2); color: inherit; border: 1px solid var(--border); border-radius: 5px; }
+dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
+@media (max-width: 560px) {
+  header.top .wrap { gap: 6px; }
+  header.top .btn { padding: 0 7px; font-size: 12px; }
+  header.top .conn { font-size: 0; gap: 0; }
+}
 </style>
 </head>
 <body>
@@ -320,6 +340,7 @@ select.btn.menu:disabled { opacity: 1; }
   <div class="wrap">
     <div class="brand"><h1>agent-auth</h1><span class="sub" id="sub"></span></div>
     <span class="conn" id="conn" role="status" aria-live="polite"><span class="dot"></span><span id="conn-text">Connecting</span></span>
+    <button class="btn" id="tokens" type="button" hidden>CLI tokens</button>
     <button class="btn" id="check-all" type="button" disabled>Check all</button>
   </div>
 </header>
@@ -442,6 +463,148 @@ select.btn.menu:disabled { opacity: 1; }
 
   // ---------- access ----------
 
+  function dialog(title) {
+    const modal = h("dialog", { "aria-label": title });
+    const close = h("button", { class: "btn", type: "button", onclick: () => modal.close() }, "Close");
+    const content = h("div", { class: "stack" });
+    const error = h("div", { class: "field-error", role: "alert", hidden: true });
+    const fail = e => { error.hidden = false; error.textContent = e.message; };
+    modal.append(h("div", { class: "row" }, h("h2", {}, title), close), content, error);
+    modal.addEventListener("close", () => modal.remove());
+    document.body.append(modal);
+    modal.showModal();
+    return { modal, content, fail };
+  }
+
+  async function tokens() {
+    const { modal, content, fail } = dialog("CLI tokens");
+    try {
+      const { tokens, groups } = await api("GET", "/api/tokens");
+      if (!modal.open) return;
+      const name = h("input", { id: "token-name", required: true, maxlength: 80, placeholder: "Build runner", autocomplete: "off" });
+      const days = h("select", { id: "token-days" }, [1, 7, 30, 90, 365].map(n =>
+        h("option", { value: String(n), selected: n === 30 }, n === 1 ? "1 day" : n + " days")));
+      const access = h("select", { id: "token-scope" },
+        h("option", { value: "control" }, "Manage remote sign-ins"),
+        groups.map(g => h("option", { value: g.id }, "Receive Codex · " + g.machines.join(", "))));
+      const note = h("p");
+      const describe = () => {
+        note.textContent = access.value === "control"
+          ? "Read status and start, complete or cancel sign-ins on " + (HUB ? "all enrolled machines." : "this machine.")
+          : "Anyone with this token can use the selected Codex account. Revocation stops renewal. Current access lasts until expiry.";
+      };
+      access.addEventListener("change", describe);
+      describe();
+      const create = h("button", { class: "btn primary", type: "submit" }, "Create token");
+      const form = h("form", { class: "stack" },
+        h("div", { class: "token-fields" }, h("label", {}, "Name", name), h("label", {}, "Expires in", days)),
+        h("label", {}, "Permission", access), note, create);
+      const list = h("div", { class: "stack" });
+      let issued;
+      function row(t) {
+        const revoke = h("button", { class: "btn danger", type: "button" }, "Revoke");
+        const item = h("div", { class: "row token" },
+          h("div", {}, h("strong", {}, t.name), h("p", {}, (t.group ? "Receive Codex" : "Remote sign-ins") + " · expires " + new Date(t.expires_at * 1000).toISOString().slice(0, 10))), revoke);
+        revoke.onclick = async () => {
+          if (revoke.textContent === "Revoke") { revoke.textContent = "Confirm"; return; }
+          try { await api("POST", "/api/tokens/" + t.id + "/revoke"); item.remove(); if (t.name === issued) modal.close(); }
+          catch (e) { fail(e); }
+        };
+        list.append(item);
+      }
+      tokens.forEach(row);
+      form.onsubmit = async ev => {
+        ev.preventDefault();
+        create.disabled = true;
+        const group = access.value === "control" ? null : access.value;
+        try {
+          const data = await api("POST", "/api/tokens", { name: name.value, days: Number(days.value), group });
+          issued = name.value.trim();
+          const command = "agent-auth remote --url " + location.origin + " --token-file ./cli-token " +
+            (group ? "receive --follow" : (HUB ? "--machine NAME " : "") + "status codex");
+          form.replaceWith(h("div", { class: "stack" },
+            h("strong", {}, "Save this token now. It appears only once."),
+            h("p", {}, "Save it in a private file readable only by your user."),
+            h("code", {}, data.token),
+            h("button", { class: "btn primary", onclick: ev => copy(data.token, ev.currentTarget) }, "Copy token"),
+            h("code", {}, command),
+            h("button", { class: "btn", onclick: ev => copy(command, ev.currentTarget) }, "Copy command")));
+          list.replaceChildren();
+          (await api("GET", "/api/tokens")).tokens.forEach(row);
+        } catch (e) { create.disabled = false; fail(e); }
+      };
+      content.append(form, list);
+      name.focus();
+    } catch (e) { fail(e); }
+  }
+
+  function fleetLogin(key) {
+    const { modal, content, fail } = dialog("Sign in to Codex");
+    const across = h("input", { type: "checkbox", checked: true, id: "fleet-all" });
+    const options = h("div", { class: "stack" });
+    const count = h("strong");
+    const next = h("button", { class: "btn primary", id: "fleet-start" }, "Continue to sign in");
+    const d = state.cards.get(key).descriptor;
+    const method = h("select", { "aria-label": "Sign-in method" }, d.supported_methods.map(m =>
+      h("option", { value: m, selected: m === d.default_method }, METHOD_LABELS[m] || m)));
+    const selected = new Set();
+    const host = name => hostLabel(state.machines.get(name));
+    const update = () => {
+      options.hidden = !across.checked;
+      method.hidden = across.checked;
+      count.textContent = across.checked ? 'Will sign in on ' + selected.size + (selected.size === 1 ? ' machine' : ' machines') : 'Only ' + host(machineOf(key));
+      next.disabled = across.checked && !selected.size;
+    };
+    let offline = 0, signed = 0, skipped = 0;
+    const rows = [];
+    for (const m of state.machines.values()) {
+      const c = m.providers.find(c => c.descriptor.id === "codex");
+      if (m.state !== "online") { offline++; continue; }
+      if (c?.check.report?.status === "authenticated") { signed++; continue; }
+      if (!c?.fleet_capable || c.check.report?.status !== "unauthenticated" || c.check.state !== "idle" ||
+          c.logout.state !== "idle" || ACTIVE.has(c.session?.status)) { skipped++; continue; }
+      selected.add(m.name);
+      const box = h("input", { type: "checkbox", checked: true, onchange: ev => {
+        if (ev.target.checked) selected.add(m.name);
+        else selected.delete(m.name);
+        update();
+      } });
+      rows.push(h("label", { class: "choice" }, box, hostLabel(m), m.display_name ? h("small", {}, m.name) : null));
+    }
+    options.append(h("div", { class: "targets" }, rows),
+      h("p", {}, [signed + " already signed in", offline + " offline", skipped ? skipped + " unavailable" : ""].filter(Boolean).join(" · ")),
+      h("p", {}, "Approve once. The hub renews access until you sign out or sign in locally."));
+    across.onchange = update;
+    update();
+    content.append(h("label", { class: "choice" }, across, "Sign in across fleet"), count, options, method, next);
+    next.onclick = async () => {
+      if (!across.checked) { uiFor(key).method = method.value; modal.close(); return actions.login(key); }
+      next.disabled = true;
+      try {
+        let job = await api("POST", "/api/fleet/codex", { machines: [...selected] });
+        const path = "/api/fleet/" + job.id;
+        const cancel = () => api("POST", path + "/cancel").catch(fail);
+        const onClose = () => { if (job.status === "awaiting_input") cancel(); };
+        modal.addEventListener("close", onClose);
+        if (!modal.open) { onClose(); return; }
+        const url = webUrl(job.auth_url);
+        content.replaceChildren(h("p", {}, "Enter this code on the Codex approval page. Closing this dialog cancels pending approval."),
+          h("div", { class: "code" }, job.user_code),
+          url ? h("a", { class: "btn primary", href: url, target: "_blank", rel: "noopener noreferrer" }, "Open approval page") : null,
+          h("p", {}, "Waiting for approval…"));
+        while (modal.open && (ACTIVE.has(job.status) || job.status === "verifying")) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          if (!modal.open) return;
+          job = await api("GET", path);
+          if (job.status === "verifying") content.replaceChildren(h("p", {}, "Verifying each machine…"));
+        }
+        if (job.status !== "complete") { content.replaceChildren(h("p", {}, "Sign-in did not complete. Try again.")); return; }
+        content.replaceChildren(Object.entries(job.machines).map(([name, result]) =>
+          h("div", { class: "row" }, host(name), h("strong", {}, result.replace("_", " ")))));
+      } catch (e) { next.disabled = false; fail(e); }
+    };
+  }
+
   function tokenFrom(text) {
     const s = (text || "").trim();
     const m = s.match(/(?:^|[#&])token=([^&\s]+)/);
@@ -459,6 +622,7 @@ select.btn.menu:disabled { opacity: 1; }
     closeStream();
     setConn("off", "Locked");
     $("check-all").hidden = true;
+    $("tokens").hidden = true;
     $("conn").hidden = true;
     root.className = "cards";
     root.replaceChildren(document.getElementById("gate-tpl").content.cloneNode(true));
@@ -527,6 +691,7 @@ select.btn.menu:disabled { opacity: 1; }
   function showControls() {
     $("check-all").disabled = !HUB && !state.cards.size;
     $("check-all").hidden = false;
+    $("tokens").hidden = false;
     $("conn").hidden = false;
   }
 
@@ -961,7 +1126,9 @@ select.btn.menu:disabled { opacity: 1; }
     const signInLabel = signedIn ? "Sign in again" : "Sign in";
     const signInClass = signedIn ? "btn" : "btn primary";
     let signInBtn = null;
-    if (offerSignIn && d.supported_methods.length > 1) {
+    if (offerSignIn && HUB && state.dashboard.codex_fleet && card.fleet_capable && report?.status === "unauthenticated") {
+      signInBtn = h("button", { class: signInClass, disabled: busy || checking, onclick: () => fleetLogin(id) }, signInLabel);
+    } else if (offerSignIn && d.supported_methods.length > 1) {
       // With several methods, Sign in is a menu: picking a method starts the sign-in, so there is
       // no way to start one without choosing.
       const methods = [d.default_method, ...d.supported_methods.filter((m) => m !== d.default_method)];
@@ -991,10 +1158,13 @@ select.btn.menu:disabled { opacity: 1; }
       h("span", { class: "slots" }, slot("signout", signOutBtn), slot("check", checkBtn), slot("signin", signInBtn)));
   }
 
+  let markSequence = 0;
   function markFor(id, meta) {
     const el = h("span", { class: "mark", "aria-hidden": "true" });
     // LOGOS holds fixed markup shipped with the page, never data from the server.
-    if (LOGOS[id]) el.innerHTML = LOGOS[id];
+    // SVG masks and filters resolve document-wide, even inside collapsed machines.
+    if (id === "agy") el.innerHTML = LOGOS.agy.replaceAll("ag_fav_", "ag_" + ++markSequence + "_");
+    else if (LOGOS[id]) el.innerHTML = LOGOS[id];
     else el.textContent = meta.mark;
     return el;
   }
@@ -1148,7 +1318,7 @@ select.btn.menu:disabled { opacity: 1; }
 
     const account = card.check.report?.status === "authenticated" ? card.check.report.account : null;
     const identity = accountIdentity(account);
-    const summary = [identity, account?.host].filter(Boolean).join(" · ");
+    const summary = [identity, account?.host, card.fleet_managed && "Fleet"].filter(Boolean).join(" · ");
     const facts = factsFor(id, account);
     const ui = uiFor(id);
     if (!facts) ui.expanded = false;
@@ -1239,6 +1409,7 @@ select.btn.menu:disabled { opacity: 1; }
     openStream();
   }
 
+  $("tokens").addEventListener("click", tokens);
   $("check-all").addEventListener("click", () => actions.checkAll());
   setInterval(tick, 1000);
   setInterval(tickSlow, 30000);

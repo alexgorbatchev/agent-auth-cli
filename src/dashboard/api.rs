@@ -49,6 +49,10 @@ pub struct ProviderCard {
     pub check: CheckInfo,
     pub session: Option<SessionSnapshot>,
     pub logout: LogoutInfo,
+    #[serde(default)]
+    pub fleet_capable: bool,
+    #[serde(default)]
+    pub fleet_managed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -144,6 +148,7 @@ pub struct MachineView {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HubInfo {
+    pub codex_fleet: bool,
     pub version: String,
     pub auth: AuthMode,
     pub started_at: String,
