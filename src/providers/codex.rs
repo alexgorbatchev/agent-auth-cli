@@ -1,14 +1,13 @@
 use crate::{
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     process,
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, ExpectedInput, ExpectedInputKind, ExtraUsageInfo,
-        ProviderAuthState, ProviderStatusReport, ProviderUsageReport, ProviderUsageState,
-        SCHEMA_VERSION, UsageBucket, format_rfc3339,
+        AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput, ExpectedInputKind,
+        ExtraUsageInfo, ProviderAuthState, ProviderStatusReport, ProviderUsageReport,
+        ProviderUsageState, SCHEMA_VERSION, UsageBucket, format_rfc3339,
     },
     providers::{
-        ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, required_json_str,
-        sanitize_diagnostics, take_pipe,
+        ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, required_json_str, take_pipe,
     },
 };
 use async_trait::async_trait;
@@ -44,15 +43,7 @@ impl AppServerClient {
         }
         process::configure_process_group(&mut cmd);
 
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(AuthError::ProviderFailed {
-                    provider: "codex".into(),
-                    message: format!("failed to launch codex app-server: {e}"),
-                });
-            }
-        };
+        let mut child = cmd.spawn().map_err(|e| super::launch_failed("codex", e))?;
         let stdin = take_pipe(child.stdin.take(), "codex app-server stdin")?;
         let stdout = take_pipe(child.stdout.take(), "codex app-server stdout")?;
         Ok(Self {
@@ -108,6 +99,7 @@ impl AppServerClient {
                 let n = self.stdout.read_line(&mut buf).await?;
                 if n == 0 {
                     return Err(AuthError::ProviderFailed {
+                        reason: FailureReason::InvalidResponse,
                         provider: "codex".into(),
                         message: format!("codex app-server closed stream waiting for {method}"),
                     });
@@ -184,6 +176,7 @@ impl ActiveLogin for CodexActiveLogin {
                     if n == 0 {
                         self.client.shutdown().await;
                         return Err(AuthError::ProviderFailed {
+                            reason: FailureReason::AuthorizationFailed,
                             provider: "codex".into(),
                             message: "codex app-server exited before login completed".into(),
                         });
@@ -211,6 +204,7 @@ impl ActiveLogin for CodexActiveLogin {
                                 .flatten()
                                 .unwrap_or_else(|| AccountInfo {
                                     auth_method: Some("chatgpt".into()),
+                                    credential_type: CredentialType::Oauth,
                                     ..AccountInfo::default()
                                 });
                             self.client.shutdown().await;
@@ -222,10 +216,7 @@ impl ActiveLogin for CodexActiveLogin {
                             .unwrap_or("login failed")
                             .to_owned();
                         self.client.shutdown().await;
-                        return Err(AuthError::ProviderFailed {
-                            provider: "codex".into(),
-                            message: reason,
-                        });
+                        return Err(super::login_failed("codex", &reason));
                     }
                 }
                 cmd = commands.recv() => {
@@ -386,14 +377,14 @@ impl ProviderAdapter for CodexProvider {
         let mut cmd = Command::new(&ctx.binary);
         cmd.arg("logout")
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         ctx.apply_env(&mut cmd);
         if let Some(home) = &ctx.home {
             cmd.env("CODEX_HOME", home.join(".codex"));
         }
         process::configure_process_group(&mut cmd);
-        let child = cmd.spawn()?;
+        let child = cmd.spawn().map_err(|e| super::launch_failed("codex", e))?;
         let pid = child.id();
         let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
             Ok(res) => res?,
@@ -407,14 +398,10 @@ impl ProviderAdapter for CodexProvider {
         if output.status.success() {
             Ok(())
         } else {
-            let msg = format!(
-                "{} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
             Err(AuthError::ProviderFailed {
+                reason: FailureReason::CommandFailed,
                 provider: "codex".into(),
-                message: sanitize_diagnostics(&msg),
+                message: "Sign-out failed. Check account status.".into(),
             })
         }
     }
@@ -638,10 +625,7 @@ pub(crate) fn parse_codex_account(result: &Value) -> Option<AccountInfo> {
         .get("type")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let email = account
-        .get("email")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let email = account.get("email").and_then(Value::as_str);
     let plan = account
         .get("planType")
         .and_then(Value::as_str)
@@ -650,14 +634,21 @@ pub(crate) fn parse_codex_account(result: &Value) -> Option<AccountInfo> {
         .get("workspaceName")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    Some(AccountInfo {
-        email,
-        plan,
-        auth_method,
-        workspace,
-        usage_buckets: Vec::new(),
-        ..AccountInfo::default()
-    })
+    Some(
+        AccountInfo {
+            credential_type: match auth_method.as_deref() {
+                Some("chatgpt") => CredentialType::Oauth,
+                Some("apiKey" | "api_key") => CredentialType::ApiKey,
+                _ => CredentialType::Unknown,
+            },
+            plan,
+            auth_method,
+            workspace,
+            usage_buckets: Vec::new(),
+            ..AccountInfo::default()
+        }
+        .with_email(email),
+    )
 }
 
 pub(crate) fn classify_codex_rpc_error(message: &str) -> AuthError {
@@ -669,9 +660,13 @@ pub(crate) fn classify_codex_rpc_error(message: &str) -> AuthError {
             port,
         };
     }
+    if let Some(err) = super::authorization_error("codex", message) {
+        return err;
+    }
     AuthError::ProviderFailed {
+        reason: FailureReason::CommandFailed,
         provider: "codex".into(),
-        message: message.to_owned(),
+        message: "The app server rejected the request.".into(),
     }
 }
 
@@ -753,6 +748,7 @@ async fn replay_local_callback(url: &Url) -> Result<()> {
     .await
     .map_err(|_| AuthError::Timeout(format!("timed out connecting to 127.0.0.1:{port}")))?
     .map_err(|e| AuthError::ProviderFailed {
+        reason: FailureReason::Unreachable,
         provider: "codex".into(),
         message: format!(
             "could not connect to local codex callback listener on 127.0.0.1:{port}: {e}"
@@ -776,8 +772,9 @@ async fn replay_local_callback(url: &Url) -> Result<()> {
         Ok(())
     } else {
         Err(AuthError::ProviderFailed {
+            reason: FailureReason::VerificationFailed,
             provider: "codex".into(),
-            message: format!("local callback listener rejected callback: {first_line}"),
+            message: "The local listener rejected the callback.".into(),
         })
     }
 }
@@ -813,6 +810,18 @@ mod tests {
         ] {
             let err = validate_codex_callback_url(bad, expected).unwrap_err();
             assert_eq!(err.code(), "invalid_input", "input {bad} should fail");
+        }
+    }
+
+    #[test]
+    fn distinguishes_api_keys_from_unknown_credentials_without_fabricating_an_identity() {
+        for (kind, expected) in [
+            ("apiKey", CredentialType::ApiKey),
+            ("other", CredentialType::Unknown),
+        ] {
+            let info = parse_codex_account(&json!({"account":{"type":kind,"email":"  "}})).unwrap();
+            assert_eq!(info.credential_type, expected);
+            assert!(info.identity.is_none());
         }
     }
 

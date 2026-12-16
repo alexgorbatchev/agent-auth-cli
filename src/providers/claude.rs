@@ -1,14 +1,14 @@
 use crate::{
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     process,
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, ExpectedInput, ExpectedInputKind, ExtraUsageInfo,
-        ProviderAuthState, ProviderStatusReport, ProviderUsageReport, ProviderUsageState,
-        SCHEMA_VERSION, UsageBucket,
+        AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput, ExpectedInputKind,
+        ExtraUsageInfo, ProviderAuthState, ProviderStatusReport, ProviderUsageReport,
+        ProviderUsageState, SCHEMA_VERSION, UsageBucket,
     },
     providers::{
         ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, extract_https_url,
-        extract_json_object, sanitize_diagnostics, take_pipe,
+        extract_json_object, take_pipe,
     },
 };
 use async_trait::async_trait;
@@ -44,9 +44,7 @@ impl ActiveLogin for ClaudeActiveLogin {
         loop {
             tokio::select! {
                 status_res = self.child.wait() => {
-                    while let Ok(line) = self.output_rx.try_recv() {
-                        logs.push(line);
-                    }
+                    super::drain_login_output(&mut self.output_rx, &mut logs).await;
                     let exit = status_res?;
                     if exit.success() {
                         let account = ClaudeProvider
@@ -56,19 +54,12 @@ impl ActiveLogin for ClaudeActiveLogin {
                             .and_then(|r| r.account)
                             .unwrap_or_else(|| AccountInfo {
                                 auth_method: Some("claudeai".into()),
+                                credential_type: CredentialType::Oauth,
                                 ..AccountInfo::default()
                             });
                         return Ok(account);
                     }
-                    let diag = sanitize_diagnostics(&logs.join("\n"));
-                    return Err(AuthError::ProviderFailed {
-                        provider: "claude".into(),
-                        message: if diag.is_empty() {
-                            format!("claude auth login exited with status {exit}")
-                        } else {
-                            diag
-                        },
-                    });
+                    return Err(super::login_failed("claude", &logs.join("\n")));
                 }
                 maybe_line = self.output_rx.recv() => {
                     if let Some(line) = maybe_line {
@@ -122,6 +113,7 @@ impl ClaudeActiveLogin {
             .stdin
             .as_mut()
             .ok_or_else(|| AuthError::ProviderFailed {
+                reason: FailureReason::AuthorizationFailed,
                 provider: "claude".into(),
                 message: "claude login stdin is no longer open".into(),
             })?;
@@ -240,10 +232,10 @@ impl ProviderAdapter for ClaudeProvider {
         cmd.args(["auth", "status"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::null());
         ctx.apply_env(&mut cmd);
         process::configure_process_group(&mut cmd);
-        let child = cmd.spawn()?;
+        let child = cmd.spawn().map_err(|e| super::launch_failed("claude", e))?;
         let pid = child.id();
         let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
             Ok(res) => res?,
@@ -255,19 +247,17 @@ impl ProviderAdapter for ClaudeProvider {
             }
         };
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
         if let Some(parsed) = parse_claude_status(&stdout) {
             return Ok(parsed);
         }
-        if output.status.success() {
-            return Err(AuthError::Protocol(format!(
-                "could not parse claude auth status JSON: {}",
-                sanitize_diagnostics(&stdout)
-            )));
-        }
         Err(AuthError::ProviderFailed {
+            reason: if output.status.success() {
+                FailureReason::InvalidResponse
+            } else {
+                FailureReason::CommandFailed
+            },
             provider: "claude".into(),
-            message: sanitize_diagnostics(&format!("{stdout}\n{stderr}")),
+            message: "Cannot verify account status.".into(),
         })
     }
 
@@ -300,23 +290,14 @@ impl ProviderAdapter for ClaudeProvider {
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::null());
         ctx.apply_env(&mut cmd);
         process::configure_process_group(&mut cmd);
 
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(AuthError::ProviderFailed {
-                    provider: "claude".into(),
-                    message: format!("failed to launch claude usage probe: {e}"),
-                });
-            }
-        };
+        let mut child = cmd.spawn().map_err(|e| super::launch_failed("claude", e))?;
         let pid = child.id();
         let mut stdin = take_pipe(child.stdin.take(), "claude usage stdin")?;
         let stdout = take_pipe(child.stdout.take(), "claude usage stdout")?;
-        let mut stderr = take_pipe(child.stderr.take(), "claude usage stderr")?;
 
         let init_req = serde_json::json!({
             "type": "control_request",
@@ -353,29 +334,20 @@ impl ProviderAdapter for ClaudeProvider {
                     && resp.get("request_id").and_then(Value::as_str) == Some("usage-1")
                 {
                     if resp.get("subtype").and_then(Value::as_str) == Some("error") {
-                        let detail = resp
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .unwrap_or("claude get_usage failed")
-                            .to_owned();
                         return Err(AuthError::ProviderFailed {
+                            reason: FailureReason::CommandFailed,
                             provider: "claude".into(),
-                            message: detail,
+                            message: "The provider rejected the usage request.".into(),
                         });
                     }
                     let body = resp.get("response").cloned().unwrap_or(Value::Null);
                     return Ok(parse_claude_usage(&body, fallback_plan));
                 }
             }
-            let mut err_buf = String::new();
-            let _ = tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut err_buf).await;
             Err(AuthError::ProviderFailed {
+                reason: FailureReason::InvalidResponse,
                 provider: "claude".into(),
-                message: if err_buf.trim().is_empty() {
-                    "claude usage probe exited before answering get_usage".into()
-                } else {
-                    sanitize_diagnostics(&err_buf)
-                },
+                message: "The usage probe exited without a response.".into(),
             })
         };
 
@@ -396,11 +368,11 @@ impl ProviderAdapter for ClaudeProvider {
         let mut cmd = Command::new(&ctx.binary);
         cmd.args(["auth", "logout"])
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         ctx.apply_env(&mut cmd);
         process::configure_process_group(&mut cmd);
-        let child = cmd.spawn()?;
+        let child = cmd.spawn().map_err(|e| super::launch_failed("claude", e))?;
         let pid = child.id();
         let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
             Ok(res) => res?,
@@ -414,14 +386,10 @@ impl ProviderAdapter for ClaudeProvider {
         if output.status.success() {
             Ok(())
         } else {
-            let msg = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
             Err(AuthError::ProviderFailed {
+                reason: FailureReason::CommandFailed,
                 provider: "claude".into(),
-                message: sanitize_diagnostics(&msg),
+                message: "Sign-out failed. Check account status.".into(),
             })
         }
     }
@@ -449,15 +417,7 @@ impl ProviderAdapter for ClaudeProvider {
         ctx.apply_env(&mut cmd);
         process::configure_process_group(&mut cmd);
 
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(AuthError::ProviderFailed {
-                    provider: "claude".into(),
-                    message: format!("failed to launch claude auth login: {e}"),
-                });
-            }
-        };
+        let mut child = cmd.spawn().map_err(|e| super::launch_failed("claude", e))?;
         let stdin = child.stdin.take();
         let stdout = take_pipe(child.stdout.take(), "claude auth login stdout")?;
         let stderr = take_pipe(child.stderr.take(), "claude auth login stderr")?;
@@ -481,20 +441,16 @@ impl ProviderAdapter for ClaudeProvider {
             }
         });
 
-        let mut seen = Vec::new();
         let auth_url = tokio::time::timeout(start_timeout, async {
             while let Some(line) = rx.recv().await {
                 if let Some(url) = extract_https_url(&line) {
                     return Ok(url);
                 }
-                seen.push(line);
             }
             Err(AuthError::ProviderFailed {
+                reason: FailureReason::AuthorizationFailed,
                 provider: "claude".into(),
-                message: format!(
-                    "claude auth login exited without printing an auth URL: {}",
-                    sanitize_diagnostics(&seen.join("\n"))
-                ),
+                message: "The CLI exited before returning a sign-in URL.".into(),
             })
         })
         .await;
@@ -705,27 +661,29 @@ pub(crate) fn parse_claude_status(raw: &str) -> Option<ProviderStatusReport> {
         ProviderAuthState::Unauthenticated
     };
     let account = if logged_in {
-        Some(AccountInfo {
-            email: value
-                .get("email")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            plan: value
-                .get("subscriptionType")
-                .or_else(|| value.get("billingType"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            auth_method: value
-                .get("authMethod")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            workspace: value
-                .get("orgName")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            usage_buckets: Vec::new(),
-            ..AccountInfo::default()
-        })
+        let method = value.get("authMethod").and_then(Value::as_str);
+        Some(
+            AccountInfo {
+                credential_type: match method {
+                    Some("claudeai" | "console" | "oauth") => CredentialType::Oauth,
+                    Some("api_key" | "apiKey") => CredentialType::ApiKey,
+                    _ => CredentialType::Unknown,
+                },
+                plan: value
+                    .get("subscriptionType")
+                    .or_else(|| value.get("billingType"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                auth_method: method.map(str::to_owned),
+                workspace: value
+                    .get("orgName")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                usage_buckets: Vec::new(),
+                ..AccountInfo::default()
+            }
+            .with_email(value.get("email").and_then(Value::as_str)),
+        )
     } else {
         None
     };

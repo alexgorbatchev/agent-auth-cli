@@ -239,8 +239,56 @@ pub struct ProviderUsageListReport {
     pub providers: Vec<ProviderUsageReport>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum AccountIdentity {
+    Email(String),
+    Login(String),
+    AccountId(String),
+}
+
+impl AccountIdentity {
+    pub fn parts(&self) -> (&'static str, &str) {
+        match self {
+            Self::Email(value) => ("email", value),
+            Self::Login(value) => ("login", value),
+            Self::AccountId(value) => ("account_id", value),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialType {
+    Oauth,
+    ApiKey,
+    StoredToken,
+    EnvironmentToken,
+    DevicePairing,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl CredentialType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Oauth => "oauth",
+            Self::ApiKey => "api_key",
+            Self::StoredToken => "stored_token",
+            Self::EnvironmentToken => "environment_token",
+            Self::DevicePairing => "device_pairing",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AccountInfo {
+    pub identity: Option<AccountIdentity>,
+    #[serde(default)]
+    pub credential_type: CredentialType,
+    pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,8 +301,30 @@ pub struct AccountInfo {
     pub usage_buckets: Vec<UsageBucket>,
 }
 
+impl AccountInfo {
+    pub fn with_identity(mut self, identity: AccountIdentity) -> Self {
+        match &identity {
+            AccountIdentity::Email(email) => self.email = Some(email.clone()),
+            AccountIdentity::Login(login) | AccountIdentity::AccountId(login) => {
+                self.login = Some(login.clone());
+            }
+        }
+        self.identity = Some(identity);
+        self
+    }
+
+    pub fn with_email(self, email: Option<&str>) -> Self {
+        match email.filter(|v| !v.trim().is_empty() && !v.chars().any(char::is_control)) {
+            Some(email) => self.with_identity(AccountIdentity::Email(email.into())),
+            None => self,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ErrorDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub code: String,
     pub message: String,
     pub retryable: bool,

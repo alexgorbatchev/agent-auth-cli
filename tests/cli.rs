@@ -222,8 +222,13 @@ async fn error_handling_and_argument_validation() {
         "cancelled",
         "protocol_error",
         "provider_failed",
+        "io_error",
+        "json_error",
+        "invalid_arguments",
+        "future_code",
     ] {
         let converted = AuthError::from_detail(ErrorDetail {
+            reason: Some("future_reason".into()),
             code: code.into(),
             message: "msg".into(),
             retryable: true,
@@ -232,7 +237,23 @@ async fn error_handling_and_argument_validation() {
         assert_eq!(converted.code(), code);
         let detail = converted.to_detail(Some(tmp.path()));
         assert_eq!(detail.code, code);
+        assert_eq!(detail.reason.as_deref(), Some("future_reason"));
+        assert_eq!(detail.hint.as_deref(), Some("hint"));
+        assert_eq!(detail.message, "msg");
+        assert!(detail.retryable);
     }
+}
+
+#[test]
+fn earlier_workers_can_omit_normalized_fields() {
+    let account: agent_auth_cli::protocol::AccountInfo =
+        serde_json::from_str(r#"{"email":"user@example.com"}"#).unwrap();
+    assert!(account.identity.is_none());
+    assert_eq!(account.credential_type.as_str(), "unknown");
+    let detail: ErrorDetail =
+        serde_json::from_str(r#"{"code":"provider_failed","message":"failure","retryable":false}"#)
+            .unwrap();
+    assert!(detail.reason.is_none());
 }
 
 #[test]

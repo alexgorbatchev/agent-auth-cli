@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-15 16:13
+last_modified: 2026-12-15 16:37
 status: current
 ---
 
@@ -18,7 +18,7 @@ agent-auth provider login twg
 agent-auth session wait SESSION_ID
 ```
 
-Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `workspace`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To enable hosted access, add `"twg"` to `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
+Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `profile`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To enable hosted access, add `"twg"` to `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
 
 **Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
 
@@ -57,8 +57,25 @@ Run `agent-auth provider status remarkable` on the target machine. Missing or re
 
 ## Output and error contracts
 
+Check `status` first. An authenticated account can have a null `identity`, for example after reMarkable pairing or an Antigravity usage probe. When present, `identity.kind` is `email`, `login` or `account_id` and `identity.value` is the identifier. TWG prefers email and falls back to account ID. The previous `email` and `login` fields remain available.
+
+The session `method` identifies the flow. The account’s `credential_type` is `oauth`, `api_key`, `environment_token`, `stored_token`, `device_pairing` or `unknown`. An Antigravity login reports OAuth, while a later usage probe leaves the type unknown. Treat `auth_method` as a display label. Use `host` for the service, `profile` for the requested TWG profile and `workspace` for the organization or workspace. Earlier TWG responses used `workspace` for the profile.
+
+For `provider_failed`, read the optional `error.reason` before choosing a recovery step. Older workers may omit it and the new account fields.
+
+| Reason | Next step |
+| --- | --- |
+| `access_denied` | Stop and respect the decision. |
+| `code_expired`, `credentials_rejected` | Check status. Request fresh authorization if needed. |
+| `credential_conflict`, `configuration` | Resolve the credential override, locked store or target settings. |
+| `unreachable` | Retry the check later. |
+| `invalid_response`, `launch_failed` | Check the CLI installation and version. |
+| `verification_failed`, `authorization_failed`, `command_failed` | Check status before repeating an operation that could change credentials. |
+
+Only `unreachable` sets `retryable` for these provider failures. A retry flag never authorizes replacing credentials. Compact output uses `identity_kind` (`unknown` if absent), optional `identity`, `credential_type`, optional `profile`, `error_code`, optional `error_reason` and `retryable`.
+
 - All `--json` success outputs include `"schema_version": 1`.
 - `SessionSnapshot` fields: `schema_version`, `session_id`, `provider`, `method`, `status`, `auth_url`, `user_code`, `expected_input`, `account`, `expires_at`, `error`.
-- Failure output in `--json` mode writes `{"schema_version":1,"error":{"code":...,"message":...,"retryable":...,"hint":...}}` to stderr.
+- Failure output in `--json` mode writes `{"schema_version":1,"error":{"code":...,"reason":...,"message":...,"retryable":...,"hint":...}}` to stderr.
 - Home directory paths printed to stdout or stderr are folded to `~` using whole-segment matching.
 - Authorization codes and callback URLs are transmitted only over `0600` Unix domain sockets and are never written to disk or logs.

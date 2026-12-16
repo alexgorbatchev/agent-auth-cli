@@ -4,8 +4,51 @@ use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, AuthError>;
 
+/// Stable causes for provider_failed. Classify at the operation that failed,
+/// without requiring clients to interpret provider diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureReason {
+    AccessDenied,
+    CodeExpired,
+    CredentialsRejected,
+    CredentialConflict,
+    Configuration,
+    Unreachable,
+    InvalidResponse,
+    VerificationFailed,
+    LaunchFailed,
+    AuthorizationFailed,
+    CommandFailed,
+}
+
+impl FailureReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::AccessDenied => "access_denied",
+            Self::CodeExpired => "code_expired",
+            Self::CredentialsRejected => "credentials_rejected",
+            Self::CredentialConflict => "credential_conflict",
+            Self::Configuration => "configuration",
+            Self::Unreachable => "unreachable",
+            Self::InvalidResponse => "invalid_response",
+            Self::VerificationFailed => "verification_failed",
+            Self::LaunchFailed => "launch_failed",
+            Self::AuthorizationFailed => "authorization_failed",
+            Self::CommandFailed => "command_failed",
+        }
+    }
+
+    fn retryable(self) -> bool {
+        matches!(self, Self::Unreachable)
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum AuthError {
+    // Forward the worker's structured error without reconstructing it from its display text.
+    #[error("{}", .0.message)]
+    Remote(Box<ErrorDetail>),
+
     #[error("{0}")]
     Parse(#[from] clap::Error),
 
@@ -38,7 +81,11 @@ pub enum AuthError {
     CallbackPortInUse { provider: String, port: u16 },
 
     #[error("{provider} failed: {message}")]
-    ProviderFailed { provider: String, message: String },
+    ProviderFailed {
+        provider: String,
+        reason: FailureReason,
+        message: String,
+    },
 
     #[error("timed out: {0}")]
     Timeout(String),
@@ -69,8 +116,9 @@ pub enum AuthError {
 }
 
 impl AuthError {
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
+            Self::Remote(detail) => &detail.code,
             Self::Parse(_) => "invalid_arguments",
             Self::ProviderNotFound { .. } => "provider_not_found",
             Self::UnsupportedProvider(_) => "unsupported_provider",
@@ -94,12 +142,16 @@ impl AuthError {
     }
 
     pub fn retryable(&self) -> bool {
+        match self {
+            Self::Remote(detail) => return detail.retryable,
+            Self::ProviderFailed { reason, .. } => return reason.retryable(),
+            _ => {}
+        }
         matches!(
             self,
             Self::SessionExpired(_)
                 | Self::InvalidInput(_)
                 | Self::CallbackPortInUse { .. }
-                | Self::ProviderFailed { .. }
                 | Self::Timeout(_)
                 | Self::Pending(_)
                 | Self::Cancelled
@@ -109,6 +161,7 @@ impl AuthError {
 
     pub fn hint(&self) -> Option<String> {
         match self {
+            Self::Remote(detail) => detail.hint.clone(),
             Self::ProviderNotFound { .. } => {
                 Some("Install the provider CLI on PATH or pass --provider-bin <path>.".into())
             }
@@ -134,45 +187,16 @@ impl AuthError {
     }
 
     pub fn exit_code(&self) -> i32 {
-        match self {
-            Self::Parse(_) | Self::Usage(_) => 2,
-            Self::Pending(_) => 3,
-            Self::Cancelled => 130,
+        match self.code() {
+            "invalid_arguments" => 2,
+            "pending" => 3,
+            "cancelled" => 130,
             _ => 1,
         }
     }
 
     pub fn from_detail(detail: ErrorDetail) -> Self {
-        match detail.code.as_str() {
-            "provider_not_found" => Self::ProviderNotFound {
-                provider: String::new(),
-                binary: detail.message,
-            },
-            "unsupported_provider" => Self::UnsupportedProvider(detail.message),
-            "unsupported_method" => Self::UnsupportedMethod {
-                provider: String::new(),
-                method: detail.message,
-            },
-            "unsupported_operation" => Self::UnsupportedOperation {
-                provider: String::new(),
-                operation: String::new(),
-                hint: detail.hint.unwrap_or(detail.message),
-            },
-            "session_not_found" => Self::SessionNotFound(detail.message),
-            "session_expired" => Self::SessionExpired(detail.message),
-            "invalid_input" => Self::InvalidInput(detail.message),
-            "callback_port_in_use" => Self::CallbackPortInUse {
-                provider: "provider".into(),
-                port: 1455,
-            },
-            "timeout" => Self::Timeout(detail.message),
-            "cancelled" => Self::Cancelled,
-            "protocol_error" => Self::Protocol(detail.message),
-            _ => Self::ProviderFailed {
-                provider: "provider".into(),
-                message: detail.message,
-            },
-        }
+        Self::Remote(Box::new(detail))
     }
 
     pub fn to_detail(&self, home: Option<&Path>) -> ErrorDetail {
@@ -183,6 +207,11 @@ impl AuthError {
             }
         };
         ErrorDetail {
+            reason: match self {
+                Self::Remote(detail) => detail.reason.clone(),
+                Self::ProviderFailed { reason, .. } => Some(reason.as_str().into()),
+                _ => None,
+            },
             code: self.code().to_owned(),
             message: fold(&self.to_string()),
             retryable: self.retryable(),

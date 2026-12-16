@@ -4,13 +4,15 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-15 16:13
+  last_modified: 2026-12-15 16:37
   status: current
 ---
 
 Read [commands](references/commands.md) for every command, flag, type, default, and environment variable, [providers](references/providers.md) for provider-specific auth flows and JSON schemas, and [generated help queries](references/help.md) when querying help paths.
 
 Set `AGENT=1` for compact `key:value` lines, or add `--json` for versioned JSON envelopes (`schema_version: 1`) across every command and provider.
+
+Check `status` for sign-in. Read `account.identity.kind` and `account.identity.value` when available. A null identity can still mean authenticated. Use `account.credential_type` for decisions and `auth_method` for display. Read the TWG profile from `account.profile` and reserve `workspace` for an actual workspace. On failure, check `error.code`, optional `error.reason`, `retryable` and `hint`. Recheck status before retrying a credential change.
 
 ## Install the skill
 

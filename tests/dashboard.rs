@@ -1472,7 +1472,11 @@ async fn twg_hub_uses_only_the_selected_machine_profile() {
     assert!(!signed_in.to_string().contains("SECRET"));
     let account = &provider(&signed_in, "twg")["check"]["report"]["account"];
     assert_eq!(account["host"], "example.atlassian.net");
-    assert_eq!(account["workspace"], "work");
+    assert_eq!(account["profile"], "work");
+    assert!(account["workspace"].is_null());
+    assert_eq!(account["identity"]["kind"], "email");
+    assert_eq!(account["identity"]["value"], "dana@example.com");
+    assert_eq!(account["credential_type"], "stored_token");
     assert_eq!(
         provider(&signed_in, "twg")["descriptor"]["supports_usage"],
         false
@@ -1487,6 +1491,20 @@ async fn twg_hub_uses_only_the_selected_machine_profile() {
     })
     .await;
     assert!(!fx.home.join("identity").exists());
+    fs::write(fx.home.join("offline"), "").unwrap();
+    let (status, _) = hub
+        .server
+        .post("/api/machines/build-box/providers/twg/check", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let failed = wait_machine(&hub.server, "build-box", |m| {
+        provider(m, "twg")["check"]["report"]["status"] == "error"
+    })
+    .await;
+    let error = &provider(&failed, "twg")["check"]["report"]["error"];
+    assert_eq!(error["reason"], "command_failed");
+    assert_eq!(error["retryable"], false);
+    assert!(!failed.to_string().contains("SECRET"));
 
     fx.reap_sessions().await;
     drop(machine);
@@ -2208,19 +2226,27 @@ async fn uninstalled_providers_skip_probes_and_track_install_changes() {
     let fx = Fixture::new();
     // Make installed claude fail its initial status check so we also verify real provider errors
     // still populate check.report and checked_at while uninstalled providers stay quiet.
-    fs::write(fx.home.join("status-fail"), "simulated auth failure\n").unwrap();
+    fs::write(
+        fx.home.join("status-fail"),
+        "simulated auth failure SECRET\n",
+    )
+    .unwrap();
 
     let server = fx.start(AuthMode::None).await;
     let claude = server.wait_card("claude", idle_check).await;
     assert_eq!(claude["descriptor"]["available"], true);
     assert_eq!(claude["check"]["report"]["status"], "error");
+    let error = &claude["check"]["report"]["error"];
+    assert_eq!(error["code"], "provider_failed");
+    assert_eq!(error["reason"], "command_failed");
     assert!(
-        claude["check"]["report"]["error"]["message"]
+        error["message"]
             .as_str()
             .unwrap()
-            .contains("simulated auth failure"),
-        "{claude}"
+            .contains("Cannot verify account status")
     );
+    assert!(!claude.to_string().contains("SECRET"));
+    assert!(claude["check"]["checked_at"].is_string());
     assert!(unavailable_card(&server.card("codex").await));
     assert!(unavailable_card(&server.card("agy").await));
 

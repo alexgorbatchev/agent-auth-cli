@@ -101,7 +101,7 @@ if len(sys.argv) >= 2 and sys.argv[1] == "app-server":
                     if active_cancelled.wait(delay):
                         return
                     if os.path.exists(fail_login_flag):
-                        send({"method": "account/login/completed", "params": {"loginId": login_id, "success": False, "error": "device code rejected"}})
+                        send({"method": "account/login/completed", "params": {"loginId": login_id, "success": False, "error": "device code rejected SECRET"}})
                         return
                     with open(auth_file, "w") as f:
                         json.dump({"type": "chatgpt", "email": "device@example.com", "planType": "pro", "workspaceName": "Acme"}, f)
@@ -262,6 +262,12 @@ async fn codex_device_flow_is_default_completes_in_background_and_checks_status_
     let done: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(done["status"], "authenticated");
     assert_eq!(done["account"]["email"], "device@example.com");
+    assert_eq!(done["account"]["identity"]["kind"], "email");
+    assert_eq!(
+        done["account"]["identity"]["value"],
+        done["account"]["email"]
+    );
+    assert_eq!(done["account"]["credential_type"], "oauth");
     assert_eq!(done["account"]["plan"], "pro");
     assert_eq!(done["account"]["workspace"], "Acme");
 
@@ -592,4 +598,9 @@ async fn codex_device_rejects_pasted_input_and_supports_clean_cancel() {
     .await
     .unwrap_err();
     assert_eq!(err.code(), "provider_failed");
+    assert_eq!(
+        err.to_detail(None).reason.as_deref(),
+        Some("credentials_rejected")
+    );
+    assert!(!err.to_string().contains("SECRET"));
 }

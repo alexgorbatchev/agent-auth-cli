@@ -29,13 +29,14 @@ impl Fixture {
             .env("TWG_SITE", "example.atlassian.net")
             .env("TWG_PROFILE", "work")
             .env("TWG_AGENT_DEFAULTS", "1")
-            .args(["--json", "--runtime-dir"])
+            .arg("--runtime-dir")
             .arg(self.0.path().join("rt"));
         cmd
     }
     fn run(&self, args: &[&str], input: Option<&str>) -> Value {
         let mut child = self
             .cmd()
+            .arg("--json")
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -61,6 +62,12 @@ impl Fixture {
             &out.stderr
         })
         .unwrap()
+    }
+    fn compact(&self, args: &[&str]) -> String {
+        let out = self.cmd().env("AGENT", "1").args(args).output().unwrap();
+        let result = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(!result.contains("SECRET"));
+        result
     }
     fn login(&self, name: &str, ttl: &str) -> String {
         let snap = self.run(&["provider", "login", name, "--ttl", ttl], None);
@@ -143,11 +150,22 @@ fn pairing_requires_explicit_input_and_verifies_cloud_access() {
     let submit =
         |id: &str, code: &str| fx.run(&["session", "submit", id, "--input-stdin"], Some(code));
     assert_eq!(submit(&id, "bad")["error"]["code"], "invalid_input");
-    assert_eq!(submit(&id, "BADCODE1")["error"]["code"], "provider_failed");
+    let rejected = submit(&id, "BADCODE1");
+    assert_eq!(rejected["error"]["code"], "provider_failed");
+    assert_eq!(rejected["error"]["reason"], "credentials_rejected");
+    assert_eq!(rejected["error"]["retryable"], false);
     fx.cleanup();
     assert_eq!(status()["status"], "unauthenticated");
     fs::write(fx.0.path().join("offline"), "").unwrap();
-    assert_eq!(status()["error"]["code"], "provider_failed");
+    let offline = status();
+    assert_eq!(offline["error"]["code"], "provider_failed");
+    assert_eq!(offline["error"]["reason"], "unreachable");
+    assert_eq!(offline["error"]["retryable"], true);
+    let fields = fx.compact(&["provider", "status", "remarkable"]);
+    assert!(
+        fields.contains("error_reason:unreachable") && fields.contains("retryable:true"),
+        "{fields}"
+    );
     assert_eq!(
         submit(&fx.login("remarkable", "15"), "abcdefgh")["error"]["code"],
         "provider_failed"
@@ -159,7 +177,27 @@ fn pairing_requires_explicit_input_and_verifies_cloud_access() {
         "authenticated"
     );
     fx.cleanup();
-    assert_eq!(status()["status"], "authenticated");
+    let paired = status();
+    assert_eq!(paired["status"], "authenticated");
+    assert_eq!(paired["account"].get("identity"), Some(&Value::Null));
+    assert_eq!(paired["account"]["credential_type"], "device_pairing");
+    assert!(
+        fx.compact(&["provider", "status"])
+            .contains("identity_kind:unknown")
+    );
+}
+
+#[test]
+fn broken_provider_executables_report_the_same_launch_failure() {
+    for tool in ["codex", "claude", "agy", "remarkable", "gh", "twg"] {
+        let fx = Fixture::new(tool, "#!/missing-interpreter\n");
+        let result = fx.run(&["provider", "status", tool], None);
+        assert_eq!(
+            result["error"]["reason"], "launch_failed",
+            "{tool}: {result}"
+        );
+        assert_eq!(result["error"]["retryable"], false);
+    }
 }
 
 #[test]
@@ -210,6 +248,11 @@ fn github_checks_active_account_and_redacts_native_errors() {
     fs::write(&file, ACCOUNTS).unwrap();
     let acct = &status()["account"];
     assert_eq!(acct["login"], "octo");
+    assert_eq!(
+        acct["identity"],
+        serde_json::json!({"kind":"login", "value":"octo"})
+    );
+    assert_eq!(acct["credential_type"], "environment_token");
     assert_eq!(acct["host"], "git.example.com");
     assert_eq!(acct["auth_method"], "Environment token");
     for (state, source, error, expected) in [
@@ -232,9 +275,17 @@ fn github_checks_active_account_and_redacts_native_errors() {
         );
     }
     fs::write(&file, "SECRET").unwrap();
-    assert_eq!(status()["error"]["code"], "provider_failed");
+    assert_eq!(status()["error"]["reason"], "invalid_response");
     fs::write(fx.0.path().join("env"), "").unwrap();
     let err = fx.run(&["provider", "login", "gh"], None);
+    assert_eq!(err["error"]["reason"], "credential_conflict");
+    assert_eq!(err["error"]["retryable"], false);
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("gh failed:")
+    );
     assert!(
         err["error"]["message"]
             .as_str()
@@ -266,6 +317,7 @@ fn github_waits_for_native_approval_and_checks_the_same_host() {
     let snap = wait(&id);
     assert_eq!(snap["status"], "authenticated", "{snap}");
     assert_eq!(snap["account"]["login"], "octo");
+    assert_eq!(snap["account"]["credential_type"], "stored_token");
     fx.cleanup();
     fs::remove_file(fx.0.path().join("status")).unwrap();
     assert_eq!(
@@ -299,6 +351,7 @@ esac
     );
     let run = |verb: &str| {
         fx.cmd()
+            .arg("--json")
             .env("GH_HOST", "git.example.com")
             .env("GH_CONFIG_DIR", fx.0.path().join("custom"))
             .args(["provider", verb, "gh"])
@@ -306,10 +359,9 @@ esac
             .unwrap()
     };
     let out = run("status");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&out.stdout).unwrap()["account"]["login"],
-        "selected"
-    );
+    let report = serde_json::from_slice::<Value>(&out.stdout).unwrap();
+    assert_eq!(report["account"]["login"], "selected");
+    assert_eq!(report["account"]["credential_type"], "unknown");
     let out = run("login");
     assert!(!out.status.success());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("other.example.com"));
@@ -350,9 +402,27 @@ fn twg_device_login_verifies_selected_account_and_signs_out() {
     let account = &result["account"];
     assert_eq!(account["email"], "dana@example.com");
     assert_eq!(account["host"], "example.atlassian.net");
-    assert_eq!(account["workspace"], "work");
+    assert_eq!(account["profile"], "work");
+    assert!(account["workspace"].is_null());
+    assert_eq!(account["identity"]["kind"], "email");
+    assert_eq!(account["identity"]["value"], "dana@example.com");
+    assert_eq!(account["credential_type"], "stored_token");
     fx.cleanup();
     assert_eq!(status()["account"], *account);
+    for fields in [
+        fx.compact(&["provider", "status", "twg"]),
+        fx.compact(&["provider", "status"]),
+    ] {
+        for expected in [
+            "identity_kind:email",
+            "identity:dana@example.com",
+            "profile:work",
+            "credential_type:stored_token",
+        ] {
+            assert!(fields.contains(expected), "{fields}");
+        }
+        assert!(!fields.contains("workspace:"));
+    }
     let ambiguous = fx
         .cmd()
         .env_remove("TWG_PROFILE")
@@ -382,15 +452,17 @@ fn twg_device_login_verifies_selected_account_and_signs_out() {
 #[test]
 fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
     let fx = Fixture::new("twg", TWG);
-    for (outcome, detail) in [
-        ("deny", "denied"),
-        ("expire", "expired"),
-        ("unverified", "verified"),
-        ("site", "TWG_SITE"),
+    for (outcome, detail, reason) in [
+        ("deny", "denied", "access_denied"),
+        ("expire", "expired", "code_expired"),
+        ("unverified", "verified", "verification_failed"),
+        ("site", "TWG_SITE", "configuration"),
     ] {
         let id = fx.login("twg", "10");
         fs::write(fx.0.path().join("answer"), outcome).unwrap();
         let result = fx.run(&["session", "wait", &id], None);
+        assert_eq!(result["error"]["reason"], reason, "{result}");
+        assert_eq!(result["error"]["retryable"], false);
         assert!(
             result["error"]["message"]
                 .as_str()
@@ -421,7 +493,12 @@ fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
         r#"{"command":"user.get","data":{"accountId":"test:123","name":"SECRET"}}"#,
     )
     .unwrap();
-    assert_eq!(status()["account"]["login"], "test:123");
+    let id_only = status();
+    assert_eq!(id_only["account"]["login"], "test:123");
+    assert_eq!(
+        id_only["account"]["identity"],
+        serde_json::json!({"kind":"account_id","value":"test:123"})
+    );
     fs::remove_file(fx.0.path().join("twg")).unwrap();
     assert_eq!(status()["error"]["code"], "provider_not_found");
 }

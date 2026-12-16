@@ -1,10 +1,10 @@
 use super::{ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, strip_ansi, take_pipe};
 use crate::{
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     process,
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, ExpectedInput, ExpectedInputKind,
-        ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
+        AccountIdentity, AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput,
+        ExpectedInputKind, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
     },
 };
 use async_trait::async_trait;
@@ -19,8 +19,9 @@ use tokio::{
 
 pub struct GhProvider;
 
-fn failed(message: &str) -> AuthError {
+fn failed(reason: FailureReason, message: &str) -> AuthError {
     AuthError::ProviderFailed {
+        reason,
         provider: "gh".into(),
         message: message.into(),
     }
@@ -66,7 +67,12 @@ fn signed_out() -> ProviderStatusReport {
 // gh exits successfully even for failed checks in JSON mode. Never relay its
 // token, source path, arbitrary error strings, or inactive account details.
 fn parse_status(raw: &[u8], selected: Option<&str>) -> Result<ProviderStatusReport> {
-    let invalid = || failed("Unexpected GitHub CLI status response.");
+    let invalid = || {
+        failed(
+            FailureReason::InvalidResponse,
+            "Unexpected GitHub CLI status response.",
+        )
+    };
     let data: Value = serde_json::from_slice(raw).map_err(|_| invalid())?;
     let hosts = data["hosts"].as_object().ok_or_else(invalid)?;
     let host = selected
@@ -92,9 +98,8 @@ fn parse_status(raw: &[u8], selected: Option<&str>) -> Result<ProviderStatusRepo
     else {
         return Ok(signed_out());
     };
-    let env = entry["tokenSource"]
-        .as_str()
-        .is_some_and(|s| s.ends_with("_TOKEN"));
+    let source = entry["tokenSource"].as_str().filter(|s| !s.is_empty());
+    let env = source.is_some_and(|s| s.ends_with("_TOKEN"));
     match entry["state"].as_str() {
         Some("success") => {}
         Some("timeout") => return Err(AuthError::Timeout("GitHub did not respond".into())),
@@ -114,13 +119,17 @@ fn parse_status(raw: &[u8], selected: Option<&str>) -> Result<ProviderStatusRepo
                 .iter()
                 .any(|needle| error.contains(needle))
             {
-                return Err(failed(if env {
-                    "GitHub rejected the environment token. Update or unset it."
-                } else {
-                    "GitHub rejected the stored credentials. Sign in again."
-                }));
+                return Err(failed(
+                    FailureReason::CredentialsRejected,
+                    if env {
+                        "GitHub rejected the environment token. Update or unset it."
+                    } else {
+                        "GitHub rejected the stored credentials. Sign in again."
+                    },
+                ));
             }
             return Err(failed(
+                FailureReason::VerificationFailed,
                 "Cannot verify GitHub access. Check connectivity and host configuration.",
             ));
         }
@@ -137,19 +146,26 @@ fn parse_status(raw: &[u8], selected: Option<&str>) -> Result<ProviderStatusRepo
         .ok_or_else(invalid)?;
     Ok(ProviderStatusReport {
         status: ProviderAuthState::Authenticated,
-        account: Some(AccountInfo {
-            login: Some(login.into()),
-            host: Some(host.into()),
-            auth_method: Some(
-                if env {
-                    "Environment token"
-                } else {
-                    "GitHub CLI"
-                }
-                .into(),
-            ),
-            ..Default::default()
-        }),
+        account: Some(
+            AccountInfo {
+                credential_type: match source {
+                    None => CredentialType::Unknown,
+                    Some(_) if env => CredentialType::EnvironmentToken,
+                    Some(_) => CredentialType::StoredToken,
+                },
+                host: Some(host.into()),
+                auth_method: Some(
+                    if env {
+                        "Environment token"
+                    } else {
+                        "GitHub CLI"
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            }
+            .with_identity(AccountIdentity::Login(login.into())),
+        ),
         ..signed_out()
     })
 }
@@ -172,11 +188,16 @@ async fn status(
     if let Some(host) = host {
         cmd.args(["--hostname", host]);
     }
-    let out = timeout(limit, cmd.output())
+    let child = cmd
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| super::launch_failed("gh", e))?;
+    let out = timeout(limit, child.wait_with_output())
         .await
         .map_err(|_| AuthError::Timeout("GitHub status check".into()))??;
     if !out.status.success() {
         return Err(failed(
+            FailureReason::CommandFailed,
             "GitHub CLI status failed. Check configuration and support for --active, --json and --no-refresh.",
         ));
     }
@@ -192,6 +213,7 @@ async fn challenge(lines: &mut Output, selected: Option<&str>) -> Result<(String
         let text = strip_ansi(&line);
         if text.contains("environment variable is being used for authentication") {
             return Err(failed(
+                FailureReason::CredentialConflict,
                 "An environment token controls GitHub CLI. Unset it before signing in.",
             ));
         }
@@ -208,7 +230,12 @@ async fn challenge(lines: &mut Output, selected: Option<&str>) -> Result<(String
                 .strip_prefix("https://")
                 .and_then(|s| s.strip_suffix("/login/device"))
                 .filter(|s| valid_host(s) && selected.is_none_or(|h| h.eq_ignore_ascii_case(s)))
-                .ok_or_else(|| failed("Unexpected GitHub device verification address."))?;
+                .ok_or_else(|| {
+                    failed(
+                        FailureReason::InvalidResponse,
+                        "Unexpected GitHub device verification address.",
+                    )
+                })?;
             page = Some((value.to_owned(), host.to_owned()));
         }
         if let (Some(code), Some((url, host))) = (&code, &page) {
@@ -216,6 +243,7 @@ async fn challenge(lines: &mut Output, selected: Option<&str>) -> Result<(String
         }
     }
     Err(failed(
+        FailureReason::AuthorizationFailed,
         "GitHub CLI exited before device authorization. Check connectivity and host support.",
     ))
 }
@@ -248,7 +276,7 @@ impl ProviderAdapter for GhProvider {
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         process::configure_process_group(&mut cmd);
-        let mut child = cmd.spawn()?;
+        let mut child = cmd.spawn().map_err(|e| super::launch_failed("gh", e))?;
         let mut lines = BufReader::new(take_pipe(child.stderr.take(), "gh stderr")?).lines();
         let result = timeout(limit, challenge(&mut lines, selected_host().as_deref()))
             .await
@@ -299,14 +327,29 @@ impl ActiveLogin for DeviceLogin {
     ) -> Result<AccountInfo> {
         let result = {
             let complete = async {
-                while self.lines.next_line().await?.is_some() {}
+                let mut failure = None;
+                while let Some(line) = self.lines.next_line().await? {
+                    if let Some(error) = super::authorization_error("gh", &line) {
+                        failure = Some(error);
+                    }
+                }
                 if !self.child.wait().await?.success() {
-                    return Err(failed("GitHub device authorization failed or expired."));
+                    return Err(failure.unwrap_or_else(|| {
+                        failed(
+                            FailureReason::AuthorizationFailed,
+                            "GitHub device authorization failed.",
+                        )
+                    }));
                 }
                 status(&self.ctx, Some(&self.host), Duration::from_secs(15))
                     .await?
                     .account
-                    .ok_or_else(|| failed("GitHub sign-in could not be verified."))
+                    .ok_or_else(|| {
+                        failed(
+                            FailureReason::VerificationFailed,
+                            "GitHub sign-in could not be verified.",
+                        )
+                    })
             };
             super::finish_login(commands, complete, "Enter the code on GitHub, then wait.").await
         };

@@ -1,8 +1,8 @@
 use super::{ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext};
 use crate::{
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, ExpectedInput, ExpectedInputKind,
+        AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput, ExpectedInputKind,
         ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
     },
 };
@@ -12,8 +12,9 @@ use tokio::{process::Command, sync::mpsc};
 
 pub struct RemarkableProvider;
 
-fn failed(message: &str) -> AuthError {
+fn failed(reason: FailureReason, message: &str) -> AuthError {
     AuthError::ProviderFailed {
+        reason,
         provider: "remarkable".into(),
         message: message.into(),
     }
@@ -31,14 +32,21 @@ async fn auth(ctx: &ProviderContext, args: &[&str], limit: Duration) -> Result<b
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let status = tokio::time::timeout(limit, cmd.status())
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| super::launch_failed("remarkable", e))?;
+    let status = tokio::time::timeout(limit, child.wait())
         .await
         .map_err(|_| AuthError::Timeout("reMarkable Cloud did not respond".into()))??;
     match status.code() {
         Some(0) => Ok(true),
         Some(4) => Ok(false),
-        Some(5) => Err(failed("Cannot reach reMarkable Cloud. Retry later.")),
+        Some(5) => Err(failed(
+            FailureReason::Unreachable,
+            "Cannot reach reMarkable Cloud. Retry later.",
+        )),
         _ => Err(failed(
+            FailureReason::CommandFailed,
             "Native reMarkable authentication failed. Check configuration and connectivity.",
         )),
     }
@@ -47,6 +55,7 @@ async fn auth(ctx: &ProviderContext, args: &[&str], limit: Duration) -> Result<b
 fn account() -> AccountInfo {
     AccountInfo {
         auth_method: Some("Device pairing".into()),
+        credential_type: CredentialType::DevicePairing,
         ..Default::default()
     }
 }
@@ -139,11 +148,13 @@ impl ActiveLogin for Pairing {
         let exchange = async {
             if !auth(&self.ctx, &["pair", &code], Duration::from_secs(30)).await? {
                 return Err(failed(
+                    FailureReason::CredentialsRejected,
                     "Pairing rejected. Check status before requesting a new code.",
                 ));
             }
             if !auth(&self.ctx, &["status"], Duration::from_secs(15)).await? {
                 return Err(failed(
+                    FailureReason::VerificationFailed,
                     "Pairing finished but cloud access could not be verified.",
                 ));
             }

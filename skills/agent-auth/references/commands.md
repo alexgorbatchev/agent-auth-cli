@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-15 16:13
+last_modified: 2026-12-15 16:37
 status: current
 ---
 
@@ -98,7 +98,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 Set `dashboard.providers = ["codex", "claude", "gh"]` in TOML to allow those tools. Names accept aliases and duplicates resolve to one card in registry order. An absent default file, omitted list or empty list enables nothing. A missing explicit file, unknown provider or invalid configuration stops startup. Neither `--provider-bin` nor `--home` changes the selection. Disabled providers are never checked, watched or advertised. Machine and hub requests for them return `404 unsupported_provider`, and their sessions return `404 session_not_found`. Local CLI commands ignore this policy.
 
-All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `ProviderStatusReport`, `SessionSnapshot`, and `ErrorDetail`. Errors return a non-2xx status with `{"schema_version":1,"error":{code,message,retryable,hint}}`.
+All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `ProviderStatusReport`, `SessionSnapshot`, and `ErrorDetail`. Errors return a non-2xx status with `{"schema_version":1,"error":{code,message,retryable,hint,reason?}}`. See the [shared account and error fields](providers.md#output-and-error-contracts) for status and session responses.
 
 - `GET /`: the embedded single-file UI. Its Content-Security-Policy allows only inline script and style, same-origin requests, same-origin fonts, and same-origin or data images.
 - `GET /favicon.svg` and `GET /favicon.ico`: embedded dashboard favicons, served without the access cookie and cached (`max-age=86400`).

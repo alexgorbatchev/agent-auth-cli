@@ -6,7 +6,7 @@ pub mod remarkable;
 pub mod twg;
 
 use crate::{
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     process,
     protocol::{
         AccountInfo, AuthChallenge, AuthMethod, AuthMethodChoice, ProviderDescriptor,
@@ -268,6 +268,14 @@ impl ProviderRegistry {
     }
 }
 
+fn launch_failed(provider: &str, error: std::io::Error) -> AuthError {
+    AuthError::ProviderFailed {
+        provider: provider.into(),
+        reason: FailureReason::LaunchFailed,
+        message: format!("Could not launch the CLI. {error}"),
+    }
+}
+
 /// Extract an expected stdio pipe from a spawned child configured with `Stdio::piped()`.
 pub(crate) fn take_pipe<T>(pipe: Option<T>, desc: &str) -> Result<T> {
     match pipe {
@@ -365,29 +373,83 @@ pub(crate) fn extract_json_object(raw: &str) -> Option<&str> {
     None
 }
 
-/// Keep diagnostic text concise and remove obvious token-like values or blank lines.
-pub(crate) fn sanitize_diagnostics(raw: &str) -> String {
-    let cleaned = strip_ansi(raw);
-    let lines: Vec<&str> = cleaned
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let joined = if lines.len() > 6 {
-        lines[lines.len() - 6..].join(" | ")
+// A child can exit before the pipe readers have delivered its final message.
+// A descendant may keep a pipe open, so bound the wait for EOF.
+async fn drain_login_output(rx: &mut mpsc::Receiver<String>, logs: &mut Vec<String>) {
+    let _ = tokio::time::timeout(Duration::from_millis(100), async {
+        while let Some(line) = rx.recv().await {
+            logs.push(line);
+        }
+    })
+    .await;
+}
+
+// Only translate known signals. Native error text may contain the submitted
+// code or callback URL and must not be forwarded to a client.
+fn authorization_error(provider: &str, diagnostic: &str) -> Option<AuthError> {
+    let lower = diagnostic.to_ascii_lowercase();
+    let contains = |signals: &[&str]| signals.iter().any(|signal| lower.contains(signal));
+    let (reason, message) = if contains(&[
+        "access_denied",
+        "access was denied",
+        "authorization denied",
+        "authentication was denied",
+    ]) {
+        (FailureReason::AccessDenied, "Authorization was denied.")
+    } else if contains(&[
+        "expired_token",
+        "device code expired",
+        "device code has expired",
+    ]) {
+        (
+            FailureReason::CodeExpired,
+            "The device code expired. Start a new sign-in.",
+        )
+    } else if contains(&[
+        "invalid authorization code",
+        "device code rejected",
+        "invalid_grant",
+    ]) {
+        (
+            FailureReason::CredentialsRejected,
+            "The provider rejected the sign-in credentials.",
+        )
     } else {
-        lines.join(" | ")
+        return None;
     };
-    if joined.len() > 400 {
-        format!("{}...", &joined[..400])
-    } else {
-        joined
-    }
+    Some(AuthError::ProviderFailed {
+        provider: provider.into(),
+        reason,
+        message: message.into(),
+    })
+}
+
+fn login_failed(provider: &str, diagnostic: &str) -> AuthError {
+    authorization_error(provider, diagnostic).unwrap_or_else(|| AuthError::ProviderFailed {
+        provider: provider.into(),
+        reason: FailureReason::AuthorizationFailed,
+        message: "Authorization failed. Check sign-in status before trying again.".into(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_errors_only_expose_known_causes() {
+        for (signal, reason) in [
+            ("access_denied", "access_denied"),
+            ("expired_token", "code_expired"),
+            ("invalid_grant", "credentials_rejected"),
+            ("unrecognized", "authorization_failed"),
+        ] {
+            let detail = login_failed("test", &format!("{signal} SECRET")).to_detail(None);
+            assert_eq!(detail.reason.as_deref(), Some(reason));
+            assert!(!detail.retryable);
+            assert!(!detail.message.contains("SECRET"));
+        }
+    }
 
     #[test]
     fn extracts_urls_through_ansi_and_punctuation() {

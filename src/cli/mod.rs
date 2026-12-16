@@ -9,7 +9,7 @@ use crate::{
         api::{DashboardStatusReport, DashboardUrlReport, EnrollReport},
         config, hub, machines, probe, runtime,
     },
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     protocol::{
         AuthMethod, AuthMethodChoice, ProviderAuthState, ProviderListReport, ProviderLogoutReport,
         ProviderStatusListReport, ProviderStatusReport, ProviderUsageListReport,
@@ -633,13 +633,14 @@ fn handle_session_terminal_result(
             Ok(0)
         }
         SessionState::Failed => {
-            let detail = snapshot.error.unwrap_or(crate::protocol::ErrorDetail {
-                code: "provider_failed".into(),
-                message: format!("{} authentication failed", snapshot.provider),
-                retryable: true,
-                hint: None,
-            });
-            Err(AuthError::from_detail(detail))
+            Err(snapshot
+                .error
+                .map(AuthError::from_detail)
+                .unwrap_or_else(|| AuthError::ProviderFailed {
+                    provider: snapshot.provider,
+                    reason: FailureReason::AuthorizationFailed,
+                    message: "Authentication failed.".into(),
+                }))
         }
         SessionState::Expired => Err(AuthError::SessionExpired(snapshot.session_id)),
         SessionState::Starting | SessionState::AwaitingInput | SessionState::Exchanging => {

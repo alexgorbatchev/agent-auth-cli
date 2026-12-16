@@ -32,7 +32,7 @@ if args[:2] == ["acp", "--login"]:
             f.write("agy-user@example.com")
         sys.stdout.write("OAuth: authenticated successfully as agy-user@example.com\n")
         sys.exit(0)
-    sys.stderr.write("OAuth token exchange failed\n")
+    sys.stderr.write("OAuth token exchange failed SECRET\n")
     sys.exit(1)
 
 if args == ["acp"]:
@@ -191,6 +191,12 @@ async fn agy_status_aborts_early_without_browser_and_acp_login_accepts_url_and_c
     let done: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(done["status"], "authenticated");
     assert_eq!(done["account"]["email"], "agy-user@example.com");
+    assert_eq!(done["account"]["identity"]["kind"], "email");
+    assert_eq!(
+        done["account"]["identity"]["value"],
+        done["account"]["email"]
+    );
+    assert_eq!(done["account"]["credential_type"], "oauth");
 
     // Now status returns authenticated with usage_buckets
     out.clear();
@@ -257,6 +263,11 @@ async fn agy_status_aborts_early_without_browser_and_acp_login_accepts_url_and_c
     .await
     .unwrap_err();
     assert_eq!(err.code(), "provider_failed");
+    assert_eq!(
+        err.to_detail(None).reason.as_deref(),
+        Some("authorization_failed")
+    );
+    assert!(!err.to_string().contains("SECRET"));
 
     // Start using `antigravity` alias + cancel cleanly (reports canonical provider `agy`)
     out.clear();

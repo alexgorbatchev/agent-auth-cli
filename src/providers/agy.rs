@@ -1,14 +1,14 @@
 use crate::{
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     process,
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, ExpectedInput, ExpectedInputKind,
+        AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput, ExpectedInputKind,
         ProviderAuthState, ProviderStatusReport, ProviderUsageReport, ProviderUsageState,
         SCHEMA_VERSION, UsageBucket,
     },
     providers::{
         ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, extract_https_url,
-        extract_json_object, sanitize_diagnostics, strip_ansi, take_pipe,
+        extract_json_object, strip_ansi, take_pipe,
     },
 };
 use async_trait::async_trait;
@@ -73,14 +73,27 @@ where
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown error");
+            let (reason, message) = if detail.contains("keyring locked") {
+                (
+                    FailureReason::CredentialConflict,
+                    "keyring locked. Unlock it before trying again.".into(),
+                )
+            } else {
+                (
+                    FailureReason::CommandFailed,
+                    format!("agy acp {method} failed"),
+                )
+            };
             return Err(AuthError::ProviderFailed {
+                reason,
                 provider: "agy".into(),
-                message: sanitize_diagnostics(&format!("agy acp {method} failed: {detail}")),
+                message,
             });
         }
         return Ok(message.get("result").cloned().unwrap_or(Value::Null));
     }
     Err(AuthError::ProviderFailed {
+        reason: FailureReason::InvalidResponse,
         provider: "agy".into(),
         message: format!("agy acp exited before answering {method}"),
     })
@@ -107,28 +120,18 @@ impl ActiveLogin for AgyActiveLogin {
         loop {
             tokio::select! {
                 status_res = self.child.wait() => {
-                    while let Ok(line) = self.output_rx.try_recv() {
-                        logs.push(line);
-                    }
+                    super::drain_login_output(&mut self.output_rx, &mut logs).await;
                     let exit = status_res?;
                     let combined = logs.join("\n");
                     if exit.success() {
                         let email = parse_agy_auth_email(&combined);
                         return Ok(AccountInfo {
-                            email,
                             auth_method: Some("google_oauth".into()),
+                            credential_type: CredentialType::Oauth,
                             ..AccountInfo::default()
-                        });
+                        }.with_email(email.as_deref()));
                     }
-                    let diag = sanitize_diagnostics(&combined);
-                    return Err(AuthError::ProviderFailed {
-                        provider: "agy".into(),
-                        message: if diag.is_empty() {
-                            format!("agy acp --login exited with status {exit}")
-                        } else {
-                            diag
-                        },
-                    });
+                    return Err(super::login_failed("agy", &combined));
                 }
                 maybe_line = self.output_rx.recv() => {
                     if let Some(line) = maybe_line {
@@ -177,6 +180,7 @@ impl AgyActiveLogin {
             .stdin
             .as_mut()
             .ok_or_else(|| AuthError::ProviderFailed {
+                reason: FailureReason::AuthorizationFailed,
                 provider: "agy".into(),
                 message: "agy login stdin is no longer open".into(),
             })?;
@@ -230,15 +234,7 @@ impl ProviderAdapter for AgyProvider {
         ctx.apply_env(&mut cmd);
         process::configure_process_group(&mut cmd);
 
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(AuthError::ProviderFailed {
-                    provider: "agy".into(),
-                    message: format!("failed to launch agy status probe: {e}"),
-                });
-            }
-        };
+        let mut child = cmd.spawn().map_err(|e| super::launch_failed("agy", e))?;
         let pid = child.id();
         let stdout = take_pipe(child.stdout.take(), "agy status stdout")?;
         let stderr = take_pipe(child.stderr.take(), "agy status stderr")?;
@@ -333,8 +329,13 @@ impl ProviderAdapter for AgyProvider {
             return Ok(report);
         }
         Err(AuthError::ProviderFailed {
+            reason: if exit.success() {
+                FailureReason::InvalidResponse
+            } else {
+                FailureReason::CommandFailed
+            },
             provider: "agy".into(),
-            message: sanitize_diagnostics(&format!("{combined_out}\n{combined_err}")),
+            message: "Cannot verify account status.".into(),
         })
     }
 
@@ -348,10 +349,7 @@ impl ProviderAdapter for AgyProvider {
             .stderr(Stdio::null());
         ctx.apply_env(&mut cmd);
         process::configure_process_group(&mut cmd);
-        let mut child = cmd.spawn().map_err(|e| AuthError::ProviderFailed {
-            provider: "agy".into(),
-            message: format!("failed to launch agy acp: {e}"),
-        })?;
+        let mut child = cmd.spawn().map_err(|e| super::launch_failed("agy", e))?;
         let pid = child.id();
         let outcome = tokio::time::timeout(timeout, acp_logout(&mut child)).await;
         if let Some(pid) = pid {
@@ -408,15 +406,7 @@ impl ProviderAdapter for AgyProvider {
         ctx.apply_env(&mut cmd);
         process::configure_process_group(&mut cmd);
 
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(AuthError::ProviderFailed {
-                    provider: "agy".into(),
-                    message: format!("failed to launch agy acp --login: {e}"),
-                });
-            }
-        };
+        let mut child = cmd.spawn().map_err(|e| super::launch_failed("agy", e))?;
         let stdin = child.stdin.take();
         let stdout = take_pipe(child.stdout.take(), "agy acp --login stdout")?;
         let stderr = take_pipe(child.stderr.take(), "agy acp --login stderr")?;
@@ -440,20 +430,16 @@ impl ProviderAdapter for AgyProvider {
             }
         });
 
-        let mut seen = Vec::new();
         let auth_url = tokio::time::timeout(start_timeout, async {
             while let Some(line) = rx.recv().await {
                 if let Some(url) = extract_https_url(&line) {
                     return Ok(url);
                 }
-                seen.push(line);
             }
             Err(AuthError::ProviderFailed {
+                reason: FailureReason::AuthorizationFailed,
                 provider: "agy".into(),
-                message: format!(
-                    "agy acp --login exited without printing an auth URL: {}",
-                    sanitize_diagnostics(&seen.join("\n"))
-                ),
+                message: "The CLI exited before returning a sign-in URL.".into(),
             })
         })
         .await;
@@ -573,10 +559,7 @@ pub(crate) fn parse_agy_usage_status(raw: &str) -> Option<ProviderStatusReport> 
         provider: "agy".into(),
         status: ProviderAuthState::Authenticated,
         account: Some(AccountInfo {
-            email: None,
-            plan: None,
-            auth_method: Some("google_oauth".into()),
-            workspace: None,
+            // /usage confirms access but does not report how it was obtained.
             usage_buckets,
             ..AccountInfo::default()
         }),
@@ -593,7 +576,10 @@ mod tests {
         let raw = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"gemini-weekly","remaining_fraction":0.99,"reset_time":"2026-11-28T14:08:15Z"}]}]}}}"#;
         let report = parse_agy_usage_status(raw).unwrap();
         assert_eq!(report.status, ProviderAuthState::Authenticated);
-        let buckets = &report.account.unwrap().usage_buckets;
+        let account = report.account.unwrap();
+        assert_eq!(account.credential_type, CredentialType::Unknown);
+        assert!(account.identity.is_none());
+        let buckets = &account.usage_buckets;
         assert_eq!(buckets.len(), 1);
         assert_eq!(buckets[0].id, "gemini-weekly");
         assert_eq!(buckets[0].remaining_fraction, Some(0.99));

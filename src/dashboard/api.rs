@@ -247,6 +247,7 @@ impl ApiError {
             body: Box::new(ApiErrorBody {
                 schema_version: SCHEMA_VERSION,
                 error: ErrorDetail {
+                    reason: None,
                     code: code.to_owned(),
                     message: message.into(),
                     retryable: false,

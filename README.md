@@ -28,6 +28,14 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - Standard output carries results and standard error carries diagnostics. Set `AGENT=1` (or `true`/`yes`) for compact `key:value` lines, or pass `--json` for versioned JSON envelopes (`schema_version: 1`). Home paths are folded to `~` when printed.
 - Exit codes are `0` for success, `1` for operational or provider failures, `2` for invalid arguments, `3` when `session wait` times out while login is still pending, and `130` for cancellation.
 
+## Reading sign-in results
+
+Use `status` to decide whether a tool is signed in. In JSON, `account.identity` gives the kind and value of the identifier, for example `{"kind":"login","value":"octo"}`. A paired reMarkable reports `authenticated` with a null identity. The device can reach the cloud even though the CLI supplies no account name.
+
+Use `account.credential_type` for automation and `account.auth_method` for display. The session’s `method` describes the sign-in flow. For example, GitHub device authorization can leave a stored token. TWG now reports the selected profile in `account.profile`. Integrations that read it from `account.workspace` should switch to the new field.
+
+For a `provider_failed` error, use `error.reason` and `error.retryable` to decide what to do next. Check status before repeating an operation that could have changed credentials. The [output reference](skills/agent-auth/references/providers.md#output-and-error-contracts) lists the values shared by the CLI, dashboard and hub.
+
 # Installation
 
 Download the prebuilt archive for your platform from the [latest release](https://github.com/alexgorbatchev/agent-auth-cli/releases/latest), replacing `X.X.X` with the version shown on that page.
@@ -88,7 +96,7 @@ agent-auth provider login twg
 agent-auth session wait SESSION_ID
 ```
 
-Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `workspace`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To enable hosted access, add `"twg"` to `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
+Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `profile`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To enable hosted access, add `"twg"` to `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
 
 **Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
 

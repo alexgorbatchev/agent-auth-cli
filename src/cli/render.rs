@@ -136,10 +136,9 @@ pub fn render_provider_status(
                 append_account_kv(&mut buf, acct);
             }
             if let Some(err) = &report.error {
-                buf.push_str(&format!(
-                    "error_code:{}\nerror_message:{}\n",
-                    err.code, err.message
-                ));
+                buf.push_str(&error_fields(err, "\n"));
+                buf.push('\n');
+                buf.push_str(&format!("error_message:{}\n", err.message));
             }
             write_folded(out, &buf, home)
         }
@@ -180,6 +179,8 @@ pub fn render_provider_status_list(
                     item.provider, item.status
                 ));
                 if let Some(acct) = &item.account {
+                    buf.push(' ');
+                    buf.push_str(&normalized_account(acct, " "));
                     if let Some(login) = &acct.login {
                         buf.push_str(&format!(" login:{login}"));
                     }
@@ -197,7 +198,8 @@ pub fn render_provider_status_list(
                     }
                 }
                 if let Some(err) = &item.error {
-                    buf.push_str(&format!(" error_code:{}", err.code));
+                    buf.push(' ');
+                    buf.push_str(&error_fields(err, " "));
                 }
                 buf.push('\n');
             }
@@ -210,13 +212,9 @@ pub fn render_provider_status_list(
                 let account_col = item
                     .account
                     .as_ref()
-                    .and_then(|a| {
-                        a.login
-                            .clone()
-                            .or_else(|| a.email.clone())
-                            .or_else(|| a.auth_method.clone())
-                    })
-                    .unwrap_or_else(|| "-".into());
+                    .and_then(|a| a.identity.as_ref())
+                    .map(|identity| identity.parts().1)
+                    .unwrap_or("-");
                 let details = if let Some(err) = &item.error {
                     err.message.clone()
                 } else if let Some(acct) = &item.account {
@@ -227,7 +225,7 @@ pub fn render_provider_status_list(
                 table.add_row(vec![
                     item.provider.as_str(),
                     item.status.as_str(),
-                    &account_col,
+                    account_col,
                     &details,
                 ]);
             }
@@ -260,10 +258,9 @@ pub fn render_provider_usage(
                 buf.push_str(&format_extra_usage_agent(None, ex));
             }
             if let Some(err) = &report.error {
-                buf.push_str(&format!(
-                    "error_code:{}\nerror_message:{}\n",
-                    err.code, err.message
-                ));
+                buf.push_str(&error_fields(err, "\n"));
+                buf.push('\n');
+                buf.push_str(&format!("error_message:{}\n", err.message));
             }
             write_folded(out, &buf, home)
         }
@@ -328,7 +325,8 @@ pub fn render_provider_usage_list(
                     buf.push_str(&format!(" plan:{plan}"));
                 }
                 if let Some(err) = &item.error {
-                    buf.push_str(&format!(" error_code:{}", err.code));
+                    buf.push(' ');
+                    buf.push_str(&error_fields(err, " "));
                 }
                 buf.push('\n');
                 for b in &item.buckets {
@@ -521,10 +519,9 @@ pub fn render_session_snapshot(
             }
             buf.push_str(&format!("expires_at:{}\n", snap.expires_at));
             if let Some(err) = &snap.error {
-                buf.push_str(&format!(
-                    "error_code:{}\nerror_message:{}\n",
-                    err.code, err.message
-                ));
+                buf.push_str(&error_fields(err, "\n"));
+                buf.push('\n');
+                buf.push_str(&format!("error_message:{}\n", err.message));
             }
             write_folded(out, &buf, home)
         }
@@ -796,6 +793,8 @@ pub fn render_error(
         }
         OutputFormat::Agent => {
             let mut buf = format!("ERR: {} ({})\n", detail.message, detail.code);
+            buf.push_str(&error_fields(detail, "\n"));
+            buf.push('\n');
             if let Some(hint) = &detail.hint {
                 buf.push_str(&format!("hint:{hint}\n"));
             }
@@ -811,7 +810,36 @@ pub fn render_error(
     }
 }
 
+fn error_fields(err: &ErrorDetail, separator: &str) -> String {
+    let mut fields = format!(
+        "error_code:{}{separator}retryable:{}",
+        err.code, err.retryable
+    );
+    if let Some(reason) = &err.reason {
+        fields.push_str(&format!("{separator}error_reason:{reason}"));
+    }
+    fields
+}
+
+fn normalized_account(acct: &AccountInfo, separator: &str) -> String {
+    let mut fields = Vec::new();
+    if let Some(identity) = &acct.identity {
+        let (kind, value) = identity.parts();
+        fields.push(format!("identity_kind:{kind}"));
+        fields.push(format!("identity:{value}"));
+    } else {
+        fields.push("identity_kind:unknown".into());
+    }
+    fields.push(format!("credential_type:{}", acct.credential_type.as_str()));
+    if let Some(profile) = &acct.profile {
+        fields.push(format!("profile:{profile}"));
+    }
+    fields.join(separator)
+}
+
 fn append_account_kv(buf: &mut String, acct: &AccountInfo) {
+    buf.push_str(&normalized_account(acct, "\n"));
+    buf.push('\n');
     if let Some(login) = &acct.login {
         buf.push_str(&format!("login:{login}\n"));
     }
@@ -858,6 +886,9 @@ fn append_account_human(buf: &mut String, acct: &AccountInfo) {
     if let Some(method) = &acct.auth_method {
         buf.push_str(&format!("  Method:    {method}\n"));
     }
+    if let Some(profile) = &acct.profile {
+        buf.push_str(&format!("  Profile:   {profile}\n"));
+    }
     if let Some(ws) = &acct.workspace {
         buf.push_str(&format!("  Workspace: {ws}\n"));
     }
@@ -881,6 +912,14 @@ fn summarize_account_details(acct: &AccountInfo) -> String {
     }
     if let Some(plan) = &acct.plan {
         parts.push(format!("plan={plan}"));
+    }
+    if acct.identity.is_none()
+        && let Some(method) = &acct.auth_method
+    {
+        parts.push(format!("method={method}"));
+    }
+    if let Some(profile) = &acct.profile {
+        parts.push(format!("profile={profile}"));
     }
     if let Some(ws) = &acct.workspace {
         parts.push(format!("workspace={ws}"));
@@ -952,6 +991,7 @@ mod tests {
                         reset_time: None,
                     },
                 ],
+                ..Default::default()
             }),
             error: None,
         };
@@ -976,6 +1016,7 @@ mod tests {
 
         // Cover status list, logout, session snapshot states, empty agent list, and error rendering
         let err_detail = ErrorDetail {
+            reason: None,
             code: "provider_failed".into(),
             message: "boom".into(),
             retryable: true,

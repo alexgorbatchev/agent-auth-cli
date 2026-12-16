@@ -78,7 +78,7 @@ if args[:2] == ["auth", "login"]:
             json.dump({"loggedIn": True, "authMethod": method, "email": email, "subscriptionType": "max"}, f)
         sys.stdout.write("Login successful.\n")
         sys.exit(0)
-    sys.stderr.write("Invalid authorization code.\n")
+    sys.stderr.write("Invalid authorization code. SECRET\n")
     sys.exit(1)
 
 sys.exit(2)
@@ -241,6 +241,12 @@ async fn claude_oauth_suppresses_browser_submits_via_stdin_and_handles_invalid_c
     let done: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(done["status"], "authenticated");
     assert_eq!(done["account"]["email"], "custom@example.com");
+    assert_eq!(done["account"]["identity"]["kind"], "email");
+    assert_eq!(
+        done["account"]["identity"]["value"],
+        done["account"]["email"]
+    );
+    assert_eq!(done["account"]["credential_type"], "oauth");
     assert_eq!(done["account"]["auth_method"], "console");
     assert_eq!(
         fs::read_to_string(home.join(".claude-stdin.log")).unwrap(),
@@ -376,6 +382,11 @@ async fn claude_oauth_suppresses_browser_submits_via_stdin_and_handles_invalid_c
     .await
     .unwrap_err();
     assert_eq!(fail.code(), "provider_failed");
+    assert_eq!(
+        fail.to_detail(None).reason.as_deref(),
+        Some("credentials_rejected")
+    );
+    assert!(!fail.to_string().contains("SECRET"));
 
     // Start with --sso and cancel cleanly
     let mut out3 = Vec::new();

@@ -1,11 +1,11 @@
 //! Atlassian Teamwork Graph CLI. Only the native CLI sees or stores credentials.
 use super::{ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, strip_ansi};
 use crate::{
-    error::{AuthError, Result},
+    error::{AuthError, FailureReason, Result},
     process,
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, ExpectedInput, ExpectedInputKind,
-        ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
+        AccountIdentity, AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput,
+        ExpectedInputKind, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
     },
 };
 use async_trait::async_trait;
@@ -26,8 +26,9 @@ use tokio::{
 
 pub struct TwgProvider;
 
-fn failed(message: &str) -> AuthError {
+fn failed(reason: FailureReason, message: &str) -> AuthError {
     AuthError::ProviderFailed {
+        reason,
         provider: "twg".into(),
         message: message.into(),
     }
@@ -37,20 +38,24 @@ fn setting(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty())
 }
 
+fn environment_token() -> bool {
+    ["TWG_TOKEN", "TWG_OAUTH_ACCESS_TOKEN"]
+        .iter()
+        .any(|k| setting(k).is_some())
+}
+
 fn command(ctx: &ProviderContext, verb: &str) -> Result<Command> {
     // TWG 1.6 routes whoami by site but logout only by profile or default.
     if verb == "logout" && setting("TWG_SITE").is_some() && setting("TWG_PROFILE").is_none() {
         return Err(failed(
+            FailureReason::Configuration,
             "Set TWG_PROFILE before signing out. A site alone cannot select the profile to remove.",
         ));
     }
     // An environment credential can mask the stored profile after login or logout.
-    if verb != "whoami"
-        && ["TWG_TOKEN", "TWG_OAUTH_ACCESS_TOKEN"]
-            .iter()
-            .any(|k| setting(k).is_some())
-    {
+    if verb != "whoami" && environment_token() {
         return Err(failed(
+            FailureReason::CredentialConflict,
             "Unset the Atlassian environment token before changing saved credentials.",
         ));
     }
@@ -71,6 +76,7 @@ fn command(ctx: &ProviderContext, verb: &str) -> Result<Command> {
                     .any(|c| c.is_whitespace() || c.is_control() || "/?#@".contains(c))
             {
                 return Err(failed(
+                    FailureReason::Configuration,
                     "Check TWG_SITE and TWG_PROFILE. Use a site hostname and a saved profile name.",
                 ));
             }
@@ -85,17 +91,27 @@ async fn report(ctx: &ProviderContext, verb: &str, limit: Duration) -> Result<Va
     cmd.args(["--output", "json", "--output-summary", "none"])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let out = timeout(limit, cmd.output())
+    let child = cmd
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| super::launch_failed("twg", e))?;
+    let out = timeout(limit, child.wait_with_output())
         .await
         .map_err(|_| AuthError::Timeout("Atlassian request".into()))??;
     let invalid = || {
-        failed("Cannot verify Atlassian response. Check TWG CLI, connectivity, site and profile.")
+        failed(
+            FailureReason::InvalidResponse,
+            "Cannot verify Atlassian response. Check TWG CLI, connectivity, site and profile.",
+        )
     };
     let json: Value = serde_json::from_slice(&out.stdout).map_err(|_| invalid())?;
     if !out.status.success() || json["ok"] == false {
         return match json["error"]["code"].as_str() {
             Some("AUTH_REQUIRED" | "AUTH_PROFILE_MISSING") if verb == "whoami" => Ok(Value::Null),
-            _ => Err(invalid()),
+            _ => Err(failed(
+                FailureReason::CommandFailed,
+                "Atlassian command failed. Check connectivity, site and profile.",
+            )),
         };
     }
     if json["command"]
@@ -175,7 +191,10 @@ impl Terminal {
             Ok(n) => {
                 text.push_str(&String::from_utf8_lossy(&buf[..n]));
                 if text.len() > 65536 {
-                    return Err(failed("Unexpected volume of Atlassian login output."));
+                    return Err(failed(
+                        FailureReason::InvalidResponse,
+                        "Unexpected volume of Atlassian login output.",
+                    ));
                 }
                 Ok(true)
             }
@@ -193,7 +212,12 @@ impl Terminal {
                         .lines()
                         .find_map(|l| l.trim().strip_prefix(prefix).map(str::trim))
                 };
-                let invalid = || failed("Unexpected Atlassian activation address or device code.");
+                let invalid = || {
+                    failed(
+                        FailureReason::InvalidResponse,
+                        "Unexpected Atlassian activation address or device code.",
+                    )
+                };
                 let code = field("Code:")
                     .filter(|s| super::valid_device_code(s))
                     .ok_or_else(invalid)?;
@@ -220,6 +244,7 @@ impl Terminal {
             }
         }
         Err(failed(
+            FailureReason::AuthorizationFailed,
             "Atlassian did not start device login. Check TWG setup, current sign-in, site and profile.",
         ))
     }
@@ -266,22 +291,30 @@ impl ProviderAdapter for TwgProvider {
                 s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b":-_".contains(&b))
             });
-            if email.is_none() && id.is_none() {
-                return Err(failed("Atlassian did not return an account identity."));
-            }
+            let identity = email
+                .map(|email| AccountIdentity::Email(email.into()))
+                .or_else(|| id.map(|id| AccountIdentity::AccountId(id.into())))
+                .ok_or_else(|| {
+                    failed(
+                        FailureReason::InvalidResponse,
+                        "Atlassian did not return an account identity.",
+                    )
+                })?;
             status.status = ProviderAuthState::Authenticated;
-            status.account = Some(AccountInfo {
-                email: email.map(str::to_owned),
-                login: if email.is_none() {
-                    id.map(str::to_owned)
-                } else {
-                    None
-                },
-                host: setting("TWG_SITE"),
-                workspace: setting("TWG_PROFILE"),
-                auth_method: Some("Atlassian TWG".into()),
-                ..Default::default()
-            });
+            status.account = Some(
+                AccountInfo {
+                    host: setting("TWG_SITE"),
+                    profile: setting("TWG_PROFILE"),
+                    credential_type: if environment_token() {
+                        CredentialType::EnvironmentToken
+                    } else {
+                        CredentialType::StoredToken
+                    },
+                    auth_method: Some("Atlassian TWG".into()),
+                    ..Default::default()
+                }
+                .with_identity(identity),
+            );
         }
         Ok(status)
     }
@@ -293,6 +326,7 @@ impl ProviderAdapter for TwgProvider {
             || !(result["credentialsCleared"] == true || result["nothingToRemove"] == true)
         {
             return Err(failed(
+                FailureReason::CommandFailed,
                 "TWG could not remove the selected Atlassian profile.",
             ));
         }
@@ -308,7 +342,7 @@ impl ProviderAdapter for TwgProvider {
         let mut cmd = command(ctx, "login")?;
         cmd.args(["--oauth", "--output", "text"])
             .env("TWG_PLAIN_TUI", "1");
-        let (term, mut child) = Terminal::spawn(cmd)?;
+        let (term, mut child) = Terminal::spawn(cmd).map_err(|e| super::launch_failed("twg", e))?;
         match timeout(limit, term.challenge()).await.unwrap_or_else(|_| {
             Err(AuthError::Timeout(
                 "Atlassian device authorization. Check TWG setup and consent.".into(),
@@ -341,25 +375,40 @@ impl Login {
         while self.term.read(&mut text).await? {
             let plain = strip_ansi(&text);
             if plain.contains("Select your default site") || plain.contains("Site prefix") {
-                return Err(failed("Set TWG_SITE on this machine and sign in again."));
+                return Err(failed(
+                    FailureReason::Configuration,
+                    "Set TWG_SITE on this machine and sign in again.",
+                ));
             }
             if plain.contains("Authentication was denied") {
-                return Err(failed("Atlassian access was denied."));
+                return Err(failed(
+                    FailureReason::AccessDenied,
+                    "Atlassian access was denied.",
+                ));
             }
             if plain.contains("device code has expired") || plain.contains("Login timed out") {
                 return Err(failed(
+                    FailureReason::CodeExpired,
                     "Atlassian device code expired. Start a new sign-in.",
                 ));
             }
         }
         if !self.child.wait().await?.success() {
-            return Err(failed("Atlassian device authorization failed."));
+            return Err(failed(
+                FailureReason::AuthorizationFailed,
+                "Atlassian device authorization failed.",
+            ));
         }
         TwgProvider
             .status(&self.ctx, Duration::from_secs(15))
             .await?
             .account
-            .ok_or_else(|| failed("Atlassian sign-in could not be verified."))
+            .ok_or_else(|| {
+                failed(
+                    FailureReason::VerificationFailed,
+                    "Atlassian sign-in could not be verified.",
+                )
+            })
     }
 }
 

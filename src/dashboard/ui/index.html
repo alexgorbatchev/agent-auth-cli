@@ -788,13 +788,18 @@ select.btn.menu:disabled { opacity: 1; }
     return h("span", { class: `badge ${cls}` }, h("span", { class: "dot" }), label);
   }
 
+  function accountIdentity(acct) {
+    return acct?.identity?.value || acct?.login || acct?.email;
+  }
+
   function factsFor(id, acct) {
     if (!acct) return null;
     const rows = [
-      ["Account", acct.login || acct.email],
+      ["Account", accountIdentity(acct)],
       ["Host", acct.host],
       ["Plan", acct.plan],
-      [pidOf(id) === "twg" ? "Profile" : "Workspace", acct.workspace],
+      ["Workspace", acct.workspace],
+      ["Profile", acct.profile],
       ["Signed in with", acct.auth_method],
     ].filter(([, v]) => v);
     if (!rows.length) return null;
@@ -895,7 +900,7 @@ select.btn.menu:disabled { opacity: 1; }
     }
 
     if (s.status === "authenticated") {
-      const login = s.account?.login || s.account?.email;
+      const login = accountIdentity(s.account);
       const who = login ? ` as ${login}` : "";
       return h("div", { class: "panel done" },
         h("h3", { text: `Signed in${who}` }),
@@ -1142,7 +1147,7 @@ select.btn.menu:disabled { opacity: 1; }
     const selection = hadFocus === "input" ? [active.selectionStart, active.selectionEnd] : null;
 
     const account = card.check.report?.status === "authenticated" ? card.check.report.account : null;
-    const identity = account?.login || account?.email;
+    const identity = accountIdentity(account);
     const summary = [identity, account?.host].filter(Boolean).join(" · ");
     const facts = factsFor(id, account);
     const ui = uiFor(id);
