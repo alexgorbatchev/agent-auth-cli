@@ -1,5 +1,6 @@
 # The hub owns an isolated Codex instance per fleet approval. Extract only the native binary.
 FROM --platform=$BUILDPLATFORM busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 AS unpack
+RUN mkdir -p /state/private && chmod 0700 /state/private
 ADD --checksum=sha256:d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/LICENSE /licenses/LICENSE
 ADD --checksum=sha256:9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915 https://raw.githubusercontent.com/openai/codex/rust-v0.177.3/NOTICE /licenses/NOTICE
 
@@ -18,6 +19,7 @@ FROM codex-${TARGETARCH} AS native
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
 
 ARG TARGETARCH
+COPY --from=unpack --chown=65532:65532 /state/ /data/
 COPY --from=native --chmod=0755 /codex /usr/local/bin/codex
 COPY --from=native --chmod=0644 /licenses/ /usr/share/licenses/codex/
 COPY --chmod=0755 dist/linux-${TARGETARCH}/agent-auth /usr/local/bin/agent-auth

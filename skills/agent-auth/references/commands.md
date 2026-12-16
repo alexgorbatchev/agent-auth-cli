@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-16 05:03
+last_modified: 2026-12-16 06:01
 status: current
 ---
 
@@ -33,6 +33,16 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth completion script <shell>`: print a completion script for `<shell>` (`bash`, `zsh`, `fish`, or `powershell`).
 - `agent-auth skill`: print the offline Skills CLI install command and canonical skill URL identically in human and agent modes. Accepts no positional arguments or command-specific flags.
 - `agent-auth help [COMMAND...]`: print help for any command path. `--help` and `-h` print help on every command; agent help starts with the skill alert.
+
+## Token commands
+
+Use `agent-auth token --url <url>` with exactly one of `--dashboard-token-file <path>` (path to the server's access file) or `--cookie-stdin` (bool, defaults to `false`, read the authenticated Cookie header value to EOF). The URL is a string required unless `AGENT_AUTH_URL` is set. Use a trusted dashboard or hub page URL with the same restrictions as remote commands. A delegated CLI token has no administration rights.
+
+- `agent-auth token list` returns active tokens and available Codex groups with IDs and machine names.
+- `agent-auth token create <name>` takes a unique string name and required `--output <path>` (new file, mode 0600). Optional `--days <days>` (uint16 1–365, default `30`) limits lifetime. Optional `--group <id>` (string) selects a listed Codex group for receive-only access. Omit it for remote control. Returns id, name, expires_at (Unix seconds) and group, never the secret.
+- `agent-auth token revoke <id>` takes a listed token ID string and returns the revoked ID under `revoked`. It leaves local copies untouched.
+
+Use `--json` for schema_version 1 output. Agent text uses one key per line. Human output uses indented JSON.
 
 ## Remote commands
 
@@ -144,7 +154,7 @@ Dashboard error codes and HTTP statuses: `dashboard_unauthorized` (401), `dashbo
 
 ## Fleet and CLI API
 
-Browser authorization controls token administration on both page listeners. `GET /api/tokens` lists active token metadata and available Codex groups. `POST /api/tokens` takes `{"name":"terminal","days":30,"group":null}` and returns the secret once (201). The lifetime is 1–365 days. Omit the group for remote control, or supply one listed group ID for receive-only access. `POST /api/tokens/{id}/revoke` returns 204. Store the secret privately. The service persists only a digest and metadata.
+Browser authorization controls token administration on both page listeners. `GET /api/tokens` lists active token metadata and available Codex groups. `POST /api/tokens` takes `{"name":"terminal","days":30,"group":null}` and returns the secret once with token metadata (201). The lifetime is 1–365 days. Omit the group for remote control, or supply one listed group ID for receive-only access. `POST /api/tokens/{id}/revoke` returns 204. Store the secret privately. The service persists only a digest and metadata.
 
 Only `/api/cli/` bypasses the proxy identity header. It requires `Authorization: Bearer <CLI token>` even with a cookie or `--auth none`. Forward that prefix to the page listener. Control tokens allow GET of `dashboard` or `hub` under this prefix and POST of `providers/{id}/login`, `sessions/{id}/submit` or `sessions/{id}/cancel` with the normal JSON bodies. Prefix hub actions with `machines/{name}/`. A handoff token allows only `POST /api/cli/codex` with `{}`, returning the selected group and its current access credential. Never record that response. Revoking the token prevents new grants. Current access lasts until expiry.
 

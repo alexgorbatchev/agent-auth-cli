@@ -178,8 +178,8 @@ agent-auth dashboard serve --hub https://hub-connect.example.com --hub-token-fil
 - The container image `ghcr.io/alexgorbatchev/agent-auth` runs the hub as a non-root user and listens on ports 7880 and 7881. By default it reads the machines file from `/config/machines`; passing the machines as `--machine` flags needs no file at all. `agent-auth dashboard probe http://127.0.0.1:7881/health` works as its health check.
 
 ```sh
-docker run -p 7880:7880 -p 7881:7881 ghcr.io/alexgorbatchev/agent-auth:latest \
-  dashboard hub --listen 0.0.0.0:7880 --connect-listen 0.0.0.0:7881 \
+docker run -v agent-auth-state:/data -p 7880:7880 -p 7881:7881 ghcr.io/alexgorbatchev/agent-auth:latest \
+  --runtime-dir /data/private dashboard hub --listen 0.0.0.0:7880 --connect-listen 0.0.0.0:7881 \
   --machine workstation=sha256:<hex> --machine build-server=sha256:<hex> \
   --public-url https://hub.example.com --auth none --trusted-user-header X-Forwarded-User
 ```
@@ -194,11 +194,22 @@ The hub needs Codex on its PATH or via `dashboard hub --provider-bin <path>`. Th
 
 The hub renews access while connected. If disconnected, a machine can use its current access until expiry. Reconnecting resumes renewal while the managed login is intact. Use **Sign in again** on the machine dashboard to replace it independently, or **Sign out** to leave the group. Cancellation preserves the existing login. A new fleet approval never copies an existing local account.
 
-Keep `--runtime-dir` on private persistent storage. The hub stores native credentials and group membership there alongside CLI token hashes. For containers, mount a directory writable by UID 65532 and pass `--runtime-dir /data` before `dashboard hub`. Losing that state requires fresh approvals and CLI tokens.
+Keep `--runtime-dir` on private persistent storage. The hub stores native credentials and group membership there alongside CLI token hashes. For containers, mount a directory writable by UID 65532 and pass `--runtime-dir /data/private` before `dashboard hub`. A fresh Docker volume mounted at `/data` inherits the private directory from the image. Losing that state requires fresh approvals and CLI tokens.
 
 ## Hand off to a terminal
 
 Open **CLI tokens** on the dashboard or hub. Choose a name, lifetime and permission. Save the token when shown in a file readable only by you (mode 0600). The dashboard lists expiry dates and lets you revoke tokens. Anyone with dashboard access can create tokens. Keep the page and its API behind authentication.
+
+Agents can manage the same tokens with dashboard administrator access. For a dashboard with token authentication, set `AGENT_AUTH_URL` to the page base URL and use the server's access file. For a proxy, replace `--dashboard-token-file FILE` with `--cookie-stdin` and pipe the authenticated Cookie header value directly from the session helper. Use only a trusted URL for that session.
+
+```sh
+export AGENT_AUTH_URL=https://hub.example.com
+agent-auth --json token --dashboard-token-file "$HOME/.config/agent-auth/dashboard-token" list
+agent-auth --json token --dashboard-token-file "$HOME/.config/agent-auth/dashboard-token" create terminal --days 7 --output ./terminal.key
+agent-auth --json token --dashboard-token-file "$HOME/.config/agent-auth/dashboard-token" revoke TOKEN_ID
+```
+
+Creation writes only to a new private file. Output contains metadata and never displays the secret. Add `--group GROUP_ID` from the list for receive-only access. Delegated CLI tokens cannot administer other tokens.
 
 ![Create a scoped CLI token](docs/screenshots/tokens-dark.png)
 

@@ -204,6 +204,7 @@ pub(super) async fn create(
         digest: hash_token(&secret),
         group: input.group,
     };
+    let response = json!({"schema_version":1,"token":secret,"id":token.id,"name":token.name,"expires_at":token.expires_at,"group":token.group});
     gate.tokens.update(|items| {
         if items.iter().any(|t| t.name == name) {
             return false;
@@ -214,7 +215,7 @@ pub(super) async fn create(
     Ok((
         StatusCode::CREATED,
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"schema_version":1,"token":secret})),
+        Json(response),
     )
         .into_response())
 }

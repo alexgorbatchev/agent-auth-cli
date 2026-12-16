@@ -3168,3 +3168,83 @@ async fn fleet_approval_handoff_restart_and_local_override() {
     b.stop().await;
     hub.server.stop().await;
 }
+
+#[tokio::test]
+async fn token_administration_requires_dashboard_access_and_never_prints_secrets() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    let server = fx.start(AuthMode::Token).await;
+    let admin = fx.root.join("admin");
+    let key = server.token.as_ref().unwrap();
+    fs::write(&admin, key).unwrap();
+    let output = fx.root.join("terminal");
+    let path = output.to_str().unwrap();
+    let run = async |args: &[&str], input: &str| -> agent_auth_cli::Result<String> {
+        let mut argv = vec!["agent-auth", "token", "--url", &server.base];
+        argv.extend_from_slice(args);
+        let mut out = vec![];
+        cli::execute_with_io(argv, &fx.env(Mode::Agent), &mut input.as_bytes(), &mut out).await?;
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains(key) && !text.contains("aa_"));
+        Ok(text)
+    };
+    let create = [
+        "--dashboard-token-file",
+        admin.to_str().unwrap(),
+        "create",
+        "test",
+        "--output",
+        path,
+        "--days",
+        "2",
+        "--json",
+    ];
+    let result: Value = serde_json::from_str(&run(&create, "").await.unwrap()).unwrap();
+    assert_eq!(result["name"], "test");
+    assert!(result.get("token").is_none());
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let original = fs::read_to_string(path).unwrap();
+    assert!(original.starts_with("aa_"));
+    assert!(run(&create, "").await.is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    assert!(
+        run(&["--dashboard-token-file", path, "list"], "")
+            .await
+            .is_err()
+    );
+    let cookie = format!("agent_auth_dashboard={key}\n");
+    assert!(
+        run(&["--cookie-stdin", "list"], "session=wrong")
+            .await
+            .is_err()
+    );
+    assert!(
+        run(&["--cookie-stdin", "list"], &cookie)
+            .await
+            .unwrap()
+            .contains("test")
+    );
+    let id = result["id"].as_str().unwrap();
+    assert!(
+        run(&["--cookie-stdin", "revoke", id], &cookie)
+            .await
+            .unwrap()
+            .contains(id)
+    );
+    assert!(
+        run(&["--cookie-stdin", "revoke", id], &cookie)
+            .await
+            .is_err()
+    );
+    let list = run(&["--cookie-stdin", "list", "--json"], &cookie)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&list).unwrap()["tokens"],
+        json!([])
+    );
+    server.stop().await;
+}

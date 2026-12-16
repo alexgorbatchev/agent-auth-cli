@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-16 05:03
+last_modified: 2026-12-16 06:01
 status: current
 ---
 
@@ -33,6 +33,15 @@ Use `agent-auth help [COMMAND...]` to query any documented command path. The gen
 - `agent-auth help provider logout`
 - `agent-auth help provider status`
 - `agent-auth help provider usage`
+- `agent-auth help token`
+- `agent-auth help token list`
+- `agent-auth help token create`
+- `agent-auth help token revoke`
+- `agent-auth token help`
+- `agent-auth token help list`
+- `agent-auth token help create`
+- `agent-auth token help revoke`
+- `agent-auth token help help`
 - `agent-auth help remote`
 - `agent-auth help remote cancel`
 - `agent-auth help remote login`

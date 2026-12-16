@@ -267,6 +267,9 @@ pub fn command(mode: Mode) -> Command {
                 ),
         )
         .subcommand(
+            super::token::command(),
+        )
+        .subcommand(
             super::remote::command(),
         )
         .subcommand(

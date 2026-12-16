@@ -1,6 +1,7 @@
 pub mod command;
 mod remote;
 pub mod render;
+mod token;
 
 pub use command::{command, help_options};
 
@@ -157,6 +158,9 @@ async fn execute_inner(
     let registry = ProviderRegistry::new();
 
     match matches.subcommand() {
+        Some(("token", args)) => token::execute(args, environment, format, stdin, output)
+            .await
+            .map(|_| 0),
         Some(("remote", args)) => remote::execute(args, environment, format, stdin, output).await,
         Some(("__noop-opener", sub)) => {
             let extra: Vec<OsString> = sub

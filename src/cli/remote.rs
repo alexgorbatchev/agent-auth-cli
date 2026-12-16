@@ -36,6 +36,7 @@ pub fn command() -> Command {
         .arg(
             Arg::new("url")
                 .long("url")
+                .value_name("url")
                 .env("AGENT_AUTH_URL")
                 .required(true)
                 .help("Dashboard or hub page base URL, without the access link fragment"),
@@ -108,41 +109,46 @@ fn error(msg: &str) -> AuthError {
     AuthError::InvalidInput(msg.into())
 }
 
+pub(super) fn endpoint(args: &ArgMatches) -> Result<(Client, String)> {
+    let url = url::Url::parse(args.get_one::<String>("url").unwrap())
+        .map_err(|_| error("Invalid dashboard URL"))?;
+    let loopback = match url.host() {
+        Some(url::Host::Ipv4(v)) => v.is_loopback(),
+        Some(url::Host::Ipv6(v)) => v.is_loopback(),
+        Some(url::Host::Domain("localhost")) => true,
+        _ => false,
+    };
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.query().is_some()
+    {
+        return Err(error(
+            "Use an HTTPS base URL without credentials, query or fragment. HTTP requires loopback.",
+        ));
+    }
+    let client = Client::builder()
+        .redirect(redirect::Policy::none())
+        .timeout(Duration::from_secs(50))
+        .build()
+        .map_err(|_| error("Cannot initialize the dashboard client"))?;
+    Ok((client, url.as_str().trim_end_matches('/').to_owned()))
+}
+
 impl Remote {
     fn new(args: &ArgMatches) -> Result<Self> {
-        let url = url::Url::parse(args.get_one::<String>("url").unwrap())
-            .map_err(|_| error("Invalid dashboard URL"))?;
-        let loopback = match url.host() {
-            Some(url::Host::Ipv4(v)) => v.is_loopback(),
-            Some(url::Host::Ipv6(v)) => v.is_loopback(),
-            Some(url::Host::Domain("localhost")) => true,
-            _ => false,
-        };
-        if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
-            || url.host().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-            || url.query().is_some()
-        {
-            return Err(error(
-                "Use an HTTPS base URL without credentials, query or fragment. HTTP requires loopback.",
-            ));
-        }
+        let (client, base) = endpoint(args)?;
         let key = std::fs::read_to_string(args.get_one::<PathBuf>("token-file").unwrap())?
             .trim()
             .to_owned();
         if !key.starts_with("aa_") || key.len() != 67 {
             return Err(error("Use a CLI token created in the dashboard"));
         }
-        let client = Client::builder()
-            .redirect(redirect::Policy::none())
-            .timeout(Duration::from_secs(50))
-            .build()
-            .map_err(|_| error("Cannot initialize the dashboard client"))?;
         Ok(Self {
             client,
-            base: format!("{}/api/cli", url.as_str().trim_end_matches('/')),
+            base: format!("{base}/api/cli"),
             key,
         })
     }
