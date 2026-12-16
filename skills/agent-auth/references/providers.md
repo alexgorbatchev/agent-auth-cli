@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-16 05:03
+last_modified: 2026-12-16 05:43
 status: current
 ---
 
@@ -59,9 +59,9 @@ For fleet sign-in, the hub uses a fresh, isolated device login per approval. It 
 
 ## Output and error contracts
 
-Check `status` first. An authenticated account can have a null `identity`, for example after reMarkable pairing or an Antigravity usage probe. When present, `identity.kind` is `email`, `login` or `account_id` and `identity.value` is the identifier. TWG prefers email and falls back to account ID. The previous `email` and `login` fields remain available.
+An authenticated account can have a null `identity`, for example after reMarkable pairing or an Antigravity usage probe. When present, `identity.kind` is `email`, `login` or `account_id` and `identity.value` is the identifier. TWG prefers email and falls back to account ID.
 
-The session `method` identifies the flow. The account’s `credential_type` is `oauth`, `api_key`, `environment_token`, `stored_token`, `device_pairing` or `unknown`. An Antigravity login reports OAuth, while a later usage probe leaves the type unknown. Treat `auth_method` as a display label. Use `host` for the service, `profile` for the requested TWG profile and `workspace` for the organization or workspace. Earlier TWG responses used `workspace` for the profile.
+The session `method` identifies the flow. The account’s `credential_type` is `oauth`, `api_key`, `environment_token`, `stored_token`, `device_pairing` or `unknown`. An Antigravity login reports OAuth, while a later usage probe leaves the type unknown. Treat `auth_method` as a display label. Use `host` for the service, `profile` for the requested TWG profile and `workspace` for the organization or workspace.
 
 For `provider_failed`, read the optional `error.reason` before choosing a recovery step. Older workers may omit it and the new account fields.
 
