@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, and GitHub CLI (gh).
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh) and Atlassian Teamwork Graph CLI (twg).
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-15 15:03
+  last_modified: 2026-12-15 16:13
   status: current
 ---
 
@@ -17,6 +17,8 @@ Set `AGENT=1` for compact `key:value` lines, or add `--json` for versioned JSON 
 Run `agent-auth skill install <dir>` to fetch the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/agent-auth`, and prints `installed: <path>` on success. Run `agent-auth help skill install` for argument help.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Each machine explicitly enables tools for its dashboard and the hub.
+
+For `twg`, check the target machine’s `TWG_SITE` and `TWG_PROFILE`, relay the activation URL and code, then wait. Never request tokens or accept terms for the user. Get explicit approval before sign-out because it removes the profile and all its local tokens.
 
 For `gh`, relay the URL and device code, then wait. Respect the selected machine’s GitHub host and environment token settings. Never request a user token.
 
@@ -34,7 +36,7 @@ For `remarkable`, get explicit consent before replacing credentials. Use a fresh
    ```
 3. Relay `auth_url` (and `user_code` when present) plus `expected_input.prompt` to the user.
 4. Complete the session:
-   - When `expected_input.required` is `false` and the user did not paste a callback URL (e.g., `gh` or `codex` device flow or local callback):
+   - When `expected_input.required` is `false` and the user did not paste a callback URL (e.g., `twg`, `gh` or `codex` device flow or local callback):
      ```sh
      AGENT=1 agent-auth session wait <id> --json
      ```

@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+[ "$NO_BROWSER" = 1 ] && [ -x "$BROWSER" ] && [ -z "${TWG_AGENT_DEFAULTS:-}" ] || exit 1
+echo SECRET >&2
+verb=$1
+shift
+if [ -n "${TWG_SITE:-}" ]; then
+  [ "$1" = --site ] && [ "$2" = "$TWG_SITE" ] || exit 1
+  shift 2
+fi
+if [ -n "${TWG_PROFILE:-}" ]; then
+  [ "$1" = --profile ] && [ "$2" = "$TWG_PROFILE" ] || exit 1
+  shift 2
+fi
+case "$verb $*" in
+  "whoami --output json --output-summary none")
+    if [ -f "$HOME/identity" ]; then
+      /bin/cat "$HOME/identity"
+    elif [ -f "$HOME/offline" ]; then
+      echo '{"ok":false,"error":{"code":"TWG_COMMAND_FAILED","message":"SECRET"}}'
+      exit 1
+    else
+      echo '{"ok":false,"error":{"code":"AUTH_REQUIRED","message":"SECRET"}}'
+      exit 77
+    fi ;;
+  "login --oauth --output text")
+    [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ "$TWG_PLAIN_TUI" = 1 ] || exit 1
+    echo SECRET >/dev/tty
+    url=https://auth.atlassian.com/oauth/activate?user_code=AB12-CD34
+    if [ -f "$HOME/url" ]; then url=$(/bin/cat "$HOME/url"); fi
+    printf '  Visit: \033[32m%s\033[0m\n  Code:  AB12-CD34\n  Open in bro' "$url" >&2
+    /bin/sleep 0.02
+    printf 'wser? [Y/n] ' >/dev/tty
+    read -r choice && [ "$choice" = n ] || exit 1
+    while [ ! -f "$HOME/answer" ]; do /bin/sleep 0.05; done
+    case "$(/bin/cat "$HOME/answer")" in
+      approve) echo '{"command":"user.get","data":{"email":"dana@example.com","accountId":"test:1","token":"SECRET"}}' >"$HOME/identity" ;;
+      deny) echo "Authentication was denied by the user. SECRET"; exit 1 ;;
+      expire) echo "The device code has expired. SECRET"; exit 1 ;;
+      site) printf "Select your default site"; read -r ignored ;;
+      unverified) exit 0 ;;
+      *) exit 1 ;;
+    esac ;;
+  "logout --output json --output-summary none")
+    /bin/rm -f "$HOME/identity"
+    echo '{"command":"logout","success":true,"credentialsCleared":true,"warnings":["SECRET"]}' ;;
+  *) exit 1 ;;
+esac

@@ -122,7 +122,7 @@ pub fn command(mode: Mode) -> Command {
                             Arg::new("provider")
                                 .value_name("name")
                                 .required(true)
-                                .help("Provider ID to sign in (see provider list)"),
+                                .help("Provider ID to sign in (see provider list). For twg, set TWG_SITE and optionally TWG_PROFILE on this machine"),
                         )
                         .arg(
                             Arg::new("method")
@@ -176,7 +176,7 @@ pub fn command(mode: Mode) -> Command {
                             Arg::new("provider")
                                 .value_name("name")
                                 .required(true)
-                                .help("Provider ID to sign out"),
+                                .help("Provider ID to sign out. For twg this removes the selected profile and all its local tokens"),
                         )
                         .arg(provider_bin_arg())
                         .arg(home_arg())

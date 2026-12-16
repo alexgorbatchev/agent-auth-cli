@@ -298,6 +298,7 @@ select.btn.menu:disabled { opacity: 1; }
   .brand .sub { font-size: 12px; }
   .brand .version { display: none; }
   .card-head { gap: 8px; }
+  .account { white-space: normal; overflow-wrap: anywhere; }
   .facts { padding-left: 0; grid-template-columns: 13ch minmax(0, 1fr); }
   .note { margin-left: 0; }
   .code { font-size: 19px; }
@@ -350,6 +351,7 @@ select.btn.menu:disabled { opacity: 1; }
 
   const PROVIDERS = {
     gh: { name: "GitHub CLI", mark: "GH" },
+    twg: { name: "Atlassian TWG", mark: "TW" },
     remarkable: { name: "reMarkable", mark: "rM" },
     codex: { name: "Codex", mark: "Cx" },
     claude: { name: "Claude Code", mark: "Cl" },
@@ -792,7 +794,7 @@ select.btn.menu:disabled { opacity: 1; }
       ["Account", acct.login || acct.email],
       ["Host", acct.host],
       ["Plan", acct.plan],
-      ["Workspace", acct.workspace],
+      [pidOf(id) === "twg" ? "Profile" : "Workspace", acct.workspace],
       ["Signed in with", acct.auth_method],
     ].filter(([, v]) => v);
     if (!rows.length) return null;
@@ -921,6 +923,7 @@ select.btn.menu:disabled { opacity: 1; }
     if (!ui.confirmLogout) return null;
     return h("div", { class: "panel confirm" },
       h("h3", { text: `Sign out of ${displayName(pidOf(id))}?` }),
+      pidOf(id) === "twg" ? h("p", { text: "This removes the selected Atlassian profile and all its local tokens." }) : null,
       h("p", { text: `Agents on ${where(id)} that use it will stop working until someone signs in again.` }),
       h("div", { class: "row" },
         h("button", { class: "btn", type: "button", "data-focus": "confirm", onclick: () => actions.keep(id) }, "Keep signed in"),

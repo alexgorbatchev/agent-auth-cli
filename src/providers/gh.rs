@@ -197,15 +197,7 @@ async fn challenge(lines: &mut Output, selected: Option<&str>) -> Result<(String
         }
         if let Some((_, value)) = text.split_once("one-time code:") {
             let value = value.trim();
-            if value.len() == 9
-                && value.bytes().enumerate().all(|(i, b)| {
-                    if i == 4 {
-                        b == b'-'
-                    } else {
-                        b.is_ascii_uppercase() || b.is_ascii_digit()
-                    }
-                })
-            {
+            if super::valid_device_code(value) {
                 code = Some(value.to_owned());
             }
         }
@@ -226,13 +218,6 @@ async fn challenge(lines: &mut Output, selected: Option<&str>) -> Result<(String
     Err(failed(
         "GitHub CLI exited before device authorization. Check connectivity and host support.",
     ))
-}
-
-async fn stop(child: &mut Child) {
-    if let Some(pid) = child.id() {
-        process::terminate_process_group(pid, Duration::from_millis(150)).await;
-        let _ = child.wait().await;
-    }
 }
 
 #[async_trait]
@@ -271,7 +256,7 @@ impl ProviderAdapter for GhProvider {
         let (code, url, host) = match result {
             Ok(r) => r,
             Err(err) => {
-                stop(&mut child).await;
+                super::stop_login(&mut child).await;
                 return Err(err);
             }
         };
@@ -325,7 +310,7 @@ impl ActiveLogin for DeviceLogin {
             };
             super::finish_login(commands, complete, "Enter the code on GitHub, then wait.").await
         };
-        stop(&mut self.child).await;
+        super::stop_login(&mut self.child).await;
         result
     }
 }

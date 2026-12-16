@@ -1,0 +1,15 @@
+#!/bin/sh
+case "$1" in
+  whoami)
+    if [ -f "$HOME/.twg" ]; then
+      echo '{"command":"user.get","data":{"email":"dana@example.com","accountId":"123:abc"}}'
+    else
+      echo '{"ok":false,"error":{"code":"AUTH_REQUIRED"}}'
+      exit 77
+    fi ;;
+  login)
+    printf '  Visit: https://auth.atlassian.com/oauth/activate?user_code=AB12-CD34\n  Code:  AB12-CD34\n  Open in browser? [Y/n] '
+    read -r choice && [ "$choice" = n ] || exit 1
+    exec sleep 120 ;;
+  *) exit 1 ;;
+esac

@@ -1,4 +1,4 @@
-`agent-auth` brokers non-blocking sign-in for command-line tools (`codex`, `claude`, `agy`, `remarkable` and `gh`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
+`agent-auth` brokers non-blocking sign-in for command-line tools (`codex`, `claude`, `agy`, `remarkable`, `gh` and `twg`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Each machine explicitly enables tools for its dashboard and the hub.
 
@@ -6,8 +6,8 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
-- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across `codex`, `claude`, `agy`, `remarkable` and `gh`.
-- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex` and `gh`), while also supporting interactive OAuth code or callback-URL submission.
+- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across `codex`, `claude`, `agy`, `remarkable`, `gh` and `twg`.
+- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh` and `twg`), while also supporting interactive OAuth code or callback-URL submission.
 - **Live status, usage, and cleanup:** Reports provider login status and normalized rate-limit quotas where supported, auto-expires abandoned sessions after their TTL, and terminates child process groups cleanly on completion or cancellation.
 
 # How It Works
@@ -41,6 +41,7 @@ agent-auth --version
 
 # Setup
 
+- [Atlassian Teamwork Graph CLI](#atlassian-teamwork-graph-cli) (`twg` on `PATH`) for device login, account verification and profile removal.
 - [GitHub CLI](https://cli.github.com/) (`gh` on `PATH`) with support for `auth status --active --json hosts --no-refresh` and device login.
 - reMarkable CLI (`remarkable` on `PATH`) — required for cloud status and device pairing.
 - [Codex CLI](https://developers.openai.com/codex/cli) (`codex` on `PATH`) — required for `codex` provider status, logout, device-code login, and OAuth login.
@@ -75,6 +76,22 @@ Sample Output:
   Expires:   2026-11-21T15:15:00Z
 ```
 
+## Atlassian Teamwork Graph CLI
+
+Use the official [Atlassian Teamwork Graph CLI](https://developer.atlassian.com/cloud/twg-cli/getting-started/installation/) (`twg`, tested against 1.6.0). Complete any first-run terms prompt directly with Atlassian. For a first login, set `TWG_SITE` to the site hostname on the target machine. To select an existing profile, set `TWG_PROFILE` to its name or `default`. Leave it unset when no profile exists.
+
+```sh
+export TWG_SITE=example.atlassian.net
+agent-auth provider status twg
+agent-auth provider login twg
+# After approval, replace SESSION_ID with the ID printed by login.
+agent-auth session wait SESSION_ID
+```
+
+Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `workspace`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To enable hosted access, add `"twg"` to `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
+
+**Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
+
 ## GitHub CLI
 
 Run `agent-auth provider status gh` for the active account. The result includes `account.host`, `account.login` and `account.auth_method` (GitHub CLI or environment token). Status uses `gh auth status --active --json hosts --no-refresh`. No account means signed out. Invalid credentials, connectivity problems and unsupported CLI versions return errors. Set `GH_HOST` on the target machine to select a host explicitly. Otherwise the sole reported host or `github.com` is used for status. Native configuration, including `GH_CONFIG_DIR`, and token environment variables remain in effect.
@@ -100,13 +117,13 @@ Save a selection in `~/.config/agent-auth/config.toml` (or `$XDG_CONFIG_HOME/age
 providers = ["codex", "claude", "gh"]
 ```
 
-Choose any subset of `codex`, `claude`, `agy` (alias `antigravity`), `remarkable` and `gh`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to the selection. Local commands ignore this file.
+Choose any subset of `codex`, `claude`, `agy` (alias `antigravity`), `remarkable`, `gh` and `twg`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to the selection. Local commands ignore this file.
 
 Each installed, enabled provider has a row with status and actions. Select a signed-in provider’s name to [expand account details](docs/screenshots/dashboard-details-dark.png). Sign-ins use the same workers as the local CLI. The dashboard and hub can see and control CLI-started sessions only for enabled providers.
 
-![Dashboard showing all five CLI providers](docs/screenshots/dashboard-dark.png)
+![Dashboard showing all six CLI providers](docs/screenshots/dashboard-dark.png)
 
-![Codex, reMarkable and GitHub CLI sign-ins in progress on the dashboard](docs/screenshots/sign-in-dark.png)
+![Codex, reMarkable, GitHub CLI and Atlassian TWG sign-ins in progress on the dashboard](docs/screenshots/sign-in-dark.png)
 
 <p align="center"><img src="docs/screenshots/dashboard-phone.png" width="320" alt="Dashboard at phone width in the light theme"></p>
 

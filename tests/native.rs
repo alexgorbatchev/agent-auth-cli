@@ -26,6 +26,9 @@ impl Fixture {
         cmd.env("PATH", self.0.path())
             .env("HOME", self.0.path())
             .env("REMARKABLE_CONFIG", self.0.path().join("paired"))
+            .env("TWG_SITE", "example.atlassian.net")
+            .env("TWG_PROFILE", "work")
+            .env("TWG_AGENT_DEFAULTS", "1")
             .args(["--json", "--runtime-dir"])
             .arg(self.0.path().join("rt"));
         cmd
@@ -311,4 +314,114 @@ esac
     assert!(!out.status.success());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("other.example.com"));
     fx.cleanup();
+}
+
+const TWG: &str = include_str!("fixtures/twg");
+
+#[test]
+fn twg_device_login_verifies_selected_account_and_signs_out() {
+    let fx = Fixture::new("twg", TWG);
+    let status = || fx.run(&["provider", "status", "twg"], None);
+    assert_eq!(
+        fx.run(&["provider", "status"], None)["providers"][0]["provider"],
+        "twg"
+    );
+    assert_eq!(status()["status"], "unauthenticated");
+    assert_eq!(
+        fx.run(&["provider", "usage", "twg"], None)["error"]["code"],
+        "unsupported_operation"
+    );
+    fx.controls("twg");
+    let id = fx.login("twg", "15");
+    let snap = fx.run(&["session", "status", &id], None);
+    assert_eq!(snap["user_code"], "AB12-CD34");
+    assert_eq!(
+        snap["auth_url"],
+        "https://auth.atlassian.com/oauth/activate?user_code=AB12-CD34"
+    );
+    assert_eq!(snap["expected_input"]["required"], false);
+    let metadata = fs::read_to_string(fx.0.path().join(format!("rt/{id}.meta.json"))).unwrap();
+    for secret in ["AB12-CD34", "activate", "SECRET"] {
+        assert!(!metadata.contains(secret));
+    }
+    fs::write(fx.0.path().join("answer"), "approve").unwrap();
+    let result = fx.run(&["session", "wait", &id], None);
+    assert_eq!(result["status"], "authenticated", "{result}");
+    let account = &result["account"];
+    assert_eq!(account["email"], "dana@example.com");
+    assert_eq!(account["host"], "example.atlassian.net");
+    assert_eq!(account["workspace"], "work");
+    fx.cleanup();
+    assert_eq!(status()["account"], *account);
+    let ambiguous = fx
+        .cmd()
+        .env_remove("TWG_PROFILE")
+        .args(["provider", "logout", "twg"])
+        .output()
+        .unwrap();
+    assert!(!ambiguous.status.success());
+    assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("TWG_PROFILE"));
+    for verb in ["login", "logout"] {
+        let out = fx
+            .cmd()
+            .env("TWG_TOKEN", "SECRET")
+            .args(["provider", verb, "twg"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("SECRET"));
+    }
+    assert_eq!(status()["status"], "authenticated");
+    assert_eq!(
+        fx.run(&["provider", "logout", "twg"], None)["status"],
+        "logged_out"
+    );
+    assert_eq!(status()["status"], "unauthenticated");
+}
+
+#[test]
+fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
+    let fx = Fixture::new("twg", TWG);
+    for (outcome, detail) in [
+        ("deny", "denied"),
+        ("expire", "expired"),
+        ("unverified", "verified"),
+        ("site", "TWG_SITE"),
+    ] {
+        let id = fx.login("twg", "10");
+        fs::write(fx.0.path().join("answer"), outcome).unwrap();
+        let result = fx.run(&["session", "wait", &id], None);
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(detail),
+            "{result}"
+        );
+        fx.cleanup();
+        fs::remove_file(fx.0.path().join("answer")).unwrap();
+    }
+    for url in [
+        "https://auth.atlassian.com.evil.invalid/oauth/activate",
+        "https://auth.atlassian.com/oauth/activate?user_code=ABCD-4567",
+        "https://auth.atlassian.com/oauth/activate?user_code=AB12-CD34&token=SECRET",
+    ] {
+        fs::write(fx.0.path().join("url"), url).unwrap();
+        assert_eq!(
+            fx.run(&["provider", "login", "twg"], None)["error"]["code"],
+            "provider_failed"
+        );
+        fx.cleanup();
+    }
+    fs::write(fx.0.path().join("offline"), "").unwrap();
+    let status = || fx.run(&["provider", "status", "twg"], None);
+    assert_eq!(status()["error"]["code"], "provider_failed");
+    fs::write(
+        fx.0.path().join("identity"),
+        r#"{"command":"user.get","data":{"accountId":"test:123","name":"SECRET"}}"#,
+    )
+    .unwrap();
+    assert_eq!(status()["account"]["login"], "test:123");
+    fs::remove_file(fx.0.path().join("twg")).unwrap();
+    assert_eq!(status()["error"]["code"], "provider_not_found");
 }

@@ -1,10 +1,26 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-15 14:32
+last_modified: 2026-12-15 16:13
 status: current
 ---
 
 ## Supported providers
+
+### `twg`
+
+Use the official [Atlassian Teamwork Graph CLI](https://developer.atlassian.com/cloud/twg-cli/getting-started/installation/) (`twg`, tested against 1.6.0). Complete any first-run terms prompt directly with Atlassian. For a first login, set `TWG_SITE` to the site hostname on the target machine. To select an existing profile, set `TWG_PROFILE` to its name or `default`. Leave it unset when no profile exists.
+
+```sh
+export TWG_SITE=example.atlassian.net
+agent-auth provider status twg
+agent-auth provider login twg
+# After approval, replace SESSION_ID with the ID printed by login.
+agent-auth session wait SESSION_ID
+```
+
+Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `workspace`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To enable hosted access, add `"twg"` to `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
+
+**Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
 
 ### `gh`
 

@@ -180,6 +180,7 @@ impl Fixture {
             ("codex".to_owned(), self.root.join("missing-codex")),
             ("remarkable".to_owned(), self.root.join("remarkable")),
             ("gh".to_owned(), self.root.join("gh")),
+            ("twg".to_owned(), self.root.join("twg")),
             ("agy".to_owned(), self.root.join("missing-agy")),
         ])
     }
@@ -598,7 +599,7 @@ async fn access_token_exchange_guards_and_error_paths() {
         .iter()
         .map(|c| c["descriptor"]["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["codex", "claude", "agy", "remarkable", "gh"]);
+    assert_eq!(ids, ["codex", "claude", "agy", "remarkable", "gh", "twg"]);
 
     let (status, body) = server.get("/api/unknown").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -612,7 +613,7 @@ async fn access_token_exchange_guards_and_error_paths() {
     let (status, body) = server.post("/api/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(body["schema_version"], SCHEMA_VERSION);
-    assert_eq!(body["providers"].as_array().unwrap().len(), 5);
+    assert_eq!(body["providers"].as_array().unwrap().len(), 6);
     assert!(unavailable_card(&body["providers"][0]), "{body}");
     assert!(unavailable_card(&body["providers"][2]), "{body}");
 
@@ -951,6 +952,10 @@ async fn auth_none_allows_every_request_on_loopback() {
 
 fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .env_remove("TWG_TOKEN")
+        .env_remove("TWG_OAUTH_ACCESS_TOKEN")
+        .env("TWG_SITE", "example.atlassian.net")
+        .env("TWG_PROFILE", "work")
         .env("XDG_CONFIG_HOME", &fx.home)
         .args([
             "--runtime-dir",
@@ -980,6 +985,10 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
         .args([
             "--provider-bin",
             &format!("gh={}", fx.root.join("gh").display()),
+        ])
+        .args([
+            "--provider-bin",
+            &format!("twg={}", fx.root.join("twg").display()),
         ])
         .args(extra)
         .arg("--json")
@@ -1364,11 +1373,13 @@ async fn machine_and_hub_cannot_access_unselected_providers_or_local_workers() {
         let (_, body) = server.post(&format!("{base}/check"), json!({})).await;
         assert_eq!(body["providers"], view["providers"]);
         for verb in ["check", "login", "logout"] {
-            let (status, body) = server
-                .post(&format!("{base}/providers/claude/{verb}"), json!({}))
-                .await;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-            assert_eq!(body["error"]["code"], "unsupported_provider");
+            for name in ["claude", "twg"] {
+                let (status, body) = server
+                    .post(&format!("{base}/providers/{name}/{verb}"), json!({}))
+                    .await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+                assert_eq!(body["error"]["code"], "unsupported_provider");
+            }
         }
         for verb in ["submit", "cancel", "dismiss"] {
             let input = if verb == "submit" {
@@ -1397,6 +1408,89 @@ async fn machine_and_hub_cannot_access_unselected_providers_or_local_workers() {
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].session_id, sid);
     fx.reap_sessions().await;
+}
+
+#[tokio::test]
+async fn twg_hub_uses_only_the_selected_machine_profile() {
+    let fx = Fixture::new();
+    let hub = start_hub(
+        vec![enrolled("build-box", MACHINE_TOKEN)],
+        AuthMode::None,
+        None,
+    )
+    .await;
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o700)
+        .open(fx.root.join("twg"))
+        .unwrap()
+        .write_all(include_bytes!("fixtures/twg"))
+        .unwrap();
+    let token = fx.root.join("connect-token");
+    fs::write(&token, MACHINE_TOKEN).unwrap();
+    let config = fx.root.join("selected.toml");
+    fs::write(&config, "dashboard.providers = ['twg']").unwrap();
+    struct Machine(Child);
+    impl Drop for Machine {
+        fn drop(&mut self) {
+            terminate(&mut self.0);
+        }
+    }
+    let machine = Machine(
+        spawn_serve(
+            &fx,
+            &[
+                "--hub",
+                &hub.connect,
+                "--hub-token-file",
+                token.to_str().unwrap(),
+                "--config",
+                config.to_str().unwrap(),
+            ],
+        )
+        .0,
+    );
+    let online = wait_machine(&hub.server, "build-box", |m| m["state"] == "online").await;
+    assert_eq!(online["providers"].as_array().unwrap().len(), 1);
+    let (status, snap) = hub
+        .server
+        .post("/api/machines/build-box/providers/twg/login", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{snap}");
+    assert_eq!(snap["user_code"], "AB12-CD34");
+    assert_eq!(
+        snap["auth_url"],
+        "https://auth.atlassian.com/oauth/activate?user_code=AB12-CD34"
+    );
+    assert!(!snap.to_string().contains("SECRET"));
+    fs::write(fx.home.join("answer"), "approve").unwrap();
+    let signed_in = wait_machine(&hub.server, "build-box", |m| {
+        provider(m, "twg")["check"]["report"]["account"]["email"] == "dana@example.com"
+    })
+    .await;
+    assert!(!signed_in.to_string().contains("SECRET"));
+    let account = &provider(&signed_in, "twg")["check"]["report"]["account"];
+    assert_eq!(account["host"], "example.atlassian.net");
+    assert_eq!(account["workspace"], "work");
+    assert_eq!(
+        provider(&signed_in, "twg")["descriptor"]["supports_usage"],
+        false
+    );
+    let (status, _) = hub
+        .server
+        .post("/api/machines/build-box/providers/twg/logout", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    wait_machine(&hub.server, "build-box", |m| {
+        provider(m, "twg")["check"]["report"]["status"] == "unauthenticated"
+    })
+    .await;
+    assert!(!fx.home.join("identity").exists());
+
+    fx.reap_sessions().await;
+    drop(machine);
+    hub.server.stop().await;
 }
 
 #[tokio::test]
@@ -1485,7 +1579,7 @@ esac
     let online = wait_machine(&hub.server, "build-box", |m| {
         m["state"] == "online"
             && m["providers"].as_array().is_some_and(|p| {
-                p.len() == 5
+                p.len() == 6
                     && idle_check(provider(m, "claude"))
                     && unavailable_card(provider(m, "codex"))
                     && unavailable_card(provider(m, "agy"))
@@ -1508,7 +1602,7 @@ esac
         .post("/api/machines/build-box/check", json!({}))
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    assert_eq!(body["providers"].as_array().unwrap().len(), 5);
+    assert_eq!(body["providers"].as_array().unwrap().len(), 6);
 
     let (status, snap) = hub
         .server
@@ -1637,7 +1731,7 @@ esac
     fx.reap_sessions().await;
     machine.stop().await;
     let offline = wait_machine(&hub.server, "build-box", |m| m["state"] == "offline").await;
-    assert_eq!(offline["providers"].as_array().unwrap().len(), 5);
+    assert_eq!(offline["providers"].as_array().unwrap().len(), 6);
     assert_eq!(offline["display_name"], "Build worker 東京");
     let (status, body) = hub
         .server

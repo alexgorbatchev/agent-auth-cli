@@ -9,6 +9,8 @@
 # Usage: scripts/screenshots/take.sh [output-dir]   (default: docs/screenshots)
 set -euo pipefail
 export GH_HOST=github.com
+unset TWG_PROFILE TWG_TOKEN TWG_OAUTH_ACCESS_TOKEN TWG_AGENT_DEFAULTS
+export TWG_SITE=example.atlassian.net
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -75,7 +77,7 @@ start_machine() {
   local dir="$work/$name"
   rm -rf "$dir"
   mkdir -p "$dir/home/.codex" "$dir/rt"
-  printf '%s\n' '[dashboard]' 'providers = ["codex", "claude", "agy", "remarkable", "gh"]' >"$dir/config.toml"
+  printf '%s\n' '[dashboard]' 'providers = ["codex", "claude", "agy", "remarkable", "gh", "twg"]' >"$dir/config.toml"
   "$setup" "$dir/home"
   local port
   port="$(free_port)"
@@ -83,6 +85,7 @@ start_machine() {
     --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
     --provider-bin "remarkable=$here/fake-remarkable" \
     --provider-bin "gh=$here/fake-gh" \
+    --provider-bin "twg=$here/fake-twg" \
     --provider-bin "agy=$here/fake-agy" "$@" >"$dir/serve.log" 2>&1 &
   last_pid=$!
   servers+=("$last_pid $dir/rt")
@@ -126,7 +129,7 @@ shot() { ab screenshot --full "$out/$1.png"; echo "wrote $out/$1.png"; }
 
 signed_in_mix() {
   local home="$1"
-  touch "$home/.github"
+  touch "$home/.github" "$home/.twg"
   printf '%s' '{"type":"chatgpt","email":"dana@example.com","planType":"pro","workspaceName":"Acme"}' >"$home/.codex/auth.json"
   printf '%s' '{"loggedIn":true,"authMethod":"claudeai","email":"dana@example.com","subscriptionType":"max","orgName":"Acme"}' >"$home/.claude-auth.json"
 }
@@ -139,12 +142,15 @@ all_signed_in() {
 }
 all_signed_out() { :; }
 
-provider_cards='[...document.querySelectorAll(".card")].length === 5 && !document.querySelector(".badge.busy")'
+provider_cards='[...document.querySelectorAll(".card")].length === 6 && !document.querySelector(".badge.busy")'
 
 start_machine workstation signed_in_mix
 open_page "$dashboard_url" dark 960 720 "$provider_cards"
-ab eval 'if (document.querySelector("#card-gh").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit desktop viewport");'
+ab eval 'if (document.querySelector("#card-twg").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit desktop viewport");'
 shot dashboard-dark
+ab click '#card-twg button[data-focus="logout"]'
+ab wait --fn 'document.querySelector("#card-twg .confirm")?.textContent.includes("all its local tokens")'
+ab click '#card-twg button[data-focus="confirm"]'
 ab click '#card-codex .disclosure'
 ab click '#card-codex .slot-check button'
 ab wait 500
@@ -154,7 +160,7 @@ ab click '#card-codex .disclosure'
 ab wait --fn 'document.querySelector("#card-codex .facts").hidden'
 open_page "$dashboard_url" light 390 844 "$provider_cards"
 shot dashboard-phone
-ab eval 'if (document.documentElement.scrollWidth > innerWidth || document.querySelector("#card-gh").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit phone viewport");'
+ab eval 'if (document.documentElement.scrollWidth > innerWidth || document.querySelector("#card-twg").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit phone viewport");'
 stop_servers
 
 no_providers() { : >"$1/../config.toml"; }
@@ -172,6 +178,8 @@ ab click '#card-remarkable .slot-signin button.primary'
 ab wait --fn '!!document.querySelector("#card-remarkable input[type=password]")'
 ab click '#card-gh .slot-signin button.primary'
 ab wait --fn '!!document.querySelector("#card-gh .code")'
+ab click '#card-twg .slot-signin button.primary'
+ab wait --fn 'document.querySelector("#card-twg .code")?.textContent === "AB12-CD34"'
 ab eval "window.scrollTo(0, 0)"
 ab wait 300
 shot sign-in-dark
@@ -187,7 +195,7 @@ for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac m
   name="${entry%%:*}"
   start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
 done
-hub_cards='[...document.querySelectorAll(".card")].length === 50 && !document.querySelector(".badge.busy")'
+hub_cards='[...document.querySelectorAll(".card")].length === 60 && !document.querySelector(".badge.busy")'
 open_page "$hub_url" dark 960 720 "$hub_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'

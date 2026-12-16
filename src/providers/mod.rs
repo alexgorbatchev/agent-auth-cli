@@ -3,6 +3,7 @@ pub mod claude;
 pub mod codex;
 pub mod gh;
 pub mod remarkable;
+pub mod twg;
 
 use crate::{
     error::{AuthError, Result},
@@ -147,6 +148,24 @@ pub trait ProviderAdapter: Send + Sync {
     ) -> Result<Box<dyn ActiveLogin>>;
 }
 
+async fn stop_login(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        process::terminate_process_group(pid, Duration::from_millis(150)).await;
+        let _ = child.wait().await;
+    }
+}
+
+fn valid_device_code(value: &str) -> bool {
+    value.len() == 9
+        && value.bytes().enumerate().all(|(i, b)| {
+            if i == 4 {
+                b == b'-'
+            } else {
+                b.is_ascii_uppercase() || b.is_ascii_digit()
+            }
+        })
+}
+
 /// Once native authorization is underway, only cancellation is meaningful.
 async fn finish_login(
     mut commands: mpsc::Receiver<LoginCommand>,
@@ -190,6 +209,7 @@ impl ProviderRegistry {
                 Arc::new(agy::AgyProvider),
                 Arc::new(remarkable::RemarkableProvider),
                 Arc::new(gh::GhProvider),
+                Arc::new(twg::TwgProvider),
             ],
         }
     }
@@ -392,7 +412,7 @@ mod tests {
     #[test]
     fn registry_resolves_providers_and_methods() {
         let reg = ProviderRegistry::default();
-        assert_eq!(reg.all().len(), 5);
+        assert_eq!(reg.all().len(), 6);
         assert!(take_pipe::<u8>(None, "stdout").is_err());
         assert!(required_json_str(&serde_json::json!({}), "loginId", "codex").is_err());
         let codex = reg.get("CODEX").unwrap();
