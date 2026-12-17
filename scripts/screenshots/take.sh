@@ -137,6 +137,16 @@ open_page() {
 
 shot() { ab screenshot --full "$out/$1.png"; echo "wrote $out/$1.png"; }
 
+check_provider_icons() {
+  ab eval 'for (const card of document.querySelectorAll(".card")) {
+    const svg = card.querySelector(".mark[aria-hidden=true] > svg");
+    if (!svg?.querySelector("path") || !svg.getBoundingClientRect().width ||
+        svg.querySelector("image, script, foreignObject, [href]")) {
+      throw new Error("Missing or invalid inline icon for " + card.id);
+    }
+  }'
+}
+
 signed_in_mix() {
   local home="$1"
   touch "$home/.github" "$home/.twg"
@@ -181,8 +191,10 @@ all_tools() {
 start_machine workstation all_tools
 all_cards='document.querySelectorAll(".card").length === 13 && !document.querySelector(".badge.busy")'
 open_page "$dashboard_url" dark 960 720 "$all_cards"
+check_provider_icons
 shot providers-dark
 open_page "$dashboard_url" light 390 844 "$all_cards"
+check_provider_icons
 ab eval 'if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
 shot providers-phone
 ab click '#card-vercel .slot-signin button.primary'
