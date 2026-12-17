@@ -10,6 +10,8 @@
 set -euo pipefail
 export GH_HOST=github.com
 unset TWG_PROFILE TWG_TOKEN TWG_OAUTH_ACCESS_TOKEN TWG_AGENT_DEFAULTS
+unset GOOGLE_WORKSPACE_CLI_TOKEN GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE CLOUDSDK_AUTH_ACCESS_TOKEN CLOUDSDK_AUTH_ACCESS_TOKEN_FILE CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE
+unset DOCKER_CONFIG DOCKER_AUTH_CONFIG NPM_TOKEN NODE_AUTH_TOKEN VERCEL_TOKEN AMP_API_KEY FLY_API_TOKEN FLY_ACCESS_TOKEN
 export TWG_SITE=example.atlassian.net
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -79,6 +81,14 @@ start_machine() {
   mkdir -p "$dir/home/.codex" "$dir/rt"
   printf '%s\n' '[dashboard]' 'providers = ["codex", "claude", "agy", "remarkable", "gh", "twg"]' >"$dir/config.toml"
   "$setup" "$dir/home"
+  local tool
+  if [[ "$setup" = all_tools ]]; then
+    for tool in gws gcloud docker npm vercel amp fly; do
+      cp "$repo/tests/fixtures/tools" "$dir/$tool"
+      chmod 700 "$dir/$tool"
+      set -- "$@" --provider-bin "$tool=$dir/$tool"
+    done
+  fi
   local port
   port="$(free_port)"
   AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --config "$dir/config.toml" --listen "127.0.0.1:$port" --home "$dir/home" \
@@ -161,6 +171,27 @@ ab wait --fn 'document.querySelector("#card-codex .facts").hidden'
 open_page "$dashboard_url" light 390 844 "$provider_cards"
 shot dashboard-phone
 ab eval 'if (document.documentElement.scrollWidth > innerWidth || document.querySelector("#card-twg").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit phone viewport");'
+stop_servers
+
+all_tools() {
+  signed_in_mix "$1"
+  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly}
+  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","twg","gws","gcloud","docker","npm","vercel","amp","fly"]' >"$1/../config.toml"
+}
+start_machine workstation all_tools
+all_cards='document.querySelectorAll(".card").length === 13 && !document.querySelector(".badge.busy")'
+open_page "$dashboard_url" dark 960 720 "$all_cards"
+shot providers-dark
+open_page "$dashboard_url" light 390 844 "$all_cards"
+ab eval 'if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
+shot providers-phone
+ab click '#card-vercel .slot-signin button.primary'
+ab wait --fn 'document.querySelector("#card-vercel .code")?.textContent === "ABCD-EFGH"'
+ab click '#card-fly .slot-signin button'
+ab wait --fn 'document.querySelector("#card-fly .panel")?.textContent.includes("WireGuard")'
+ab eval "window.scrollTo(0, 0)"
+ab wait 300
+shot providers-sign-in
 stop_servers
 
 no_providers() { printf '%s\n' '[dashboard]' 'providers = []' >"$1/../config.toml"; }

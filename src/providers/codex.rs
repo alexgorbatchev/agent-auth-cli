@@ -308,7 +308,7 @@ impl CodexActiveLogin {
             .as_deref()
             .unwrap_or("http://127.0.0.1:1455/auth/callback");
         let parsed = validate_codex_callback_url(trimmed, expected_origin)?;
-        replay_local_callback(&parsed).await
+        replay_local_callback(&parsed, "codex").await
     }
 }
 
@@ -780,7 +780,7 @@ pub(crate) fn validate_codex_callback_url(raw: &str, expected_redirect_uri: &str
     Ok(url)
 }
 
-async fn replay_local_callback(url: &Url) -> Result<()> {
+pub(super) async fn replay_local_callback(url: &Url, provider: &str) -> Result<()> {
     let port = url.port_or_known_default().unwrap_or(1455);
     let mut path_and_query = url.path().to_owned();
     if let Some(q) = url.query() {
@@ -795,9 +795,9 @@ async fn replay_local_callback(url: &Url) -> Result<()> {
     .map_err(|_| AuthError::Timeout(format!("timed out connecting to 127.0.0.1:{port}")))?
     .map_err(|e| AuthError::ProviderFailed {
         reason: FailureReason::Unreachable,
-        provider: "codex".into(),
+        provider: provider.into(),
         message: format!(
-            "could not connect to local codex callback listener on 127.0.0.1:{port}: {e}"
+            "could not connect to local {provider} callback listener on 127.0.0.1:{port}: {e}"
         ),
     })?;
 
@@ -819,7 +819,7 @@ async fn replay_local_callback(url: &Url) -> Result<()> {
     } else {
         Err(AuthError::ProviderFailed {
             reason: FailureReason::VerificationFailed,
-            provider: "codex".into(),
+            provider: provider.into(),
             message: "The local listener rejected the callback.".into(),
         })
     }

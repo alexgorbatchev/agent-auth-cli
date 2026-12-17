@@ -415,6 +415,13 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 
   const PROVIDERS = {
     gh: { name: "GitHub CLI", mark: "GH" },
+    gws: { name: "Google Workspace", mark: "GW" },
+    gcloud: { name: "Google Cloud", mark: "GC" },
+    docker: { name: "Docker Hub", mark: "DH" },
+    npm: { name: "npm", mark: "np" },
+    vercel: { name: "Vercel", mark: "Ve" },
+    amp: { name: "Amp", mark: "Am" },
+    fly: { name: "Fly.io", mark: "Fy" },
     twg: { name: "Atlassian TWG", mark: "TW" },
     remarkable: { name: "reMarkable", mark: "rM" },
     codex: { name: "Codex", mark: "Cx" },
@@ -423,7 +430,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   };
   const METHOD_LABELS = { pairing: "Device pairing", device: "Device code", oauth: "Browser sign-in" };
   const INPUT_LABELS = {
-    code: { label: "Copy the whole code the page shows after you approve, and paste it here", placeholder: "Code from the approval page" },
+    code: { label: "Copy the whole code the page shows after you approve, and paste it here", placeholder: "Approval code" },
     code_or_url: { label: "Paste the code, or the full address of the page you end up on", placeholder: "Code or page address" },
     callback_url_optional: { label: "Only if the last page fails to load: paste its full address", placeholder: "Address of the page that failed" },
   };
@@ -1273,6 +1280,9 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       const exp = s.expected_input || { kind: "none", required: false, prompt: "" };
       const steps = [];
       let n = 1;
+      if (pid === "fly") {
+        steps.push(h("p", { text: "Signing in to Fly.io clears saved WireGuard peers and other per-login settings on this machine." }));
+      }
       const href = webUrl(s.auth_url);
       const urlRow = h("div", { class: "row" },
         href

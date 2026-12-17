@@ -189,7 +189,21 @@ fn pairing_requires_explicit_input_and_verifies_cloud_access() {
 
 #[test]
 fn broken_provider_executables_report_the_same_launch_failure() {
-    for tool in ["codex", "claude", "agy", "remarkable", "gh", "twg"] {
+    for tool in [
+        "codex",
+        "claude",
+        "agy",
+        "remarkable",
+        "gh",
+        "twg",
+        "gws",
+        "gcloud",
+        "docker",
+        "npm",
+        "vercel",
+        "amp",
+        "fly",
+    ] {
         let fx = Fixture::new(tool, "#!/missing-interpreter\n");
         let result = fx.run(&["provider", "status", tool], None);
         assert_eq!(
@@ -501,4 +515,256 @@ fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
     );
     fs::remove_file(fx.0.path().join("twg")).unwrap();
     assert_eq!(status()["error"]["code"], "provider_not_found");
+}
+
+const TOOLS: &str = include_str!("fixtures/tools");
+const NEW_TOOLS: [&str; 7] = ["gws", "gcloud", "docker", "npm", "vercel", "amp", "fly"];
+
+#[test]
+fn native_web_logins_verify_the_target_cli_and_keep_codes_private() {
+    for tool in NEW_TOOLS {
+        let fx = Fixture::new(tool, TOOLS);
+        let status = || fx.run(&["provider", "status", tool], None);
+        assert_eq!(status()["status"], "unauthenticated", "{tool}");
+        let id = fx.login(tool, "15");
+        let snapshot = fx.run(&["session", "status", &id], None);
+        let device = matches!(tool, "docker" | "vercel" | "amp");
+        assert_eq!(snapshot["method"], if device { "device" } else { "oauth" });
+        assert_eq!(
+            snapshot["user_code"].as_str(),
+            device.then_some("ABCD-EFGH")
+        );
+        let meta = fs::read_to_string(fx.0.path().join(format!("rt/{id}.meta.json"))).unwrap();
+        assert!(!meta.contains("ABCD-EFGH") && !meta.contains("https://"));
+        let submit =
+            |value: &str| fx.run(&["session", "submit", &id, "--input-stdin"], Some(value));
+        assert_eq!(submit("SECRET\nsecond")["error"]["code"], "invalid_input");
+        let result = if matches!(tool, "gcloud" | "fly") {
+            assert_eq!(snapshot["expected_input"]["required"], true);
+            submit("4/alpha-test")
+        } else {
+            fs::write(fx.0.path().join(format!("approved-{tool}")), "").unwrap();
+            fx.run(&["session", "wait", &id], None)
+        };
+        assert_eq!(result["status"], "authenticated", "{tool} {result}");
+        assert_eq!(result["account"], status()["account"]);
+        fx.cleanup();
+    }
+}
+
+#[test]
+fn workspace_replays_only_this_sessions_callback() {
+    use std::{io::Read, net::TcpListener};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fx = Fixture::new("gws", TOOLS);
+    fs::write(fx.0.path().join("port"), format!("{port}\n")).unwrap();
+    let id = fx.login("gws", "15");
+    let submit = |value: &str| fx.run(&["session", "submit", &id, "--input-stdin"], Some(value));
+    for bad in [
+        "http://attacker.invalid/".into(),
+        format!("http://localhost:{port}/?code=SECRET&state=bad"),
+        format!("http://localhost:{port}/?code=SECRET&code=again&state=TEST"),
+    ] {
+        assert_eq!(submit(&bad)["error"]["code"], "invalid_input")
+    }
+    let done = fx.0.path().join("approved-gws");
+    let handler = std::thread::spawn(move || {
+        listener.set_nonblocking(true).unwrap();
+        for _ in 0..200 {
+            if let Ok((mut conn, _)) = listener.accept() {
+                conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut req = String::new();
+                std::io::BufRead::read_line(
+                    &mut std::io::BufReader::new(Read::by_ref(&mut conn).take(4096)),
+                    &mut req,
+                )
+                .unwrap();
+                assert!(req.starts_with("GET /?code=SECRET&state=TEST "));
+                conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+                fs::write(done, "").unwrap();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("no callback");
+    });
+    assert_eq!(
+        submit(&format!("http://localhost:{port}/?code=SECRET&state=TEST"))["status"],
+        "authenticated"
+    );
+    handler.join().unwrap();
+    fx.cleanup();
+}
+
+#[test]
+fn cli_failures_never_expose_native_diagnostics_or_untrusted_urls() {
+    for tool in NEW_TOOLS {
+        let fx = Fixture::new(tool, TOOLS);
+        fs::write(fx.0.path().join("bad"), "").unwrap();
+        let resp = fx.run(&["provider", "login", tool], None);
+        assert_eq!(
+            resp["error"]["reason"], "authorization_failed",
+            "{tool} {resp}"
+        );
+        assert!(!resp.to_string().contains("example.org"));
+        fs::write(fx.0.path().join("error"), "").unwrap();
+        assert_eq!(
+            fx.run(&["provider", "status", tool], None)["error"]["reason"],
+            "command_failed"
+        );
+        fx.cleanup();
+    }
+    let fx = Fixture::new("amp", TOOLS);
+    fx.controls("amp");
+    let id = fx.login("amp", "10");
+    fs::write(fx.0.path().join("deny"), "").unwrap();
+    assert_eq!(
+        fx.run(&["session", "wait", &id], None)["error"]["reason"],
+        "access_denied"
+    );
+    fx.cleanup();
+}
+
+#[test]
+fn docker_uses_only_helper_list_and_rejects_unsafe_helper_names() {
+    let fx = Fixture::new("docker", TOOLS);
+    let bin = fx.0.path().join("docker-credential-mock");
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+[ "$*" = list ] && [ "$NO_BROWSER" = 1 ] || exit 8
+echo '{"https://index.docker.io/v1/":"dana","other":"SECRET"}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    let dir = fx.0.path().join(".docker");
+    fs::create_dir(&dir).unwrap();
+    let status = || fx.run(&["provider", "status", "docker"], None);
+    fs::write(dir.join("config.json"), r#"{"credsStore":"mock"}"#).unwrap();
+    assert_eq!(status()["account"]["login"], "dana");
+    fs::write(dir.join("config.json"), r#"{"credsStore":"../mock"}"#).unwrap();
+    assert_eq!(status()["error"]["reason"], "configuration");
+}
+
+#[test]
+fn explicit_grants_and_environment_overrides_are_handled_before_login() {
+    let fx = Fixture::new("gws", TOOLS);
+    let login = |scopes: &str| {
+        let out = fx
+            .cmd()
+            .env("AGENT_AUTH_GWS_SCOPES", scopes)
+            .args(["--json", "provider", "login", "gws", "--ttl", "10"])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(if out.status.success() {
+            &out.stdout
+        } else {
+            &out.stderr
+        })
+        .unwrap()
+    };
+    for scopes in [
+        "",
+        "https://example.org/auth/drive",
+        "https://www.googleapis.com/auth/drive, invalid",
+    ] {
+        assert_eq!(login(scopes)["error"]["reason"], "configuration");
+    }
+    let snap = login("https://www.googleapis.com/auth/drive.file");
+    assert_eq!(snap["status"], "awaiting_input", "{snap}");
+    fx.run(
+        &["session", "cancel", snap["session_id"].as_str().unwrap()],
+        None,
+    );
+    fx.cleanup();
+    for (tool, key) in [
+        ("amp", "AMP_API_KEY"),
+        ("gws", "GOOGLE_WORKSPACE_CLI_TOKEN"),
+        ("gcloud", "CLOUDSDK_AUTH_ACCESS_TOKEN"),
+    ] {
+        let fx = Fixture::new(tool, TOOLS);
+        for action in ["login", "status"] {
+            let out = fx
+                .cmd()
+                .env(key, "SECRET")
+                .args(["--json", "provider", action, tool])
+                .output()
+                .unwrap();
+            assert!(!out.status.success());
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("SECRET"));
+            let response: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(
+                response["error"]["reason"], "credential_conflict",
+                "{response}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ambiguous_accounts_and_unverified_sign_ins_do_not_report_success() {
+    for (tool, output, reason) in [
+        (
+            "gcloud",
+            r#"[{"status":"ACTIVE","account":"bad value"}]"#,
+            "invalid_response",
+        ),
+        ("gcloud", "SECRET", "invalid_response"),
+        ("gws", r#"{"auth_method":"oauth2"}"#, "verification_failed"),
+        ("amp", r#"{"accounts":{}}"#, "invalid_response"),
+        ("npm", "two names", "invalid_response"),
+    ] {
+        let fx = Fixture::new(tool, &format!("#!/bin/sh\necho '{output}'\n"));
+        assert_eq!(
+            fx.run(&["provider", "status", tool], None)["error"]["reason"],
+            reason
+        );
+    }
+    let fx = Fixture::new(
+        "amp",
+        r#"#!/bin/sh
+echo '{"accounts":[{"email":"dana@example.com"}]}'
+"#,
+    );
+    assert_eq!(
+        fx.run(&["provider", "status", "amp"], None)["account"]["email"],
+        "dana@example.com"
+    );
+    let fx = Fixture::new(
+        "npm",
+        r#"#!/bin/sh
+case "$1" in
+  login) echo 'https://www.npmjs.com/login/cli/example-id' ;;
+  whoami) echo ENEEDAUTH >&2; exit 1 ;;
+esac
+"#,
+    );
+    let id = fx.login("npm", "10");
+    assert_eq!(
+        fx.run(&["session", "wait", &id], None)["error"]["reason"],
+        "verification_failed"
+    );
+    fx.cleanup();
+}
+
+#[test]
+fn npm_rejects_masked_codes_and_unrelated_destinations() {
+    for next in [
+        "/login/cli/***",
+        "https://example.org/",
+        "/login/cli/test&next=/evil",
+    ] {
+        let fx = Fixture::new(
+            "npm",
+            &format!("#!/bin/sh\necho 'https://www.npmjs.com/login?next={next}'\n"),
+        );
+        assert_eq!(
+            fx.run(&["provider", "login", "npm"], None)["error"]["reason"],
+            "authorization_failed"
+        );
+        fx.cleanup();
+    }
 }

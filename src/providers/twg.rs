@@ -2,7 +2,6 @@
 use super::{ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, strip_ansi};
 use crate::{
     error::{AuthError, FailureReason, Result},
-    process,
     protocol::{
         AccountIdentity, AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput,
         ExpectedInputKind, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
@@ -10,15 +9,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use serde_json::Value;
-use std::{
-    fs::File,
-    io::{self, Read, Write},
-    os::fd::{AsRawFd, FromRawFd},
-    process::Stdio,
-    time::Duration,
-};
+use std::{process::Stdio, time::Duration};
 use tokio::{
-    io::{Interest, unix::AsyncFd},
     process::{Child, Command},
     sync::mpsc,
     time::timeout,
@@ -126,81 +118,9 @@ async fn report(ctx: &ProviderContext, verb: &str, limit: Duration) -> Result<Va
     Ok(json)
 }
 
-// TWG requires an interactive terminal even when the browser prompt is declined.
-// Keep all three streams on a private PTY so no prompt reaches the parent terminal.
-struct Terminal(AsyncFd<File>);
+use super::terminal::Terminal;
 
 impl Terminal {
-    fn spawn(mut cmd: Command) -> io::Result<(Self, Child)> {
-        let (mut master, mut slave) = (-1, -1);
-        // SAFETY: openpty fills both descriptors on success. Optional arguments are null.
-        if unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        } != 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: both fresh descriptors are now exclusively owned by these files.
-        let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
-        // SAFETY: fcntl operates on the live PTY master. Its descriptor must not
-        // survive exec, and AsyncFd needs nonblocking I/O.
-        unsafe {
-            if libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0
-                || libc::fcntl(slave.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0
-                || libc::fcntl(master.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) < 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        // SAFETY: AsyncFd owns this File exclusively until deregistration.
-        let term = Self(unsafe { AsyncFd::register(master) }?);
-        cmd.stdin(slave.try_clone()?)
-            .stdout(slave.try_clone()?)
-            .stderr(slave);
-        process::configure_detached_session(&mut cmd);
-        // SAFETY: after setsid the only operation before exec is the controlling
-        // terminal ioctl on the child's stdin, already redirected to the slave.
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        Ok((term, cmd.spawn()?))
-    }
-
-    async fn read(&self, text: &mut String) -> Result<bool> {
-        let mut buf = [0; 2048];
-        match self
-            .0
-            .async_io(Interest::READABLE, |mut f| f.read(&mut buf))
-            .await
-        {
-            Ok(0) => Ok(false),
-            // Linux returns EIO when the last slave closes. macOS returns EOF.
-            Err(e) if e.raw_os_error() == Some(libc::EIO) => Ok(false),
-            Err(e) => Err(e.into()),
-            Ok(n) => {
-                text.push_str(&String::from_utf8_lossy(&buf[..n]));
-                if text.len() > 65536 {
-                    return Err(failed(
-                        FailureReason::InvalidResponse,
-                        "Unexpected volume of Atlassian login output.",
-                    ));
-                }
-                Ok(true)
-            }
-        }
-    }
-
     async fn challenge(&self) -> Result<AuthChallenge> {
         let mut text = String::new();
         while self.read(&mut text).await? {
@@ -226,9 +146,7 @@ impl Terminal {
                 if url != base && url != format!("{base}?user_code={code}") {
                     return Err(invalid());
                 }
-                self.0
-                    .async_io(Interest::WRITABLE, |mut f| f.write_all(b"n\n"))
-                    .await?;
+                self.send_line("n").await?;
                 return Ok(AuthChallenge {
                     auth_url: url.into(),
                     user_code: Some(code.into()),
@@ -342,7 +260,8 @@ impl ProviderAdapter for TwgProvider {
         let mut cmd = command(ctx, "login")?;
         cmd.args(["--oauth", "--output", "text"])
             .env("TWG_PLAIN_TUI", "1");
-        let (term, mut child) = Terminal::spawn(cmd).map_err(|e| super::launch_failed("twg", e))?;
+        let (term, mut child) =
+            Terminal::spawn(cmd, "twg", true).map_err(|e| super::launch_failed("twg", e))?;
         match timeout(limit, term.challenge()).await.unwrap_or_else(|_| {
             Err(AuthError::Timeout(
                 "Atlassian device authorization. Check TWG setup and consent.".into(),

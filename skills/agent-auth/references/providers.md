@@ -1,10 +1,32 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-16 20:00
+last_modified: 2026-12-17 07:07
 status: current
 ---
 
 ## Supported providers
+
+### Cloud and developer tools
+
+Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. These seven providers support status and sign-in only. Use the native CLI for sign-out.
+
+| Provider | How to finish | What status checks |
+| --- | --- | --- |
+| Google Workspace (`gws`) | Approve access. If the local page fails to load, submit its full callback URL. | `gws auth status` validates the grant. |
+| Google Cloud (`gcloud`) | Submit Google's verification code. | The active CLI account from `gcloud auth list`. Application Default Credentials are separate. |
+| Docker Hub (`docker`) | Enter the device code on Docker Hub and wait. | The username from `docker info` or the configured credential helper's registry list. The Docker engine must be reachable. |
+| npm (`npm`) | Open the web login link and wait. | `npm whoami` against the public npm registry. Private registries are outside this flow. |
+| Vercel (`vercel`) | Check the device code in the browser and wait. | `vercel whoami`. |
+| Amp (`amp`) | Check the device code in the browser and wait. | The selected account in `amp account list --json`. |
+| Fly.io (`fly`) | Submit the one-time code from Fly.io. | `fly auth whoami`. **Signing in clears saved WireGuard peers and other per-login settings.** |
+
+For Google Workspace, configure the OAuth client with `gws auth setup` first. The default request is read-only access to Gmail, Calendar and Drive. Set `AGENT_AUTH_GWS_SCOPES` on the target machine to replace that request with a comma-separated list of Google scope URLs. The native CLI adds its identity scopes. To request the Drive file scope instead of the default service scopes, run
+
+```sh
+AGENT_AUTH_GWS_SCOPES=https://www.googleapis.com/auth/drive.file agent-auth provider login gws
+```
+
+Google Cloud, Docker Hub and Amp report the saved account selection. That does not establish that a remote API still accepts the credential. Check the target account before signing in again. Environment credentials can override saved accounts and block interactive sign-in.
 
 ### `twg`
 
@@ -18,7 +40,7 @@ agent-auth provider login twg
 agent-auth session wait SESSION_ID
 ```
 
-Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `profile`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To use hosted access, ensure `twg` is installed (and listed in `dashboard.providers` if the machine restricts providers) and set the selectors in that machine’s service environment before restarting.
+Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `profile`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To use hosted access, ensure `twg` is installed and listed in `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
 
 **Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
 

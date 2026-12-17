@@ -1,13 +1,13 @@
-`agent-auth` brokers non-blocking sign-in for command-line tools (`codex`, `claude`, `agy`, `remarkable`, `gh` and `twg`). It turns blocking CLI login prompts into a split-phase start-and-complete workflow with uniform output across providers and never launches a local browser automatically.
+`agent-auth` lets agents and developers start a CLI sign-in, hand the approval link to a user and finish later. It returns consistent results across 13 providers and keeps the local browser closed.
 
-Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. By default, dashboards automatically expose all locally installed CLIs; set `dashboard.providers` in config to restrict a machine to specific tools.
+Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Hosted dashboards require a [per-machine provider list](#web-dashboard).
 
 # What It Does
 
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
-- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across `codex`, `claude`, `agy`, `remarkable`, `gh` and `twg`.
-- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh` and `twg`), while also supporting interactive OAuth code or callback-URL submission.
+- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 13 providers.
+- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `twg`, `docker`, `vercel` and `amp`), while also supporting interactive OAuth code or callback-URL submission.
 - **Live status, usage, and cleanup:** Reports provider login status and normalized rate-limit quotas where supported, auto-expires abandoned sessions after their TTL, and terminates child process groups cleanly on completion or cancellation.
 
 # How It Works
@@ -32,7 +32,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 Use `status` to decide whether a tool is signed in. In JSON, `account.identity` gives the kind and value of the identifier, for example `{"kind":"login","value":"octo"}`. A paired reMarkable reports `authenticated` with a null identity. The device can reach the cloud even though the CLI supplies no account name.
 
-Use `account.credential_type` for automation and `account.auth_method` for display. The session’s `method` describes the sign-in flow. For example, GitHub device authorization can leave a stored token. TWG now reports the selected profile in `account.profile`. Integrations that read it from `account.workspace` should switch to the new field.
+Use `account.credential_type` for automation and `account.auth_method` for display. The session’s `method` describes the sign-in flow. For example, GitHub device authorization can leave a stored token. TWG reports the selected profile in `account.profile`. Integrations that read it from `account.workspace` should switch to the new field.
 
 For a `provider_failed` error, use `error.reason` and `error.retryable` to decide what to do next. Check status before repeating an operation that could have changed credentials. The [output reference](skills/agent-auth/references/providers.md#output-and-error-contracts) lists the values shared by the CLI, dashboard and hub.
 
@@ -49,6 +49,7 @@ agent-auth --version
 
 # Setup
 
+- [Google Workspace, Google Cloud, Docker Hub, npm, Vercel, Amp and Fly.io](#cloud-and-developer-tools) use their respective CLI binaries on `PATH`.
 - [Atlassian Teamwork Graph CLI](#atlassian-teamwork-graph-cli) (`twg` on `PATH`) for device login, account verification and profile removal.
 - [GitHub CLI](https://cli.github.com/) (`gh` on `PATH`) with support for `auth status --active --json hosts --no-refresh` and device login.
 - reMarkable CLI (`remarkable` on `PATH`) — required for cloud status and device pairing.
@@ -96,7 +97,7 @@ agent-auth provider login twg
 agent-auth session wait SESSION_ID
 ```
 
-Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `profile`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To use hosted access, ensure `twg` is installed (and listed in `dashboard.providers` if the machine restricts providers) and set the selectors in that machine’s service environment before restarting.
+Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `profile`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To use hosted access, ensure `twg` is installed and listed in `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
 
 **Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
 
@@ -114,9 +115,31 @@ To pair, run `agent-auth provider login remarkable` (method `pairing`), open [th
 
 The native CLI accepts the code only as a process argument, briefly visible to local process inspection. It selects credentials using `REMARKABLE_CONFIG`, its XDG configuration or `~/.rmapi`. The worker verifies cloud access with `remarkable auth status` after pairing. If verification fails, check status before pairing again. Never transfer device tokens between machines. Usage and logout are unsupported.
 
+## Cloud and developer tools
+
+Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. These seven providers support status and sign-in only. Use the native CLI for sign-out.
+
+| Provider | How to finish | What status checks |
+| --- | --- | --- |
+| Google Workspace (`gws`) | Approve access. If the local page fails to load, submit its full callback URL. | `gws auth status` validates the grant. |
+| Google Cloud (`gcloud`) | Submit Google's verification code. | The active CLI account from `gcloud auth list`. Application Default Credentials are separate. |
+| Docker Hub (`docker`) | Enter the device code on Docker Hub and wait. | The username from `docker info` or the configured credential helper's registry list. The Docker engine must be reachable. |
+| npm (`npm`) | Open the web login link and wait. | `npm whoami` against the public npm registry. Private registries are outside this flow. |
+| Vercel (`vercel`) | Check the device code in the browser and wait. | `vercel whoami`. |
+| Amp (`amp`) | Check the device code in the browser and wait. | The selected account in `amp account list --json`. |
+| Fly.io (`fly`) | Submit the one-time code from Fly.io. | `fly auth whoami`. **Signing in clears saved WireGuard peers and other per-login settings.** |
+
+For Google Workspace, configure the OAuth client with `gws auth setup` first. The default request is read-only access to Gmail, Calendar and Drive. Set `AGENT_AUTH_GWS_SCOPES` on the target machine to replace that request with a comma-separated list of Google scope URLs. The native CLI adds its identity scopes. To request the Drive file scope instead of the default service scopes, run
+
+```sh
+AGENT_AUTH_GWS_SCOPES=https://www.googleapis.com/auth/drive.file agent-auth provider login gws
+```
+
+Google Cloud, Docker Hub and Amp report the saved account selection. That does not establish that a remote API still accepts the credential. Check the target account before signing in again. Environment credentials can override saved accounts and block interactive sign-in.
+
 # Web Dashboard
 
-**Upgrading an existing dashboard?** Enable providers on each machine before restarting `agent-auth dashboard serve`. Without a selection the page shows [setup instructions](docs/screenshots/dashboard-empty.png) and exposes no providers, even on loopback.
+A standalone loopback dashboard discovers installed tools automatically. With `--hub`, `--public-url` or a non-loopback listener, set `dashboard.providers` on each machine before starting the dashboard. An explicit list restricts any dashboard to those tools. An empty list disables all providers. A hosted machine without a selection shows [setup instructions](docs/screenshots/dashboard-empty.png). If a proxy forwards to loopback, supply `--public-url` or an explicit list.
 
 Save a selection in `~/.config/agent-auth/config.toml` (or `$XDG_CONFIG_HOME/agent-auth/config.toml` when set to an absolute directory). For example, to share three tools on this machine, use
 
@@ -125,11 +148,13 @@ Save a selection in `~/.config/agent-auth/config.toml` (or `$XDG_CONFIG_HOME/age
 providers = ["codex", "claude", "gh"]
 ```
 
-Choose any subset of `codex`, `claude`, `agy` (alias `antigravity`), `remarkable`, `gh` and `twg`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to the selection. Local commands ignore this file.
+Choose names from `agent-auth provider list`. The alias `antigravity` selects `agy`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to an explicit selection. Local commands ignore this file.
 
 Each installed, enabled provider has a row with status and actions. Select a signed-in provider’s name to [expand account details](docs/screenshots/dashboard-details-dark.png). Sign-ins use the same workers as the local CLI. The dashboard and hub can see and control CLI-started sessions only for enabled providers.
 
-![Dashboard showing all six CLI providers](docs/screenshots/dashboard-dark.png)
+![Dashboard showing all 13 CLI providers](docs/screenshots/providers-dark.png)
+
+See [all providers on a phone](docs/screenshots/providers-phone.png) and [Vercel and Fly.io sign-in](docs/screenshots/providers-sign-in.png).
 
 ![Codex, reMarkable, GitHub CLI and Atlassian TWG sign-ins in progress on the dashboard](docs/screenshots/sign-in-dark.png)
 
@@ -326,7 +351,7 @@ The hub API and the machine connection protocol are documented in [the skill's c
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--config <path>` | | `$XDG_CONFIG_HOME/agent-auth/config.toml` or `~/.config/agent-auth/config.toml` | TOML file listing enabled providers. Defaults to none. |
+| `--config <path>` | | `$XDG_CONFIG_HOME/agent-auth/config.toml` or `~/.config/agent-auth/config.toml` | TOML provider list. Defaults to installed tools on standalone loopback and none when hosted. |
 | `--listen <addr:port>` | | `127.0.0.1:7878` | Socket address to listen on |
 | `--public-url <url>` | | unset | External base URL for printed links and the allowed `Origin` |
 | `--auth <mode>` | | `token` | `token` or `none`; `none` is refused unless `--listen` is loopback |

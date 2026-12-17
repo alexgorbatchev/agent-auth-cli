@@ -3,6 +3,8 @@ pub mod claude;
 pub mod codex;
 pub mod gh;
 pub mod remarkable;
+mod terminal;
+mod tools;
 pub mod twg;
 
 use crate::{
@@ -210,6 +212,13 @@ impl ProviderRegistry {
                 Arc::new(remarkable::RemarkableProvider),
                 Arc::new(gh::GhProvider),
                 Arc::new(twg::TwgProvider),
+                Arc::new(tools::Tool::Gws),
+                Arc::new(tools::Tool::Gcloud),
+                Arc::new(tools::Tool::Docker),
+                Arc::new(tools::Tool::Npm),
+                Arc::new(tools::Tool::Vercel),
+                Arc::new(tools::Tool::Amp),
+                Arc::new(tools::Tool::Fly),
             ],
         }
     }
@@ -474,7 +483,7 @@ mod tests {
     #[test]
     fn registry_resolves_providers_and_methods() {
         let reg = ProviderRegistry::default();
-        assert_eq!(reg.all().len(), 6);
+        assert_eq!(reg.all().len(), 13);
         assert!(take_pipe::<u8>(None, "stdout").is_err());
         assert!(required_json_str(&serde_json::json!({}), "loginId", "codex").is_err());
         let codex = reg.get("CODEX").unwrap();

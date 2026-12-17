@@ -92,7 +92,7 @@ async fn provider_list_and_completion_render_cleanly_in_all_modes() {
         .unwrap();
         let val: serde_json::Value = serde_json::from_slice(&json_out).unwrap();
         assert_eq!(val["schema_version"], SCHEMA_VERSION);
-        assert_eq!(val["providers"].as_array().unwrap().len(), 6);
+        assert_eq!(val["providers"].as_array().unwrap().len(), 13);
         assert_eq!(val["providers"][0]["id"], "codex");
         assert_eq!(val["providers"][0]["default_method"], "device");
         assert_eq!(val["providers"][2]["id"], "agy");

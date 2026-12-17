@@ -960,6 +960,14 @@ async fn auth_none_allows_every_request_on_loopback() {
 
 fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .env_remove("VERCEL_TOKEN")
+        .env_remove("DOCKER_CONFIG")
+        .env_remove("AMP_API_KEY")
+        .env_remove("GOOGLE_WORKSPACE_CLI_TOKEN")
+        .env_remove("GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE")
+        .env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN")
+        .env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE")
+        .env_remove("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE")
         .env_remove("TWG_TOKEN")
         .env_remove("TWG_OAUTH_ACCESS_TOKEN")
         .env("TWG_SITE", "example.atlassian.net")
@@ -998,6 +1006,16 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
             "--provider-bin",
             &format!("twg={}", fx.root.join("twg").display()),
         ])
+        .args(
+            ["gws", "gcloud", "docker", "npm", "vercel", "amp", "fly"]
+                .into_iter()
+                .flat_map(|name| {
+                    [
+                        "--provider-bin".to_string(),
+                        format!("{name}={}", fx.root.join(name).display()),
+                    ]
+                }),
+        )
         .args(extra)
         .arg("--json")
         .stdout(Stdio::piped())
@@ -1027,7 +1045,7 @@ fn terminate(child: &mut Child) -> std::process::ExitStatus {
 }
 
 #[tokio::test]
-async fn dashboard_config_defaults_to_all_providers_and_explicit_files_override() {
+async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
     let fx = Fixture::new();
     let default = fx.home.join("agent-auth/config.toml");
     let explicit = fx.root.join("selected.toml");
@@ -1049,14 +1067,40 @@ async fn dashboard_config_defaults_to_all_providers_and_explicit_files_override(
     };
     assert_eq!(
         read_ids(&[]).await,
-        ["codex", "claude", "agy", "remarkable", "gh", "twg"]
+        [
+            "codex",
+            "claude",
+            "agy",
+            "remarkable",
+            "gh",
+            "twg",
+            "gws",
+            "gcloud",
+            "docker",
+            "npm",
+            "vercel",
+            "amp",
+            "fly"
+        ]
     );
+    let token = fx.root.join("connector");
+    fs::write(&token, MACHINE_TOKEN).unwrap();
+    let hosted = [
+        "--hub",
+        "http://127.0.0.1:1",
+        "--hub-token-file",
+        token.to_str().unwrap(),
+    ];
+    let before = fx.status_calls();
+    assert!(read_ids(&hosted).await.is_empty());
+    assert_eq!(fx.status_calls(), before);
     fs::write(
         &default,
         "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",
     )
     .unwrap();
     assert_eq!(read_ids(&[]).await, ["agy", "gh"]);
+    assert_eq!(read_ids(&hosted).await, ["agy", "gh"]);
     let args = ["--config", explicit.to_str().unwrap()];
     fs::write(&explicit, "[dashboard]\nproviders = ['remarkable']").unwrap();
     assert_eq!(read_ids(&args).await, ["remarkable"]);
@@ -3390,4 +3434,75 @@ async fn fleet_upgrade_permissions_persistence_and_policies() {
     let hub = hub_at(hub._tmp, entries(), AuthMode::None, None).await;
     assert_eq!(hub.server.get("/api/upgrades").await.1, v);
     hub.server.stop().await;
+}
+
+#[tokio::test]
+async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
+    let fx = Fixture::new();
+    let hub = start_hub(vec![enrolled("box", MACHINE_TOKEN)], AuthMode::None, None).await;
+    let tools = ["gws", "gcloud", "docker", "npm", "vercel", "amp", "fly"];
+    for name in tools {
+        OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o700)
+            .open(fx.root.join(name))
+            .unwrap()
+            .write_all(include_bytes!("fixtures/tools"))
+            .unwrap();
+    }
+    let token = fx.root.join("connect-token");
+    fs::write(&token, MACHINE_TOKEN).unwrap();
+    let config = fx.root.join("selected.toml");
+    fs::write(&config, format!("dashboard.providers = {tools:?}")).unwrap();
+    struct Machine(Child);
+    impl Drop for Machine {
+        fn drop(&mut self) {
+            terminate(&mut self.0);
+        }
+    }
+    let machine = Machine(
+        spawn_serve(
+            &fx,
+            &[
+                "--hub",
+                &hub.connect,
+                "--hub-token-file",
+                token.to_str().unwrap(),
+                "--config",
+                config.to_str().unwrap(),
+            ],
+        )
+        .0,
+    );
+    let online = wait_machine(&hub.server, "box", |m| {
+        m["state"] == "online"
+            && m["providers"]
+                .as_array()
+                .is_some_and(|cards| cards.len() == 7 && cards.iter().all(idle_check))
+    })
+    .await;
+    for tool in tools {
+        let card = provider(&online, tool);
+        assert_eq!(card["descriptor"]["supports_usage"], false);
+        assert_eq!(card["descriptor"]["supports_logout"], false);
+        assert_eq!(
+            card["check"]["report"]["status"], "unauthenticated",
+            "{card}"
+        );
+    }
+    let (status, snap) = hub
+        .server
+        .post("/api/machines/box/providers/vercel/login", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{snap}");
+    assert_eq!(snap["user_code"], "ABCD-EFGH");
+    fs::write(fx.home.join("approved-vercel"), "").unwrap();
+    wait_machine(&hub.server, "box", |m| {
+        provider(m, "vercel")["check"]["report"]["account"]["login"] == "dana"
+    })
+    .await;
+    drop(machine);
+    hub.server.stop().await;
+    fx.reap_sessions().await;
 }

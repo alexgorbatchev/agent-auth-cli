@@ -1,0 +1,63 @@
+#!/bin/sh
+set -eu
+[ -n "$BROWSER" ] && [ "$NO_BROWSER" = 1 ] || exit 9
+tool=${0##*/}
+case "$tool" in fake-*) tool=${tool#fake-} ;; esac
+logged="$HOME/approved-$tool"
+if [ -f "$HOME/error" ]; then echo SECRET >&2; exit 2; fi
+case "$tool $*" in
+  "gws auth status")
+    if [ -f "$logged" ]; then echo '{"auth_method":"oauth2","token_valid":true,"user":"dana@example.com","token":"SECRET"}'; else echo '{"auth_method":"none"}'; fi ;;
+  "gcloud auth list --filter=status:ACTIVE --format=json")
+    if [ -f "$logged" ]; then echo '[{"account":"dana@example.com","status":"ACTIVE"}]'; else echo '[]'; fi ;;
+  "docker info")
+    echo 'Server:'
+    if [ -f "$logged" ]; then echo ' Username: dana'; fi ;;
+  "npm whoami --registry=https://registry.npmjs.org/")
+    [ -f "$logged" ] || { echo 'npm error code ENEEDAUTH' >&2; exit 1; }; echo dana ;;
+  "vercel whoami")
+    [ "$CI" = 1 ] || exit 4
+    [ -f "$logged" ] || { echo 'Logged out.' >&2; exit 1; }; echo dana ;;
+  "amp account list --json")
+    if [ -f "$logged" ]; then echo '{"accounts":[{"active":false,"email":"wrong@example.com"},{"active":true,"email":"dana@example.com"}]}'; else echo '{"accounts":[]}'; fi ;;
+  "fly auth whoami")
+    [ -f "$logged" ] || { echo 'No access token available' >&2; exit 1; }; echo dana@example.com ;;
+  *)
+    if [ -f "$HOME/bad" ]; then echo "https://vercel.com.example.org/oauth/device?user_code=ABCD-EFGH"; exit 2; fi
+    case "$tool $*" in
+      "gws auth login --readonly --services gmail,calendar,drive"|"gws auth login --scopes https://www.googleapis.com/auth/drive.file")
+        [ ! -t 0 ] || exit 5
+        port=48010
+        if [ -f "$HOME/port" ]; then read -r port < "$HOME/port"; fi
+        echo "https://accounts.google.com/o/oauth2/auth?response_type=code&state=TEST&redirect_uri=http%3A%2F%2Flocalhost%3A$port" >&2 ;;
+      "gcloud auth login --no-launch-browser")
+        [ -t 0 ] && [ -t 1 ] || exit 6
+        echo 'https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test'
+        printf 'Enter verification code: ' ;;
+      "docker login")
+        [ -t 0 ] || exit 6
+        echo 'Your one-time device confirmation code is: ABCD-EFGH'
+        echo 'Open this URL to authenticate: https://login.docker.com/activate' ;;
+      "npm login --auth-type=web --browser=false --registry=https://registry.npmjs.org/")
+        echo 'Login at:'; echo 'https://www.npmjs.com/login?next=/login/cli/TEST' ;;
+      "vercel login")
+        [ "$CI" = 1 ] || exit 6
+        printf 'Visit https://vercel.com/oauth/device?user_code=ABCD-'
+        /bin/sleep 0.02
+        echo 'EFGH' ;;
+      "amp login --oauth") echo 'https://ampcode.com/auth/cli/device?user_code=ABCD-EFGH' ;;
+      "fly auth login") echo 'Opening https://fly.io/app/auth/cli/TEST ...'; printf 'paste code here if prompted > ' ;;
+      *) exit 3 ;;
+    esac
+    case "$tool" in
+      gcloud|fly)
+        read -r code
+        [ "$code" = '4/alpha-test' ] || exit 7
+        : > "$logged" ;;
+      *)
+        while [ ! -f "$logged" ]; do
+          if [ -f "$HOME/deny" ]; then echo 'access_denied SECRET'; exit 1; fi
+          /bin/sleep 0.05
+        done ;;
+    esac ;;
+esac

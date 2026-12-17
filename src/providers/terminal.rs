@@ -1,0 +1,106 @@
+//! Private terminal for native CLIs that require a TTY or split prompts across streams.
+use crate::{
+    error::{AuthError, FailureReason, Result},
+    process,
+};
+use std::{
+    fs::File,
+    io::{self, Read, Write},
+    os::fd::{AsRawFd, FromRawFd},
+    process::Stdio,
+};
+use tokio::{
+    io::{Interest, unix::AsyncFd},
+    process::{Child, Command},
+};
+
+pub(super) struct Terminal(AsyncFd<File>, &'static str);
+
+impl Terminal {
+    pub(super) fn spawn(
+        mut cmd: Command,
+        provider: &'static str,
+        interactive: bool,
+    ) -> io::Result<(Self, Child)> {
+        let (mut master, mut slave) = (-1, -1);
+        // SAFETY: openpty fills both descriptors on success. Optional arguments are null.
+        if unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: both fresh descriptors are now exclusively owned by these files.
+        let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+        // SAFETY: fcntl operates on the live PTY master. Its descriptor must not
+        // survive exec, and AsyncFd needs nonblocking I/O.
+        unsafe {
+            if libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0
+                || libc::fcntl(slave.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0
+                || libc::fcntl(master.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        // SAFETY: AsyncFd owns this File exclusively until deregistration.
+        let term = Self(unsafe { AsyncFd::register(master) }?, provider);
+        cmd.stdin(if interactive {
+            Stdio::from(slave.try_clone()?)
+        } else {
+            Stdio::null()
+        })
+        .stdout(slave.try_clone()?)
+        .stderr(slave);
+        process::configure_detached_session(&mut cmd);
+        // SAFETY: after setsid the only operation before exec is the controlling
+        // terminal ioctl on the child's stdout, already redirected to the slave.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::ioctl(1, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Ok((term, cmd.spawn()?))
+    }
+
+    pub(super) async fn read(&self, text: &mut String) -> Result<bool> {
+        let mut buf = [0; 2048];
+        match self
+            .0
+            .async_io(Interest::READABLE, |mut f| f.read(&mut buf))
+            .await
+        {
+            Ok(0) => Ok(false),
+            // Linux returns EIO when the last slave closes. macOS returns EOF.
+            Err(e) if e.raw_os_error() == Some(libc::EIO) => Ok(false),
+            Err(e) => Err(e.into()),
+            Ok(n) => {
+                text.push_str(&String::from_utf8_lossy(&buf[..n]));
+                if text.len() > 65536 {
+                    return Err(AuthError::ProviderFailed {
+                        provider: self.1.into(),
+                        reason: FailureReason::InvalidResponse,
+                        message: "Unexpected volume of login output.".into(),
+                    });
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    pub(super) async fn send_line(&self, value: &str) -> Result<()> {
+        let line = format!("{value}\n");
+        self.0
+            .async_io(Interest::WRITABLE, |mut f| f.write_all(line.as_bytes()))
+            .await?;
+        Ok(())
+    }
+}

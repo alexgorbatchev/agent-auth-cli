@@ -433,7 +433,16 @@ async fn execute_inner(
                     leaf.get_one::<PathBuf>("config").map(PathBuf::as_path),
                     home_ref,
                 )?
-                .unwrap_or_else(|| registry.all().iter().map(|a| a.id().to_owned()).collect());
+                .unwrap_or_else(|| {
+                    let hosted = leaf.contains_id("hub")
+                        || leaf.contains_id("public-url")
+                        || !listen.ip().is_loopback();
+                    if hosted {
+                        Vec::new()
+                    } else {
+                        registry.all().iter().map(|a| a.id().to_owned()).collect()
+                    }
+                });
                 let mut provider_bins = BTreeMap::new();
                 for (name, path) in leaf
                     .get_many::<(String, PathBuf)>("provider-bin")
