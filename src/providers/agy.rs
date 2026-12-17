@@ -227,7 +227,7 @@ impl ProviderAdapter for AgyProvider {
         timeout: Duration,
     ) -> Result<ProviderStatusReport> {
         let mut cmd = Command::new(&ctx.binary);
-        cmd.args(["-p", "/usage", "--output-format", "json"])
+        cmd.args(["usage", "--json"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -490,6 +490,7 @@ pub(crate) fn looks_unauthenticated(text: &str) -> bool {
         || lower.contains("not authenticated")
         || lower.contains("not signed in")
         || lower.contains("no stored credentials")
+        || lower.contains("please sign in")
 }
 
 pub(crate) fn parse_agy_auth_email(raw: &str) -> Option<String> {
@@ -559,7 +560,7 @@ pub(crate) fn parse_agy_usage_status(raw: &str) -> Option<ProviderStatusReport> 
         provider: "agy".into(),
         status: ProviderAuthState::Authenticated,
         account: Some(AccountInfo {
-            // /usage confirms access but does not report how it was obtained.
+            // `agy usage` confirms access but does not report how it was obtained.
             usage_buckets,
             ..AccountInfo::default()
         }),
@@ -594,6 +595,9 @@ mod tests {
         ));
         assert!(looks_unauthenticated(
             "not authenticated: no stored credentials found"
+        ));
+        assert!(looks_unauthenticated(
+            "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."
         ));
         assert!(!looks_unauthenticated("{\"status\":\"SUCCESS\"}"));
         assert_eq!(

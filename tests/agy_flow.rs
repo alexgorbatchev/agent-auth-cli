@@ -58,7 +58,7 @@ if args == ["acp"]:
         sys.stdout.flush()
     sys.exit(0)
 
-if len(args) >= 4 and args[0] == "-p" and args[1] == "/usage":
+if args == ["usage", "--json"]:
     if os.path.exists(state):
         payload = {
             "status": "SUCCESS",
@@ -79,11 +79,14 @@ if len(args) >= 4 and args[0] == "-p" and args[1] == "/usage":
         }
         sys.stdout.write(json.dumps(payload) + "\n")
         sys.exit(0)
-    # Simulate real unauthenticated agy: prints auth prompt, tries `open` on PATH, waits 60s!
-    sys.stdout.write("Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth\nWaiting for authentication (timeout 60s)...\n")
-    sys.stdout.flush()
-    subprocess.run(["open", "https://accounts.google.com/o/oauth2/auth"], check=False)
-    time.sleep(60)
+    if os.path.exists(os.path.join(home, ".agy-hang-unauth")):
+        # Simulate an unauthenticated agy that prints a login prompt, tries `open`, and waits 60s.
+        sys.stdout.write("Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth\nWaiting for authentication (timeout 60s)...\n")
+        sys.stdout.flush()
+        subprocess.run(["open", "https://accounts.google.com/o/oauth2/auth"], check=False)
+        time.sleep(60)
+        sys.exit(1)
+    sys.stderr.write("Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n")
     sys.exit(1)
 
 sys.exit(2)
@@ -118,8 +121,7 @@ async fn agy_status_aborts_early_without_browser_and_acp_login_accepts_url_and_c
         worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
     };
 
-    // Unauthenticated status must abort immediately (<< 60s) and never open a real browser
-    let t0 = Instant::now();
+    // Unauthenticated `agy usage --json` stderr message maps to unauthenticated
     let mut out = Vec::new();
     cli::execute(
         [
@@ -138,6 +140,31 @@ async fn agy_status_aborts_early_without_browser_and_acp_login_accepts_url_and_c
     )
     .await
     .unwrap();
+    let st: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(st["status"], "unauthenticated");
+
+    // Unauthenticated status must also abort immediately (<< 60s) and never open a real browser
+    fs::write(home.join(".agy-hang-unauth"), "").unwrap();
+    let t0 = Instant::now();
+    out.clear();
+    cli::execute(
+        [
+            "agent-auth",
+            "provider",
+            "status",
+            "agy",
+            "--provider-bin",
+            bin.to_str().unwrap(),
+            "--home",
+            home.to_str().unwrap(),
+            "--json",
+        ],
+        &env,
+        &mut out,
+    )
+    .await
+    .unwrap();
+    fs::remove_file(home.join(".agy-hang-unauth")).unwrap();
     assert!(
         t0.elapsed().as_secs() < 5,
         "agy unauthenticated status must abort early, took {:?}",
