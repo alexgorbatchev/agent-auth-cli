@@ -1027,7 +1027,7 @@ fn terminate(child: &mut Child) -> std::process::ExitStatus {
 }
 
 #[tokio::test]
-async fn dashboard_config_is_opt_in_and_explicit_files_override_the_default() {
+async fn dashboard_config_defaults_to_all_providers_and_explicit_files_override() {
     let fx = Fixture::new();
     let default = fx.home.join("agent-auth/config.toml");
     let explicit = fx.root.join("selected.toml");
@@ -1047,7 +1047,10 @@ async fn dashboard_config_is_opt_in_and_explicit_files_override_the_default() {
                 .collect::<Vec<_>>()
         }
     };
-    assert!(read_ids(&[]).await.is_empty());
+    assert_eq!(
+        read_ids(&[]).await,
+        ["codex", "claude", "agy", "remarkable", "gh", "twg"]
+    );
     fs::write(
         &default,
         "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",
@@ -1057,12 +1060,13 @@ async fn dashboard_config_is_opt_in_and_explicit_files_override_the_default() {
     let args = ["--config", explicit.to_str().unwrap()];
     fs::write(&explicit, "[dashboard]\nproviders = ['remarkable']").unwrap();
     assert_eq!(read_ids(&args).await, ["remarkable"]);
+    let before_empty = fx.status_calls();
     fs::write(&explicit, "[dashboard]\nproviders = []").unwrap();
     assert!(read_ids(&args).await.is_empty());
-    assert_eq!(fx.status_calls(), 0);
+    assert_eq!(fx.status_calls(), before_empty);
     fs::write(&explicit, "[dashboard]\nproviders = ['claude']").unwrap();
     assert_eq!(read_ids(&args).await, ["claude"]);
-    assert_eq!(fx.status_calls(), 1);
+    assert_eq!(fx.status_calls(), before_empty + 1);
 
     fs::remove_file(&explicit).unwrap();
     for input in [

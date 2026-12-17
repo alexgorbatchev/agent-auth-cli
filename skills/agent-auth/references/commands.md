@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-16 06:51
+last_modified: 2026-12-16 20:00
 status: current
 ---
 
@@ -126,7 +126,7 @@ Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` befor
 
 ## Dashboard API
 
-Set `dashboard.providers = ["codex", "claude", "gh"]` in TOML to allow those tools. Names accept aliases and duplicates resolve to one card in registry order. An absent default file, omitted list or empty list enables nothing. A missing explicit file, unknown provider or invalid configuration stops startup. Neither `--provider-bin` nor `--home` changes the selection. Disabled providers are never checked, watched or advertised. Machine and hub requests for them return `404 unsupported_provider`, and their sessions return `404 session_not_found`. Local CLI commands ignore this policy.
+By default, an absent config file or omitted `dashboard.providers` list enables all supported providers (uninstalled CLIs are skipped and hidden automatically). Set `dashboard.providers = ["codex", "claude", "gh"]` in TOML to restrict a machine to specific tools, or `[]` to disable all. Names accept aliases and duplicates resolve to one card in registry order. A missing explicit file, unknown provider or invalid configuration stops startup. Neither `--provider-bin` nor `--home` changes the selection. Disabled providers are never checked, watched or advertised. Machine and hub requests for them return `404 unsupported_provider`, and their sessions return `404 session_not_found`. Local CLI commands ignore this policy.
 
 All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `ProviderStatusReport`, `SessionSnapshot`, and `ErrorDetail`. Errors return a non-2xx status with `{"schema_version":1,"error":{code,message,retryable,hint,reason?}}`. See the [shared account and error fields](providers.md#output-and-error-contracts) for status and session responses.
 

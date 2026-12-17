@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-16 06:51
+  last_modified: 2026-12-16 20:00
   status: current
 ---
 
@@ -47,8 +47,7 @@ Provider rules:
 
 ## Dashboard and hub
 
-A dashboard exposes only the providers listed in its machine's config (a missing file or empty list
-enables nothing), so ask which tools the user wants shared:
+A dashboard automatically exposes all locally installed CLIs by default. To restrict a machine to a subset, set `providers` in its config file (an empty list disables all):
 
 ```toml
 # ~/.config/agent-auth/config.toml, or --config <path>

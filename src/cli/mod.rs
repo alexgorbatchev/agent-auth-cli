@@ -432,7 +432,8 @@ async fn execute_inner(
                 let providers = config::providers(
                     leaf.get_one::<PathBuf>("config").map(PathBuf::as_path),
                     home_ref,
-                )?;
+                )?
+                .unwrap_or_else(|| registry.all().iter().map(|a| a.id().to_owned()).collect());
                 let mut provider_bins = BTreeMap::new();
                 for (name, path) in leaf
                     .get_many::<(String, PathBuf)>("provider-bin")

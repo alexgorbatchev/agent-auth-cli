@@ -163,7 +163,7 @@ shot dashboard-phone
 ab eval 'if (document.documentElement.scrollWidth > innerWidth || document.querySelector("#card-twg").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit phone viewport");'
 stop_servers
 
-no_providers() { : >"$1/../config.toml"; }
+no_providers() { printf '%s\n' '[dashboard]' 'providers = []' >"$1/../config.toml"; }
 start_machine workstation no_providers
 open_page "$dashboard_url" dark 960 720 '!!document.querySelector(".machine-note") && document.querySelector("#check-all").disabled'
 shot dashboard-empty

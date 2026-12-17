@@ -284,7 +284,7 @@ pub fn command(mode: Mode) -> Command {
                                 .long("config")
                                 .value_name("path")
                                 .value_parser(clap::value_parser!(PathBuf))
-                                .help("Read dashboard.providers from TOML (default: $XDG_CONFIG_HOME/agent-auth/config.toml or ~/.config/agent-auth/config.toml; none enabled without configuration)"),
+                                .help("Read optional dashboard.providers allowlist from TOML (default: $XDG_CONFIG_HOME/agent-auth/config.toml or ~/.config/agent-auth/config.toml; all installed providers enabled when omitted)"),
                         )
                         .arg(
                             Arg::new("listen")
