@@ -349,6 +349,9 @@ dialog p code, .tokens-page p code { padding: 1px 5px; font-size: 11px; border-r
 .tokens-card .token:first-child { border-top: 0; padding-top: 0; }
 .tokens-card .token-empty { color: var(--faint); }
 .tokens-card .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.tokens-example { display: grid; gap: 6px; }
+.tokens-example-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tokens-example-head span { font-size: 12px; color: var(--muted); }
 .tokens-secret { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 14px; display: grid; gap: 10px; }
 .tokens-secret code { background: var(--surface); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
@@ -634,18 +637,33 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         HUB && h("option", { value: "upgrades" }, "Manage fleet upgrades"),
         groups.map(g => h("option", { value: g.id }, "Receive Codex · " + g.machines.join(", "))));
       const note = h("p");
+      const sampleMachine = HUB
+        ? ([...state.machines.values()].find(m => m.state === "online")?.name || state.machines.keys().next().value || "NAME")
+        : null;
+      const tokenCommand = (scope) => {
+        const upgrades = scope === "upgrades";
+        const group = upgrades || scope === "control" ? null : scope;
+        return "agent-auth remote --url " + location.origin + " --token-file ./cli-token " +
+          (upgrades ? "upgrade status" : group ? "receive --follow" : (HUB ? `--machine ${sampleMachine} ` : "") + "status codex");
+      };
+      const exampleCode = h("code", { id: "token-example" });
+      const copyExample = h("button", { class: "btn small", type: "button", onclick: ev => copy(exampleCode.textContent, ev.currentTarget) }, "Copy");
+      const example = h("div", { class: "tokens-example" },
+        h("div", { class: "tokens-example-head" }, h("span", {}, "Example command"), copyExample),
+        exampleCode);
       const describe = () => {
         note.textContent = access.value === "control"
           ? "Read status and start, complete or cancel sign-ins on " + (HUB ? "all enrolled machines." : "this machine.")
           : access.value === "upgrades" ? "View versions, request upgrades and set machine policies. No sign-in access."
           : "Anyone with this token can use the selected Codex account. Revocation stops renewal. Current access lasts until expiry.";
+        exampleCode.textContent = tokenCommand(access.value);
       };
       access.addEventListener("change", describe);
       describe();
       const create = h("button", { class: "btn primary", type: "submit" }, "Create token");
       const form = h("form", { class: "stack" },
         h("div", { class: "token-fields" }, h("label", {}, "Name", name), h("label", {}, "Expires in", days)),
-        h("label", {}, "Permission", access), note,
+        h("label", {}, "Permission", access), note, example,
         h("div", { class: "actions" }, create));
       const secretHost = h("div", { hidden: true });
       const createCard = h("section", { class: "tokens-card" }, h("h3", {}, "Create a token"), secretHost, form);
@@ -689,8 +707,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         try {
           const data = await api("POST", "/api/tokens", { name: name.value, days: Number(days.value), group, upgrades });
           issuedId = data.id;
-          const command = "agent-auth remote --url " + location.origin + " --token-file ./cli-token " +
-            (upgrades ? "upgrade status" : group ? "receive --follow" : (HUB ? "--machine NAME " : "") + "status codex");
+          const command = tokenCommand(access.value);
           secretHost.hidden = false;
           secretHost.replaceChildren(h("div", { class: "tokens-secret" },
             h("strong", {}, "Save this token now — it appears only once."),

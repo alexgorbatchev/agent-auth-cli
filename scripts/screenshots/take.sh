@@ -201,7 +201,7 @@ stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn 'document.querySelector("#machine-laptop summary .machine-connection")?.textContent === "Offline"'
 ab wait 300
 shot hub-dark
-ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.2.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
+ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.3.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
 ab click '#upgrades'
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Latest release")'
 ab screenshot "$out/upgrades-dark.png"
@@ -261,7 +261,7 @@ ab click '#fleet-start'
 ab wait --fn 'document.querySelector("dialog .code")?.textContent === "K7QF-2MXR"'
 ab press Escape
 ab click '#tokens'
-ab wait --fn '!!document.querySelector("#token-name")'
+ab wait --fn '!!document.querySelector("#token-name") && document.querySelector("#token-example")?.textContent.includes("agent-auth remote")'
 ab fill '#token-name' 'Build runner'
 ab screenshot "$out/tokens-dark.png"
 ab click '#tokens-page button[type=submit]'
