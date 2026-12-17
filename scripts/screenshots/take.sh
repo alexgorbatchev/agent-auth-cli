@@ -198,7 +198,7 @@ done
 hub_cards='[...document.querySelectorAll(".card")].length === 60 && !document.querySelector(".badge.busy")'
 open_page "$hub_url" dark 960 720 "$hub_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
-ab wait --fn '!!document.querySelector("#machine-laptop .badge.bad")'
+ab wait --fn 'document.querySelector("#machine-laptop summary .machine-connection")?.textContent === "Offline"'
 ab wait 300
 shot hub-dark
 ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.2.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
@@ -216,7 +216,7 @@ shot hub-details-dark
 ab click '#machine-build-server summary'
 ab wait --fn '!document.querySelector("#machine-build-server").open'
 ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 8 || document.querySelectorAll("#grid-attention > .machine").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop summary .ok")) throw new Error("offline host shows green state");'
-open_page "$hub_url" light 390 844 '!!document.querySelector("#machine-laptop .badge.bad") && !document.querySelector(".badge.busy")'
+open_page "$hub_url" light 390 844 'document.querySelector("#machine-laptop summary .machine-connection")?.textContent === "Offline" && !document.querySelector(".badge.busy")'
 shot hub-phone
 ab click "#upgrades"
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
@@ -264,8 +264,9 @@ ab click '#tokens'
 ab wait --fn '!!document.querySelector("#token-name")'
 ab fill '#token-name' 'Build runner'
 ab screenshot "$out/tokens-dark.png"
-ab click 'dialog button[type=submit]'
-ab wait --fn '!!document.querySelector("dialog .token")'
-ab click 'dialog .token button'
-ab click 'dialog .token button'
-ab wait --fn '!document.querySelector("dialog .token")'
+ab click '#tokens-page button[type=submit]'
+ab wait --fn '!!document.querySelector("#tokens-page .token")'
+ab click '#tokens-page .token button'
+ab wait --fn '!!document.querySelector("dialog .danger.solid")'
+ab click 'dialog .danger.solid'
+ab wait --fn '!document.querySelector("#tokens-page .token")'

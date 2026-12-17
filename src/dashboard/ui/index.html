@@ -330,6 +330,31 @@ dialog > .row { margin-bottom: 18px; }
 dialog .stack:not([hidden]) { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 dialog p, dialog small { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 dialog .targets, dialog code { background: var(--surface-2); padding: 10px 12px; border-radius: 6px; overflow-wrap: anywhere; }
+dialog p code, .tokens-page p code { padding: 1px 5px; font-size: 11px; border-radius: 4px; background: var(--surface-2); }
+.tokens-page { display: grid; gap: 16px; max-width: 720px; margin: 0 auto; }
+.tokens-page[hidden] { display: none; }
+.tokens-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tokens-head h2 { margin: 0; font-size: 18px; }
+.tokens-intro { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.tokens-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: grid; gap: 14px; }
+.tokens-card h3 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.tokens-card .stack { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.tokens-card .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tokens-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.tokens-card code { display: block; background: var(--surface-2); padding: 10px 12px; border-radius: 6px; overflow-wrap: anywhere; font-size: 12px; }
+.tokens-card .token-fields { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 12px; }
+.tokens-card label { display: block; font-size: 12px; color: var(--muted); }
+.tokens-card select, .tokens-card input { display: block; width: 100%; height: 36px; padding: 0 8px; margin-top: 5px; font: inherit; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; }
+.tokens-card .token { border-top: 1px solid var(--border); padding-top: 12px; }
+.tokens-card .token:first-child { border-top: 0; padding-top: 0; }
+.tokens-card .token-empty { color: var(--faint); }
+.tokens-card .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.tokens-secret { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 14px; display: grid; gap: 10px; }
+.tokens-secret code { background: var(--surface); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+@media (max-width: 560px) {
+  .tokens-card .token-fields { grid-template-columns: minmax(0, 1fr); }
+}
 dialog .choice { cursor: pointer; min-height: 32px; }
 dialog .choice small { margin-left: auto; overflow-wrap: anywhere; }
 dialog input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: none; }
@@ -361,6 +386,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 <main>
   <div class="wrap">
     <div id="root" class="cards" aria-live="polite"><div class="loading"><span class="spin"></span>Loading…</div></div>
+    <section id="tokens-page" class="tokens-page" hidden aria-label="CLI tokens"></section>
   </div>
 </main>
 <div class="toasts" id="toasts" aria-live="assertive"></div>
@@ -423,6 +449,10 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     stream: null,
     retryMs: 1000,
     gated: false,
+    checkingAll: false,
+    checkAllPending: false,
+    checkMachinePending: new Set(),
+    openMachines: new Set(),
   };
 
   const $ = (id) => document.getElementById(id);
@@ -539,12 +569,64 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     modal.addEventListener("close", () => clearInterval(timer));
   }
 
+  function closeTokensPage() {
+    const page = $("tokens-page");
+    if (!page || page.hidden) return;
+    page.hidden = true;
+    page.replaceChildren();
+    root.hidden = false;
+    $("tokens")?.removeAttribute("aria-current");
+    if (location.hash === "#tokens") history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  function confirmDeleteToken(token, onConfirm) {
+    const { modal, content, fail } = dialog("Delete CLI token");
+    const detail = token.group
+      ? "Revocation stops renewal; current Codex access lasts until expiry."
+      : "Any terminal or script using it will immediately lose access.";
+    const cancel = h("button", { class: "btn", type: "button", onclick: () => modal.close() }, "Cancel");
+    const confirm = h("button", { class: "btn danger solid", type: "button" }, "Delete token");
+    confirm.onclick = async () => {
+      confirm.disabled = true;
+      try {
+        await api("POST", "/api/tokens/" + token.id + "/revoke");
+        modal.close();
+        onConfirm();
+      } catch (e) {
+        confirm.disabled = false;
+        fail(e);
+      }
+    };
+    content.append(
+      h("p", {}, `Delete token "${token.name}"? ${detail}`),
+      h("div", { class: "dialog-actions" }, cancel, confirm),
+    );
+    confirm.focus();
+  }
+
   async function tokens() {
-    const { modal, content, fail } = dialog("CLI tokens");
+    const page = $("tokens-page");
+    if (!page) return;
+    if (!page.hidden) { closeTokensPage(); return; }
+    root.hidden = true;
+    page.hidden = false;
+    $("tokens")?.setAttribute("aria-current", "page");
+    if (location.hash !== "#tokens") history.replaceState(null, "", location.pathname + location.search + "#tokens");
+    const back = h("button", { class: "btn", type: "button", onclick: closeTokensPage }, "← Back");
+    const error = h("div", { class: "field-error", role: "alert", hidden: true });
+    const fail = e => { error.hidden = false; error.textContent = e.message; };
+    page.replaceChildren(
+      h("div", { class: "tokens-head" }, back, h("h2", {}, "CLI tokens")),
+      h("p", { class: "tokens-intro" },
+        "Create a scoped token so a terminal, script, or agent can run ", h("code", {}, "agent-auth remote"),
+        " without a browser session. Save the secret to a private file and pass ", h("code", {}, "--token-file"), "."),
+      error,
+      h("div", { class: "loading" }, h("span", { class: "spin" }), "Loading tokens…"),
+    );
     try {
-      const { tokens, groups } = await api("GET", "/api/tokens");
-      if (!modal.open) return;
-      const name = h("input", { id: "token-name", required: true, maxlength: 80, placeholder: "Build runner", autocomplete: "off" });
+      const { tokens: initialTokens, groups } = await api("GET", "/api/tokens");
+      if (page.hidden) return;
+      const name = h("input", { id: "token-name", required: true, maxlength: 80, placeholder: "e.g. laptop or ci-runner", autocomplete: "off" });
       const days = h("select", { id: "token-days" }, [1, 7, 30, 90, 365].map(n =>
         h("option", { value: String(n), selected: n === 30 }, n === 1 ? "1 day" : n + " days")));
       const access = h("select", { id: "token-scope" },
@@ -563,43 +645,77 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       const create = h("button", { class: "btn primary", type: "submit" }, "Create token");
       const form = h("form", { class: "stack" },
         h("div", { class: "token-fields" }, h("label", {}, "Name", name), h("label", {}, "Expires in", days)),
-        h("label", {}, "Permission", access), note, create);
+        h("label", {}, "Permission", access), note,
+        h("div", { class: "actions" }, create));
+      const secretHost = h("div", { hidden: true });
+      const createCard = h("section", { class: "tokens-card" }, h("h3", {}, "Create a token"), secretHost, form);
+
+      const countBadge = h("span", { class: "badge" }, String(initialTokens.length));
       const list = h("div", { class: "stack" });
-      let issued;
-      function row(t) {
-        const revoke = h("button", { class: "btn danger", type: "button" }, "Revoke");
-        const item = h("div", { class: "row token" },
-          h("div", {}, h("strong", {}, t.name), h("p", {}, (t.upgrades ? "Fleet upgrades" : t.group ? "Receive Codex" : "Remote sign-ins") + " · expires " + new Date(t.expires_at * 1000).toISOString().slice(0, 10))), revoke);
-        revoke.onclick = async () => {
-          if (revoke.textContent === "Revoke") { revoke.textContent = "Confirm"; return; }
-          try { await api("POST", "/api/tokens/" + t.id + "/revoke"); item.remove(); if (t.name === issued) modal.close(); }
-          catch (e) { fail(e); }
-        };
-        list.append(item);
+      const listCard = h("section", { class: "tokens-card" }, h("h3", {}, "Active tokens", countBadge), list);
+      let activeTokens = initialTokens;
+      let issuedId = null;
+
+      function renderTokenList(items) {
+        activeTokens = items;
+        countBadge.textContent = String(items.length);
+        list.replaceChildren();
+        if (!items.length) {
+          list.append(h("p", { class: "token-empty" }, "No active tokens yet. Create one above to authorize a CLI or script."));
+          return;
+        }
+        for (const t of items) {
+          const del = h("button", { class: "btn danger", type: "button" }, "Delete");
+          const scopeLabel = t.upgrades ? "Fleet upgrades" : t.group ? "Receive Codex" : "Remote sign-ins";
+          const expires = new Date(t.expires_at * 1000).toISOString().slice(0, 10);
+          del.onclick = () => confirmDeleteToken(t, () => {
+            if (t.id === issuedId) { issuedId = null; secretHost.hidden = true; secretHost.replaceChildren(); }
+            renderTokenList(activeTokens.filter(x => x.id !== t.id));
+            toast(`Deleted token "${t.name}".`);
+          });
+          list.append(h("div", { class: "row token" },
+            h("div", {}, h("strong", {}, t.name), h("p", {}, `${scopeLabel} · expires ${expires}`)),
+            del));
+        }
       }
-      tokens.forEach(row);
+      renderTokenList(initialTokens);
+
       form.onsubmit = async ev => {
         ev.preventDefault();
+        error.hidden = true;
         create.disabled = true;
         const upgrades = access.value === "upgrades";
         const group = upgrades || access.value === "control" ? null : access.value;
         try {
           const data = await api("POST", "/api/tokens", { name: name.value, days: Number(days.value), group, upgrades });
-          issued = name.value.trim();
+          issuedId = data.id;
           const command = "agent-auth remote --url " + location.origin + " --token-file ./cli-token " +
             (upgrades ? "upgrade status" : group ? "receive --follow" : (HUB ? "--machine NAME " : "") + "status codex");
-          form.replaceWith(h("div", { class: "stack" },
-            h("strong", {}, "Save this token now. It appears only once."),
-            h("p", {}, "Save it in a private file readable only by your user."),
+          secretHost.hidden = false;
+          secretHost.replaceChildren(h("div", { class: "tokens-secret" },
+            h("strong", {}, "Save this token now — it appears only once."),
+            h("p", {}, "Store it in a private 0600 file readable only by your user."),
             h("code", {}, data.token),
-            h("button", { class: "btn primary", onclick: ev => copy(data.token, ev.currentTarget) }, "Copy token"),
+            h("div", { class: "actions" },
+              h("button", { class: "btn primary", type: "button", onclick: ev => copy(data.token, ev.currentTarget) }, "Copy token")),
             h("code", {}, command),
-            h("button", { class: "btn", onclick: ev => copy(command, ev.currentTarget) }, "Copy command")));
-          list.replaceChildren();
-          (await api("GET", "/api/tokens")).tokens.forEach(row);
+            h("div", { class: "actions" },
+              h("button", { class: "btn", type: "button", onclick: ev => copy(command, ev.currentTarget) }, "Copy command"))));
+          name.value = "";
+          create.disabled = false;
+          renderTokenList((await api("GET", "/api/tokens")).tokens);
         } catch (e) { create.disabled = false; fail(e); }
       };
-      content.append(form, list);
+
+      page.replaceChildren(
+        h("div", { class: "tokens-head" }, back, h("h2", {}, "CLI tokens")),
+        h("p", { class: "tokens-intro" },
+          "Create a scoped token so a terminal, script, or agent can run ", h("code", {}, "agent-auth remote"),
+          " without a browser session. Save the secret to a private file and pass ", h("code", {}, "--token-file"), "."),
+        error,
+        createCard,
+        listCard,
+      );
       name.focus();
     } catch (e) { fail(e); }
   }
@@ -683,6 +799,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   }
 
   function showGate(message) {
+    closeTokensPage();
     if (state.gated) return;
     state.gated = true;
     closeStream();
@@ -750,17 +867,56 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     }
     renderCard(key);
     if (machine && !batch) refreshOverview();
+    else if (!batch) syncCheckButtons();
   }
 
   // Update the card behind `key` with a newer copy returned by an action.
   function putFor(key, card) { if (state.cards.has(key)) putCard(card, machineOf(key)); }
 
+  function syncCheckButtons() {
+    const btn = $("check-all");
+    if (!btn) return;
+    const anyChecking = state.checkingAll || (HUB
+      ? [...state.machines.values()].some((m) => m.state === "online" && m.providers.some((c) => c.descriptor.available && c.check.state === "checking"))
+      : [...state.cards.values()].some((c) => c.descriptor.available && c.check.state === "checking"));
+    if (anyChecking) {
+      btn.replaceChildren(h("span", { class: "spin" }), "Checking…");
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+    } else {
+      btn.textContent = "Check all";
+      btn.disabled = HUB
+        ? ![...state.machines.values()].some((m) => m.state === "online" && m.providers.length)
+        : !state.cards.size;
+      btn.removeAttribute("aria-busy");
+      if (state.checkAllPending) {
+        state.checkAllPending = false;
+        toast(HUB ? "All online machines checked." : "All providers checked.");
+      }
+    }
+    if (HUB) {
+      for (const m of state.machines.values()) {
+        const mbtn = $(`check-machine-${m.name}`);
+        if (!mbtn) continue;
+        const checking = state.checkMachinePending.has(m.name)
+          || (m.state === "online" && m.providers.some((c) => c.descriptor.available && c.check.state === "checking"));
+        if (checking) {
+          mbtn.replaceChildren(h("span", { class: "spin" }), "Checking…");
+          mbtn.disabled = true;
+        } else {
+          mbtn.textContent = "Check all";
+          mbtn.disabled = m.state !== "online" || !m.providers.length;
+        }
+      }
+    }
+  }
+
   function showControls() {
-    $("check-all").disabled = !HUB && !state.cards.size;
     $("check-all").hidden = false;
     $("upgrades").hidden = !HUB;
     $("tokens").hidden = false;
     $("conn").hidden = false;
+    syncCheckButtons();
   }
 
   function showScope(version, scope) {
@@ -898,22 +1054,37 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   const actions = {
     check: (key) => run(key, "check", async () => putFor(key, await api("POST", providerPath(key, "check")))),
     checkAll: async () => {
-      const btn = $("check-all");
-      btn.disabled = true;
+      state.checkingAll = true;
+      state.checkAllPending = true;
+      syncCheckButtons();
       try {
         // The hub forwards this to every connected machine; their cards arrive as events.
         const data = await api("POST", "/api/check");
         if (!HUB) for (const c of data.providers) putCard(c);
-      } catch (e) { if (e.status !== 401) toast(e.message); }
-      finally { btn.disabled = false; }
+        else if (Array.isArray(data?.machines) && !data.machines.length) {
+          state.checkAllPending = false;
+          toast("No online machines to check.");
+        }
+      } catch (e) {
+        state.checkAllPending = false;
+        if (e.status !== 401) toast(e.message);
+      }
+      finally {
+        state.checkingAll = false;
+        syncCheckButtons();
+      }
     },
-    checkMachine: async (name, btn) => {
-      btn.disabled = true;
+    checkMachine: async (name) => {
+      state.checkMachinePending.add(name);
+      syncCheckButtons();
       try {
         const data = await api("POST", `/api/machines/${encodeURIComponent(name)}/check`);
         for (const c of data.providers) putFor(keyFor(name, c.descriptor.id), c);
       } catch (e) { if (e.status !== 401) toast(`${name}: ${e.message}`); }
-      finally { btn.disabled = state.machines.get(name)?.state !== "online"; }
+      finally {
+        state.checkMachinePending.delete(name);
+        syncCheckButtons();
+      }
     },
     login: (key) => run(key, "login", async () => {
       const card = state.cards.get(key);
@@ -1238,21 +1409,19 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   }
 
   function machineMeta(m) {
-    if (m.state === "online") return `agent-auth ${m.version || "?"} · connected ${ago(m.since)}`;
-    if (m.state === "offline") return `since ${ago(m.since)} · showing the last status it reported`;
-    return "since the hub started";
+    const id = m.display_name && m.display_name !== m.name ? `${m.name} · ` : "";
+    if (m.state === "online") return `${id}agent-auth ${m.version || "?"} · connected ${ago(m.since)}`;
+    if (m.state === "offline") return `${id}Offline since ${ago(m.since)} · showing the last status it reported`;
+    return `${id}Offline since the hub started`;
   }
 
   function machineHead(m) {
-    const [cls, text] = { online: ["ok", "Online"], offline: ["bad", "Offline"] }[m.state] || ["", "Not connected"];
     return h("div", { class: "machine-head" },
-      h("h2", { id: `machine-title-${m.name}`, text: m.name }),
-      h("span", { class: `badge ${cls}` }, h("span", { class: "dot" }), text),
       h("span", { class: "meta", "data-machine": m.name, text: machineMeta(m) }),
       h("button", {
-        class: "btn small", type: "button", disabled: m.state !== "online" || !m.providers.length,
+        class: "btn small", id: `check-machine-${m.name}`, type: "button", disabled: m.state !== "online" || !m.providers.length,
         "aria-label": `Check every provider on ${m.name}`,
-        onclick: (ev) => actions.checkMachine(m.name, ev.currentTarget),
+        onclick: (ev) => { ev.stopPropagation(); actions.checkMachine(m.name); },
       }, "Check all"));
   }
 
@@ -1282,11 +1451,14 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       if (!section) continue;
       section.classList.toggle("needs-attention", needsAttention);
       const icon = (name, extra = "") => h("span", { class: `host-icon host-icon-${name} ${extra}`, "aria-hidden": "true" });
+      const checking = m.state === "online" && m.providers.some((card) => card.descriptor.available && card.check.state === "checking");
       const identity = h("span", { class: "machine-identity" },
-        !needsAttention ? icon("check", "machine-healthy") : null,
+        !needsAttention ? (checking ? h("span", { class: "spin", "aria-hidden": "true" }) : icon("check", "machine-healthy")) : null,
         h("strong", { text: hostLabel(m) }),
-        !needsAttention ? h("span", { class: "sr", text: "Healthy" }) : null,
-        m.state !== "online" ? h("span", { class: "machine-connection", text: m.state === "offline" ? "Offline" : "Not connected" }) : null,
+        !needsAttention ? h("span", { class: "sr", text: checking ? "Checking" : "Healthy" }) : null,
+        m.state !== "online"
+          ? h("span", { class: "machine-connection", text: "Offline" })
+          : (checking ? h("span", { class: "machine-connection", text: "Checking…" }) : null),
         icon("chevron", "machine-chevron"));
       const children = [identity];
       if (issues.length) {
@@ -1309,13 +1481,16 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       const grid = document.getElementById(`grid-${group}`);
       machines.forEach((m, i) => {
         const node = document.getElementById(`machine-${m.name}`);
+        const wasOpen = Boolean(node.open || state.openMachines.has(m.name));
         if (grid.children[i] !== node) grid.insertBefore(node, grid.children[i] || null);
+        if (wasOpen) node.open = true;
       });
       const container = document.getElementById(`group-${group}`);
       container.hidden = !machines.length;
       container.querySelector("h2").textContent = `${group === "attention" ? "Needs attention" : "Healthy"} · ${machines.length}`;
     }
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    syncCheckButtons();
   }
 
   function syncEmptyState(machine) {
@@ -1359,6 +1534,11 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         h("summary"),
         h("div", { class: "machine-details" }, h("div", { class: "machine-head" }),
           h("div", { class: "cards", id: `cards-${name}` })));
+      if (state.openMachines.has(name)) section.open = true;
+      section.addEventListener("toggle", () => {
+        if (section.open) state.openMachines.add(name);
+        else state.openMachines.delete(name);
+      });
       document.getElementById("grid-attention").append(section);
     }
     section.querySelector(".machine-head").replaceWith(machineHead(m));
@@ -1477,9 +1657,9 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     openStream();
   }
 
-  $("upgrades").addEventListener("click", upgrades);
+  $("upgrades").addEventListener("click", () => { closeTokensPage(); upgrades(); });
   $("tokens").addEventListener("click", tokens);
-  $("check-all").addEventListener("click", () => actions.checkAll());
+  $("check-all").addEventListener("click", () => { closeTokensPage(); actions.checkAll(); });
   setInterval(tick, 1000);
   setInterval(tickSlow, 30000);
   boot();

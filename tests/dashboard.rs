@@ -2515,6 +2515,7 @@ function makeDom(mode) {
       }
     }
     getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    removeAttribute(k) { this.attrs.delete(k); }
     addEventListener() {}
     focus() {}
     append(...nodes) {
@@ -2591,8 +2592,9 @@ function makeDom(mode) {
   const upgrades = new Element("button"); upgrades.id = "upgrades"; body.append(upgrades);
   const checkAll = new Element("button"); checkAll.id = "check-all";
   const root = new Element("div"); root.id = "root";
+  const tokensPage = new Element("section"); tokensPage.id = "tokens-page"; tokensPage.hidden = true;
   const toasts = new Element("div"); toasts.id = "toasts";
-  body.append(sub, conn, connText, checkAll, root, toasts);
+  body.append(sub, conn, connText, checkAll, root, tokensPage, toasts);
 
   const doc = {
     body,
@@ -2830,6 +2832,35 @@ const timeoutErr = {
   });
   assert.equal(machineDoc.getElementById("card-codex"), null);
   assert.ok(machineDoc.getElementById("card-claude").querySelector(".note.bad").textContent.includes("status check timed out"));
+
+  // Live checking feedback on header Check all and collapsed healthy machine, while keeping expanded hosts open.
+  const healthyHost = hubDoc.getElementById("machine-legacy-host");
+  healthyHost.open = true;
+  const checkingCard = card("agy", true, authed("agy", "user@example.com"));
+  checkingCard.check.state = "checking";
+  emitHub("machine", {
+    name: "legacy-host",
+    display_name: null,
+    state: "online",
+    since: "2026-12-10T20:00:00Z",
+    version: "2.1.1",
+    providers: [
+      card("claude", true, authed("claude", "user@example.com")),
+      checkingCard,
+    ],
+  });
+  assert.ok(healthyHost.open, "expanded host must stay open during live check updates");
+  assert.ok(hubDoc.getElementById("check-all").textContent.includes("Checking"));
+  assert.ok(hubDoc.getElementById("check-all").disabled);
+  assert.ok(healthyHost.querySelector("summary").textContent.includes("Checking"));
+  assert.ok(!healthyHost.querySelector(".machine-head").textContent.includes("legacy-host"));
+
+  // Waiting (never connected) machine displays Offline instead of Not connected and does not repeat its hostname.
+  emitHub("machine", { name: "envoy", display_name: null, state: "waiting", since: null, version: null, providers: [] });
+  const envoyHost = hubDoc.getElementById("machine-envoy");
+  assert.ok(envoyHost.querySelector("summary").textContent.includes("Offline"));
+  assert.ok(!envoyHost.textContent.includes("Not connected"));
+  assert.ok(!envoyHost.querySelector(".machine-head").textContent.includes("envoy"));
 
   emitMachine("provider", card("claude", false, null, null));
   assert.equal(machineDoc.getElementById("card-claude"), null);
