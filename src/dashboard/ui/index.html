@@ -194,18 +194,27 @@ select.btn.menu:disabled { opacity: 1; }
 .panel h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .panel p { margin: 0 0 10px; color: var(--muted); }
 .panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.panel .btn:not(.primary):not(.danger) {
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--border) 70%, var(--muted));
+}
+.panel .btn:not(.primary):not(.danger):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-2) 35%, var(--border));
+}
 .panel .row + .row { margin-top: 10px; }
 .step { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
 .step + .step { margin-top: 12px; }
 .step .n {
   width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 12px; font-weight: 700; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+  font-size: 12px; font-weight: 700; line-height: 1; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
 }
 .step .body { min-width: 0; }
-.step .label { font-weight: 600; margin-bottom: 6px; }
+.step .label { display: block; font-weight: 600; line-height: 22px; margin-bottom: 6px; }
+.btn-ext-icon { width: 13px; height: 13px; flex: none; display: block; }
 .panel .actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-left: 30px; }
 .panel .actions .waiting { margin-right: auto; }
 .countdown { color: var(--faint); font-variant-numeric: tabular-nums; margin-left: 4px; }
+.btn.primary .countdown { color: color-mix(in srgb, var(--accent-text) 72%, transparent); }
 .panel code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 .code {
   font-family: var(--mono); font-size: 22px; font-weight: 600; letter-spacing: 0.08em;
@@ -213,10 +222,11 @@ select.btn.menu:disabled { opacity: 1; }
   user-select: all;
 }
 .paste { display: flex; gap: 8px; }
+.paste-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .paste input {
   flex: 1; min-width: 0; height: 32px; padding: 0 10px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
-  font-family: var(--mono); font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, var(--muted)); border-radius: 8px; background: var(--surface);
+  font-family: var(--mono); font-size: 13px;
 }
 .paste input[aria-invalid="true"] { border-color: var(--bad); }
 .field-error { color: var(--bad); font-size: 12px; margin-top: 6px; }
@@ -238,9 +248,9 @@ select.btn.menu:disabled { opacity: 1; }
 .gate form { display: flex; gap: 8px; }
 .gate input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 
-/* Hub page: Fleet Status Matrix + pinned right side inspector. */
-.hub-shell { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
-.matrix-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* Hub page: Fleet Status Matrix on top + full-width inspector / sign-in panel underneath. */
+.hub-shell { display: flex; flex-direction: column; gap: 16px; }
+.matrix-pane { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .matrix-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; color: var(--muted); }
 .matrix-bar strong { color: var(--text); font-size: 13px; }
 .matrix-bar .spacer { margin-right: auto; }
@@ -270,7 +280,7 @@ table.matrix thead th.host-h {
 table.matrix thead th.col-selected { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); color: var(--text); }
 .th-btn .mark { width: 16px; height: 16px; font-size: 10px; }
 .th-btn .mark svg { width: 15px; height: 15px; }
-.th-btn .th-id { max-width: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-btn .th-id { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .th-fleet {
   font-size: 8.5px; line-height: 1; padding: 2px 4px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent); font-weight: 600; letter-spacing: 0.02em;
@@ -332,57 +342,34 @@ td.m-cell.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px
 .cell-btn.busy, .leg-chip.busy { background: var(--accent); color: var(--accent-text); border-color: transparent; }
 .cell-btn.offline, .leg-chip.offline { background: var(--surface-2); color: var(--faint); border: 1px dashed var(--border); }
 .cell-btn .spin { width: 11px; height: 11px; }
+.cell-btn svg { width: 12px; height: 12px; display: block; }
 .leg-chip { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; font-weight: 700; font-size: 11px; border: 1px solid transparent; }
-
-.summary-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.stat-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 12px 14px; min-width: 0; }
-.stat-k { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
-.stat-v { font-size: 18px; font-weight: 700; line-height: 1.25; }
-.stat-v.ok { color: var(--ok); }
-.stat-v.warn { color: var(--warn); }
-.stat-v.bad { color: var(--bad); }
-.stat-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+.leg-chip svg { width: 10px; height: 10px; display: block; }
 
 .inspector {
-  position: sticky; top: 72px; min-width: 0;
+  min-width: 0;
   border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--surface); padding: 16px;
-  display: flex; flex-direction: column; gap: 14px;
+  display: flex; flex-direction: column; gap: 12px;
 }
 .inspector-host-bar {
-  display: flex; align-items: flex-start; gap: 8px;
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px;
   padding-bottom: 10px; border-bottom: 1px solid var(--border);
-  font-size: 11.5px; color: var(--muted);
+  font-size: 12px; color: var(--muted);
 }
-.inspector-host-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.inspector-host-bar strong { color: var(--text); font-size: 13.5px; overflow-wrap: anywhere; }
-.inspector-host-bar .meta { min-width: 0; overflow-wrap: anywhere; }
+.inspector-host-bar strong { color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.inspector-host-bar .meta { min-width: 0; overflow-wrap: anywhere; margin-left: auto; }
 .inspector .card { border: 0; border-radius: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; background: transparent; }
 .inspector .card.stale { border: 1px dashed var(--border); border-radius: 8px; padding: 10px; }
 .inspector .card-head { min-height: 0; flex-wrap: wrap; }
-.inspector .slots { width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
-.inspector .slot { flex: 1 1 auto; width: auto; }
-.inspector .slot-signin { flex: 2 1 140px; }
-.inspector .slot .btn { padding: 0 10px; }
-.inspector .facts { padding-left: 0; grid-template-columns: 12ch minmax(0, 1fr); }
+.inspector .slots { width: auto; justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
+.inspector .slot { flex: 0 0 auto; width: auto; }
+.inspector .slot .btn { padding: 0 12px; }
+.inspector .facts { padding-left: 0; grid-template-columns: 14ch minmax(0, 1fr); }
 .inspector .note { margin-left: 0; }
 .inspector .panel .actions { padding-left: 0; flex-wrap: wrap; }
-.inspector .paste { flex-wrap: wrap; }
-.inspector .paste input { min-width: 160px; }
-
-.queue-section { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
-.queue-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint); font-weight: 600; margin: 0 0 2px; }
-.queue-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-  padding: 7px 9px; border-radius: 7px; background: var(--surface-2);
-  border: 1px solid var(--border); cursor: pointer; font-size: 11.5px;
-}
-.queue-item:hover { border-color: var(--accent); }
-.queue-item .mark { width: 16px; height: 16px; font-size: 10px; }
-.queue-item .mark svg { width: 14px; height: 14px; }
-.queue-item .q-pid { font-weight: 600; }
-.queue-item .q-host { margin-left: auto; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
-.queue-item .badge { height: 19px; padding: 0 6px; font-size: 10.5px; }
+.inspector .paste { flex-wrap: wrap; align-items: center; }
+.inspector .paste input { flex: 1 1 220px; min-width: 0; height: 32px; }
 
 .host-icon { display: inline-block; width: 14px; height: 14px; flex: 0 0 auto; align-self: center; background-color: currentColor; mask: var(--host-icon) center / contain no-repeat; }
 .host-icon-chevron { --host-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m9%205%207%207-7%207%22%2F%3E%3C%2Fsvg%3E"); }
@@ -392,14 +379,6 @@ td.m-cell.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px
 .machine-note code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 /* An offline machine's cards keep full contrast; the dashed border and disabled buttons mark them. */
 .card.stale { border-style: dashed; }
-
-@media (max-width: 980px) {
-  .hub-shell { grid-template-columns: minmax(0, 1fr); }
-  .inspector { position: static; }
-}
-@media (max-width: 600px) {
-  .summary-strip { grid-template-columns: minmax(0, 1fr); }
-}
 
 .loading { color: var(--muted); display: flex; align-items: center; gap: 8px; padding: 24px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -1342,10 +1321,10 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     const s = Math.max(0, Math.round((Date.now() - t) / 1000));
     if (s < 45) return "just now";
     const m = Math.round(s / 60);
-    if (m < 60) return `${m} min ago`;
+    if (m < 60) return `${m}m ago`;
     const hr = Math.round(m / 60);
-    if (hr < 48) return `${hr} h ago`;
-    return `${Math.round(hr / 24)} days ago`;
+    if (hr < 48) return `${hr}h ago`;
+    return `${Math.round(hr / 24)}d ago`;
   }
 
   function remaining(iso) {
@@ -1437,11 +1416,16 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         steps.push(h("p", { text: "Signing in to Fly.io clears saved WireGuard peers and other per-login settings on this machine." }));
       }
       const href = webUrl(s.auth_url);
+      const extIcon = () => {
+        const s = h("span", { class: "btn-ext-icon", "aria-hidden": "true" });
+        s.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11L11 5M6 5h5v5"/></svg>';
+        return s;
+      };
       const urlRow = h("div", { class: "row" },
         href
-          ? h("a", { class: "btn primary", href, target: "_blank", rel: "noopener noreferrer" }, "Open sign-in page ↗")
+          ? h("a", { class: "btn primary", href, target: "_blank", rel: "noopener noreferrer" }, "Open sign-in page", extIcon())
           : h("code", { text: s.auth_url }),
-        h("button", { class: "btn small", type: "button", onclick: (ev) => copy(s.auth_url, ev.currentTarget) }, "Copy link"));
+        h("button", { class: "btn", type: "button", onclick: (ev) => copy(s.auth_url, ev.currentTarget) }, "Copy link"));
       steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
         h("div", { class: "body" }, h("div", { class: "label", text: s.method === "pairing" ? "Get a one-time pairing code" : "Open the sign-in page and approve access" }), urlRow)));
 
@@ -1450,8 +1434,13 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
           h("div", { class: "body" }, h("div", { class: "label", text: "Enter this one-time code when asked" }),
             h("div", { class: "row" },
               h("span", { class: "code", text: s.user_code }),
-              h("button", { class: "btn small", type: "button", onclick: (ev) => copy(s.user_code, ev.currentTarget) }, "Copy code")))));
+              h("button", { class: "btn", type: "button", onclick: (ev) => copy(s.user_code, ev.currentTarget) }, "Copy code")))));
       }
+
+      const waiting = !exp.required
+        ? h("div", { class: "waiting" }, h("span", { class: "spin" }), "Waiting for you to approve in the browser…")
+        : null;
+      let cancelPlaced = false;
 
       if (exp.kind !== "none") {
         const labels = s.method === "pairing" ? { label: exp.prompt, placeholder: "8-character code" } : INPUT_LABELS[exp.kind] || { label: exp.prompt, placeholder: "" };
@@ -1464,23 +1453,23 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
           oninput: (ev) => { ui.input = ev.target.value; },
           onkeydown: (ev) => { if (ev.key === "Enter") { ev.preventDefault(); actions.submit(id); } },
         });
+        const countdownEl = !waiting
+          ? h("span", { class: "countdown", "data-expires": s.expires_at, text: remaining(s.expires_at) })
+          : null;
         const submitBtn = h("button", { class: "btn primary", type: "button", disabled: ui.busy === "submit", onclick: () => actions.submit(id) },
-          ui.busy === "submit" ? h("span", { class: "spin" }) : null, "Submit");
+          ui.busy === "submit" ? h("span", { class: "spin" }) : null, "Submit", countdownEl);
+        const inlineCancel = !waiting ? (cancelPlaced = true, cancelButton(false)) : null;
         steps.push(h("div", { class: "step" }, h("span", { class: "n", text: n++ }),
           h("div", { class: "body" },
             h("label", { class: "label", for: inputId, text: labels.label }),
-            h("div", { class: "paste" }, input, submitBtn),
+            h("div", { class: "paste" }, input, h("div", { class: "paste-actions" }, submitBtn, inlineCancel)),
             ui.inputError ? h("div", { class: "field-error", id: errId, text: ui.inputError.message }) : null)));
       }
 
-      const waiting = !exp.required
-        ? h("div", { class: "waiting" }, h("span", { class: "spin" }), "Waiting for you to approve in the browser…")
-        : null;
-
       return h("div", { class: "panel" },
-        h("h3", { text: `Sign in to ${displayName(pid)} · ${methodLabel}` }),
+        HUB ? null : h("h3", { text: `Sign in to ${displayName(pid)} · ${methodLabel}` }),
         steps,
-        h("div", { class: "actions" }, cancelButton(true), waiting));
+        cancelPlaced ? null : h("div", { class: "actions" }, cancelButton(true), waiting));
     }
 
     if (s.status === "authenticated") {
@@ -1596,6 +1585,20 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   }
 
   function hostLabel(m) { return m.display_name || m.name; }
+
+  const STATUS_SVGS = {
+    ok: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.3 5 8.8 9.5 3.3"/></svg>',
+    warn: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v4.3"/><circle cx="6" cy="9.4" r="0.9" fill="currentColor" stroke="none"/></svg>',
+    bad: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3.2 3.2 8.8 8.8M8.8 3.2 3.2 8.8"/></svg>',
+    busy: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2" aria-hidden="true"><circle cx="6" cy="6" r="4"/></svg>',
+    offline: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h6"/></svg>',
+  };
+
+  function statusGlyph(cls) {
+    const s = h("span", { "aria-hidden": "true" });
+    s.innerHTML = STATUS_SVGS[cls] || STATUS_SVGS.offline;
+    return s;
+  }
 
   function cellSummary(card, machineOnline) {
     if (!machineOnline) return { cls: "offline", sym: "–", text: "Offline", trouble: true };
@@ -1719,17 +1722,15 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     const onlineCount = machines.filter((m) => m.state === "online").length;
     const offlineHosts = machines.filter((m) => m.state !== "online");
 
-    // 1. Matrix bar + legend
+    // 1. Matrix legend bar
     const bar = h("div", { class: "matrix-bar" },
-      h("strong", { text: "Fleet Matrix" }),
-      h("span", { text: `${onlineCount}/${machines.length} online · click a cell or provider header` }),
       h("span", { class: "spacer" }),
       h("div", { class: "matrix-legend", "aria-hidden": "true" },
-        h("span", { class: "leg" }, h("span", { class: "leg-chip ok", text: "✓" }), "Signed in"),
-        h("span", { class: "leg" }, h("span", { class: "leg-chip warn", text: "!" }), "Signed out"),
-        h("span", { class: "leg" }, h("span", { class: "leg-chip bad", text: "×" }), "Error"),
-        h("span", { class: "leg" }, h("span", { class: "leg-chip busy", text: "◌" }), "Active"),
-        h("span", { class: "leg" }, h("span", { class: "leg-chip offline", text: "–" }), "Offline")));
+        h("span", { class: "leg" }, h("span", { class: "leg-chip ok" }, statusGlyph("ok")), "Signed in"),
+        h("span", { class: "leg" }, h("span", { class: "leg-chip warn" }, statusGlyph("warn")), "Signed out"),
+        h("span", { class: "leg" }, h("span", { class: "leg-chip bad" }, statusGlyph("bad")), "Error"),
+        h("span", { class: "leg" }, h("span", { class: "leg-chip busy" }, statusGlyph("busy")), "Active"),
+        h("span", { class: "leg" }, h("span", { class: "leg-chip offline" }, statusGlyph("offline")), "Offline")));
 
     // 2. Matrix table
     const thead = h("thead", null,
@@ -1793,7 +1794,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         const key = keyFor(m.name, pid);
         const s = cellSummary(c, online);
         const selected = state.selectedKey === key;
-        const inner = s.cls === "busy" ? h("span", { class: "spin", "aria-hidden": "true" }) : s.sym;
+        const inner = s.cls === "busy" ? h("span", { class: "spin", "aria-hidden": "true" }) : statusGlyph(s.cls);
         return h("td", { class: `m-cell${selected ? " selected" : ""}`, "data-col": pid },
           h("button", {
             class: `cell-btn ${s.cls}`, id: `cell-${key}`, type: "button",
@@ -1839,29 +1840,9 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         ? h("div", { class: "matrix-scroll" }, matrixTable)
         : h("p", { class: "machine-note", text: "No machines enrolled yet." }));
 
-    // 3. Summary strip
-    const breakdown = [...issueByProvider.entries()]
-      .sort((a, b) => sortAlpha(a[0], b[0]))
-      .map(([pid, count]) => `${pid} (${count})`)
-      .join(", ");
+    matrixPane.replaceChildren(bar, matrixCard);
 
-    const summaryStrip = h("div", { class: "summary-strip" },
-      h("div", { class: "stat-card" },
-        h("div", { class: "stat-k", text: "Fleet coverage" }),
-        h("div", { class: `stat-v ${totalCells && okCells === totalCells ? "ok" : ""}`, text: `${okCells} / ${totalCells}` }),
-        h("div", { class: "stat-sub", text: "installed tool sessions active" })),
-      h("div", { class: "stat-card" },
-        h("div", { class: "stat-k", text: "Action required" }),
-        h("div", { class: `stat-v ${attentionCells.length ? "warn" : "ok"}`, text: attentionCells.length ? `${attentionCells.length} ${attentionCells.length === 1 ? "cell" : "cells"}` : "All clear" }),
-        h("div", { class: "stat-sub", text: breakdown || "Every online tool is signed in" })),
-      h("div", { class: "stat-card" },
-        h("div", { class: "stat-k", text: "Hosts" }),
-        h("div", { class: `stat-v ${offlineHosts.length ? "warn" : "ok"}`, text: `${onlineCount} / ${machines.length} online` }),
-        h("div", { class: "stat-sub", text: offlineHosts.length ? `Offline: ${offlineHosts.map(hostLabel).join(", ")}` : "All enrolled hosts connected" })));
-
-    matrixPane.replaceChildren(bar, matrixCard, summaryStrip);
-
-    // 4. Side inspector (preserve focus if active inside #inspector-card-slot)
+    // 3. Inspector / sign-in panel below the matrix (preserve focus if active inside #inspector-card-slot)
     renderInspector(inspectorPane, attentionCells, machines);
     syncCheckButtons();
   }
@@ -1917,12 +1898,10 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 
     let slot = $("inspector-card-slot");
     let hostBar = $("inspector-host-bar");
-    let queueWrap = $("inspector-queue");
-    if (!slot || !hostBar || !queueWrap) {
+    if (!slot || !hostBar) {
       hostBar = h("div", { class: "inspector-host-bar", id: "inspector-host-bar" });
       slot = h("div", { id: "inspector-card-slot" });
-      queueWrap = h("div", { class: "queue-section", id: "inspector-queue" });
-      inspectorPane.replaceChildren(hostBar, slot, queueWrap);
+      inspectorPane.replaceChildren(hostBar, slot);
     }
 
     if (state.selectedProvider) {
@@ -1930,17 +1909,9 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       renderProviderInspector(slot, state.selectedProvider, machines);
     } else if (selMachine) {
       hostBar.hidden = false;
-      const avail = selMachine.providers.some((c) => c.descriptor.available);
       hostBar.replaceChildren(
-        h("div", { class: "inspector-host-info" },
-          h("strong", { text: hostLabel(selMachine) }),
-          h("span", { class: "meta", "data-machine": selMachine.name, text: machineMeta(selMachine) })),
-        h("button", {
-          class: "btn small", id: `check-machine-${selMachine.name}`, type: "button",
-          disabled: selMachine.state !== "online" || !avail,
-          "aria-label": `Check every provider on ${hostLabel(selMachine)}`,
-          onclick: () => actions.checkMachine(selMachine.name),
-        }, "Check host"));
+        h("strong", { text: hostLabel(selMachine) }),
+        h("span", { class: "meta", "data-machine": selMachine.name, text: machineMeta(selMachine) }));
       if (selCard && selCard.descriptor.available) {
         renderCard(state.selectedKey);
       } else {
@@ -1950,24 +1921,6 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     } else {
       hostBar.hidden = true;
       slot.replaceChildren(h("p", { class: "machine-note", text: "Select a cell or provider header in the matrix to inspect or sign in." }));
-    }
-
-    const nextItems = attentionCells.filter((item) => item.key !== state.selectedKey);
-    if (nextItems.length) {
-      queueWrap.hidden = false;
-      queueWrap.replaceChildren(
-        h("h3", { class: "queue-title", text: `Next needing attention (${nextItems.length})` }),
-        ...nextItems.slice(0, 8).map((item) => h("button", {
-          class: "queue-item", type: "button",
-          onclick: () => selectCell(item.key),
-        },
-        markFor(item.pid),
-        h("span", { class: "q-pid", text: item.pid }),
-        h("span", { class: `badge ${item.summary.cls}`, text: item.summary.text }),
-        h("span", { class: "q-host", text: hostLabel(item.machine), title: hostLabel(item.machine) }))));
-    } else {
-      queueWrap.hidden = true;
-      queueWrap.replaceChildren();
     }
   }
 
@@ -2020,17 +1973,18 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       "aria-label": `${providerName} account details`,
       onclick: () => { ui.expanded = !ui.expanded; renderCard(id); },
     }, providerName, h("span", { class: "host-icon host-icon-chevron", "aria-hidden": "true" })) : providerName;
+    const activeSession = Boolean(card.session && ACTIVE.has(card.session.status));
     const el = h("section", { class: "card", id: `card-${id}`, "aria-labelledby": `title-${id}` },
       h("div", { class: "card-head" },
         markFor(pid),
         h("div", { class: "title" }, h(machine ? "h3" : "h2", { id: `title-${id}` }, name),
           summary && !ui.expanded ? h("div", { class: "account", text: summary, title: summary }) : null),
         h("span", { class: "status" },
-          card.check.checked_at
+          card.check.checked_at && !(HUB && activeSession)
             ? h("span", { class: "checked", "data-checked": card.check.checked_at, text: `Checked ${ago(card.check.checked_at)}` })
             : null,
           badgeFor(card))),
-      footFor(id, card),
+      HUB && activeSession ? null : footFor(id, card),
       facts,
       checkErrorFor(card),
       card.session ? sessionPanel(id, card) : null,

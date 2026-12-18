@@ -244,7 +244,7 @@ stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn 'document.querySelector("#machine-laptop")?.textContent.includes("Offline")'
 ab wait 300
 shot hub-dark
-ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.5.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
+ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"9.9.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
 ab click '#upgrades'
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Latest release")'
 ab screenshot "$out/upgrades-dark.png"
