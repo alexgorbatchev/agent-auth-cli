@@ -2544,6 +2544,7 @@ function makeDom(mode) {
       this.value = "";
       this.selected = false;
       this._innerHTML = "";
+      this._listeners = new Map();
     }
     get id() { return this.attrs.get("id") || ""; }
     set id(v) { this.attrs.set("id", String(v)); }
@@ -2570,7 +2571,15 @@ function makeDom(mode) {
     }
     getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
     removeAttribute(k) { this.attrs.delete(k); }
-    addEventListener() {}
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push(fn);
+    }
+    click() {
+      for (const fn of this._listeners.get("click") || []) {
+        fn({ stopPropagation() {}, preventDefault() {} });
+      }
+    }
     focus() {}
     append(...nodes) {
       for (const n of nodes) {
@@ -2800,32 +2809,36 @@ const timeoutErr = {
     ],
   });
 
-  // Healthy host with uninstalled codex hides codex everywhere.
-  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-legacy-host"));
-  assert.equal(hubDoc.getElementById("card-legacy-host--codex"), null, "uninstalled codex card must not render");
-  assert.ok(!hubDoc.getElementById("machine-legacy-host").textContent.includes("Codex"));
-  assert.ok(hubDoc.getElementById("card-legacy-host--claude"));
-  assert.ok(hubDoc.getElementById("card-legacy-host--agy"));
+  // Matrix rows and columns are strictly alphanumeric, and uninstalled codex is hidden everywhere.
+  const colHeaders = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("th")]
+    .filter((th) => !th.classList.contains("host-h"))
+    .map((th) => th.textContent.trim());
+  assert.deepEqual(colHeaders, ["agy", "claude"], "matrix columns must be A-Z and omit uninstalled codex");
+  const rowNames = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("tr")]
+    .map((tr) => tr.getAttribute("data-machine-row"))
+    .filter(Boolean);
+  assert.deepEqual(rowNames, ["empty-host", "legacy-host", "mixed-host"], "matrix rows must be A-Z");
+  assert.equal(hubDoc.getElementById("cell-legacy-host--codex"), null, "uninstalled codex cell must not render");
+  assert.ok(hubDoc.getElementById("cell-legacy-host--claude"));
+  assert.ok(hubDoc.getElementById("cell-legacy-host--agy"));
 
-  // Attention host with uninstalled codex omits codex pill and card, keeps real claude error.
-  const mixedHost = hubDoc.getElementById("machine-mixed-host");
-  assert.ok(hubDoc.getElementById("grid-attention").querySelector("#machine-mixed-host"));
-  const pills = mixedHost.querySelector("summary").querySelectorAll(".machine-provider");
-  assert.equal(pills.length, 2, "only installed providers appear in summary pills");
-  assert.ok(!mixedHost.textContent.includes("Codex"), "codex must not appear in summary or cards");
-  assert.equal(hubDoc.getElementById("card-mixed-host--codex"), null);
+  // Attention host omits uninstalled codex, and selecting its claude cell shows real error in inspector.
+  const mixedRow = hubDoc.getElementById("machine-mixed-host");
+  assert.ok(mixedRow.classList.contains("needs-attention"));
+  assert.equal(hubDoc.getElementById("cell-mixed-host--codex"), null);
+  hubDoc.getElementById("cell-mixed-host--claude").click();
   const realErrClaude = hubDoc.getElementById("card-mixed-host--claude");
+  assert.ok(realErrClaude, "clicking matrix cell opens card in side inspector");
   assert.equal(realErrClaude.querySelector(".badge").textContent, "Check failed");
   assert.ok(realErrClaude.querySelector(".note.bad").textContent.includes("status check timed out"));
 
-  // Host with zero installed providers stays healthy and renders a clean empty note.
-  const emptyHost = hubDoc.getElementById("machine-empty-host");
-  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-empty-host"));
-  assert.ok(!emptyHost.querySelector("summary").textContent.includes("No provider status"));
-  assert.equal(emptyHost.querySelectorAll(".card").length, 0);
-  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("None of the enabled CLIs are installed"));
+  // Host with zero installed providers stays healthy and renders a clean empty note when selected.
+  const emptyRow = hubDoc.getElementById("machine-empty-host");
+  assert.ok(emptyRow.classList.contains("healthy"));
+  emptyRow.querySelector(".host-pick").click();
+  assert.ok(hubDoc.getElementById("inspector-card-slot").textContent.includes("None of the enabled CLIs are installed"));
 
-  // Live SSE update removes an uninstalled provider card and shows it again if reinstalled.
+  // Live SSE update adds a reinstalled provider cell in A-Z column order and removes it when uninstalled.
   emitHub("machine", {
     name: "empty-host",
     display_name: null,
@@ -2838,8 +2851,11 @@ const timeoutErr = {
       card("agy", false, null, null),
     ],
   });
-  assert.ok(hubDoc.getElementById("card-empty-host--codex"), "reinstalled codex card appears");
-  assert.equal(emptyHost.querySelector(".machine-note"), null, "empty note clears once installed");
+  assert.ok(hubDoc.getElementById("cell-empty-host--codex"), "reinstalled codex cell appears");
+  const colsWithCodex = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("th")]
+    .filter((th) => !th.classList.contains("host-h"))
+    .map((th) => th.textContent.trim());
+  assert.deepEqual(colsWithCodex, ["agy", "claude", "codex"], "new column inserted in A-Z order");
 
   emitHub("machine", {
     name: "empty-host",
@@ -2853,20 +2869,21 @@ const timeoutErr = {
       card("agy", false, null, null),
     ],
   });
-  assert.equal(hubDoc.getElementById("card-empty-host--codex"), null, "uninstalled codex card is removed");
-  assert.ok(emptyHost.querySelector(".machine-note").textContent.includes("None of the enabled CLIs are installed"));
+  assert.equal(hubDoc.getElementById("cell-empty-host--codex"), null, "uninstalled codex cell is removed");
+  hubDoc.getElementById("machine-empty-host").querySelector(".host-pick").click();
+  assert.ok(hubDoc.getElementById("inspector-card-slot").textContent.includes("None of the enabled CLIs are installed"));
 
-  // Reconnecting with fewer enabled providers drops both rows and summaries.
+  // Reconnecting with fewer enabled providers updates matrix cells and empty-host note.
   emitHub("machine", { name: "mixed-host", state: "online", providers: [
     card("agy", true, authed("agy", "dev@example.com")),
   ] });
-  assert.equal(hubDoc.getElementById("card-mixed-host--claude"), null);
-  assert.equal(mixedHost.querySelectorAll(".card").length, 1);
-  assert.ok(hubDoc.getElementById("grid-healthy").querySelector("#machine-mixed-host"));
+  assert.equal(hubDoc.getElementById("cell-mixed-host--claude"), null);
+  assert.ok(hubDoc.getElementById("machine-mixed-host").classList.contains("healthy"));
   emitHub("machine", { name: "mixed-host", state: "online", providers: [] });
-  assert.equal(mixedHost.querySelectorAll(".card").length, 0);
-  assert.ok(mixedHost.querySelector(".machine-note").textContent.includes("dashboard.providers"));
-  assert.ok(hubDoc.getElementById("grid-attention").querySelector("#machine-mixed-host"));
+  assert.equal(hubDoc.getElementById("cell-mixed-host--agy"), null);
+  assert.ok(hubDoc.getElementById("machine-mixed-host").classList.contains("needs-attention"));
+  hubDoc.getElementById("machine-mixed-host").querySelector(".host-pick").click();
+  assert.ok(hubDoc.getElementById("inspector-card-slot").textContent.includes("dashboard.providers"));
 
   const { doc: unconfigured } = await runPage(machineHtml, "machine", {
     dashboard: { version: "1.4.2" }, providers: [],
@@ -2875,21 +2892,25 @@ const timeoutErr = {
   assert.ok(unconfigured.getElementById("root").textContent.includes("[dashboard]"));
   assert.ok(unconfigured.getElementById("root").textContent.includes("--config"));
 
-  // 2. Standalone machine mode: hides uninstalled providers and shows empty note when none installed.
+  // 2. Standalone machine mode: hides uninstalled providers, sorts A-Z, and shows empty note when none installed.
   const { doc: machineDoc, emit: emitMachine } = await runPage(machineHtml, "machine", {
     schema_version: 1,
     dashboard: { version: "1.4.2", auth: "none", started_at: "2026-12-10T20:00:00Z" },
     providers: [
+      card("gh", true, authed("gh", "dev")),
       card("codex", false, providerNotFound),
+      card("twg", true, authed("twg", "dev@example.com")),
       card("claude", true, timeoutErr),
+      card("agy", true, authed("agy", "dev@example.com")),
     ],
   });
   assert.equal(machineDoc.getElementById("card-codex"), null);
+  const standaloneOrder = [...machineDoc.getElementById("root").querySelectorAll(".card")].map((c) => c.id);
+  assert.deepEqual(standaloneOrder, ["card-agy", "card-twg", "card-claude", "card-gh"], "standalone cards must be sorted A-Z by display name");
   assert.ok(machineDoc.getElementById("card-claude").querySelector(".note.bad").textContent.includes("status check timed out"));
 
-  // Live checking feedback on header Check all and collapsed healthy machine, while keeping expanded hosts open.
-  const healthyHost = hubDoc.getElementById("machine-legacy-host");
-  healthyHost.open = true;
+  // Live checking feedback on header Check all and matrix row, while keeping the selected cell in the inspector.
+  hubDoc.getElementById("cell-legacy-host--claude").click();
   const checkingCard = card("agy", true, authed("agy", "user@example.com"));
   checkingCard.check.state = "checking";
   emitHub("machine", {
@@ -2903,19 +2924,20 @@ const timeoutErr = {
       checkingCard,
     ],
   });
-  assert.ok(healthyHost.open, "expanded host must stay open during live check updates");
+  assert.ok(hubDoc.getElementById("card-legacy-host--claude"), "selected inspector card stays open during live check updates");
   assert.ok(hubDoc.getElementById("check-all").textContent.includes("Checking"));
   assert.ok(hubDoc.getElementById("check-all").disabled);
-  assert.ok(healthyHost.querySelector("summary").textContent.includes("Checking"));
-  assert.ok(!healthyHost.querySelector(".machine-head").textContent.includes("legacy-host"));
+  assert.ok(hubDoc.getElementById("machine-legacy-host").textContent.includes("Checking"));
 
-  // Waiting (never connected) machine displays Offline instead of Not connected and does not repeat its hostname.
+  // Waiting (never connected) machine displays Offline instead of Not connected.
   emitHub("machine", { name: "envoy", display_name: null, state: "waiting", since: null, version: null, providers: [] });
-  const envoyHost = hubDoc.getElementById("machine-envoy");
-  assert.ok(envoyHost.querySelector("summary").textContent.includes("Offline"));
-  assert.ok(!envoyHost.textContent.includes("Not connected"));
-  assert.ok(!envoyHost.querySelector(".machine-head").textContent.includes("envoy"));
+  const envoyRow = hubDoc.getElementById("machine-envoy");
+  assert.ok(envoyRow.textContent.includes("Offline"));
+  assert.ok(!envoyRow.textContent.includes("Not connected"));
 
+  emitMachine("provider", card("agy", false, null, null));
+  emitMachine("provider", card("twg", false, null, null));
+  emitMachine("provider", card("gh", false, null, null));
   emitMachine("provider", card("claude", false, null, null));
   assert.equal(machineDoc.getElementById("card-claude"), null);
   assert.ok(machineDoc.getElementById("root").querySelector(".machine-note").textContent.includes("None of the enabled CLIs are installed on this machine."));

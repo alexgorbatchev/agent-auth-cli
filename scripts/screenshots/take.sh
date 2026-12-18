@@ -238,10 +238,10 @@ for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac m
   name="${entry%%:*}"
   start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
 done
-hub_cards='[...document.querySelectorAll(".card")].length === 60 && !document.querySelector(".badge.busy")'
-open_page "$hub_url" dark 960 720 "$hub_cards"
+hub_cards='document.querySelectorAll("#fleet-matrix .cell-btn").length === 60 && !document.querySelector("#fleet-matrix .cell-btn.busy")'
+open_page "$hub_url" dark 1280 820 "$hub_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
-ab wait --fn 'document.querySelector("#machine-laptop summary .machine-connection")?.textContent === "Offline"'
+ab wait --fn 'document.querySelector("#machine-laptop")?.textContent.includes("Offline")'
 ab wait 300
 shot hub-dark
 ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.5.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
@@ -253,43 +253,38 @@ ab wait --fn '[...document.querySelectorAll("dialog button")].some(b=>b.textCont
 ab click 'dialog .primary'
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
 ab press Escape
-ab click '#machine-build-server summary'
-ab wait --fn 'document.querySelector("#machine-build-server").open'
+ab click '#cell-build-server--codex'
+ab wait --fn '!!document.querySelector("#card-build-server--codex")'
 shot hub-details-dark
-ab click '#machine-build-server summary'
-ab wait --fn '!document.querySelector("#machine-build-server").open'
-ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 8 || document.querySelectorAll("#grid-attention > .machine").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop summary .ok")) throw new Error("offline host shows green state");'
-open_page "$hub_url" light 390 844 'document.querySelector("#machine-laptop summary .machine-connection")?.textContent === "Offline" && !document.querySelector(".badge.busy")'
+ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length !== 8 || document.querySelectorAll("#fleet-matrix tbody tr.needs-attention").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop .host-dot.ok")) throw new Error("offline host shows green state");'
+open_page "$hub_url" light 390 844 'document.querySelector("#machine-laptop")?.textContent.includes("Offline") && !document.querySelector(".badge.busy")'
 shot hub-phone
 ab click "#upgrades"
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
 ab screenshot "$out/upgrades-phone.png"
 ab press Escape
-ab click '#machine-laptop summary'
+ab click '#cell-laptop--codex'
 ab click '#card-laptop--codex .disclosure'
 ab wait --fn '!!document.querySelector("#card-laptop--codex .facts:not([hidden])")'
 ab eval 'if (document.querySelector("#card-laptop--codex .slot-check button:not(:disabled)")) throw new Error("offline action enabled");'
-ab click '#machine-laptop summary'
 
-# Exercise disclosure and live movement between groups without losing the open host.
-ab eval 'if ([...document.querySelectorAll("summary")].some(s => s.textContent.includes("null"))) throw new Error("null rendered in summary"); for (const grid of document.querySelectorAll(".machine-grid")) { const names = [...grid.querySelectorAll("summary strong")].map(n => n.textContent); if (JSON.stringify(names) !== JSON.stringify([...names].sort((a,b) => a.localeCompare(b)))) throw new Error("hosts not alphabetical"); }'
-ab click '#machine-workstation summary'
+# Exercise matrix ordering and live status movement without losing inspector selection.
+ab eval 'const rows = [...document.querySelectorAll("#fleet-matrix tbody tr .host-name-text")].map(n => n.textContent); if (JSON.stringify(rows) !== JSON.stringify([...rows].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("hosts not alphabetical"); const cols = [...document.querySelectorAll("#fleet-matrix thead th:not(.host-h)")].map(n => n.textContent.trim()); if (JSON.stringify(cols) !== JSON.stringify([...cols].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("providers not alphabetical");'
+ab click '#cell-workstation--codex'
 ab click '#card-workstation--codex button[data-focus="logout"]'
 ab wait --fn '!!document.querySelector("#card-workstation--codex .danger.solid")'
 ab click '#card-workstation--codex .danger.solid'
-ab wait --fn 'document.querySelector("#grid-attention > #machine-workstation") && document.querySelector("#machine-workstation").open && !!document.querySelector("#machine-workstation summary .machine-provider.warn")'
-ab eval 'if (document.querySelectorAll("#grid-healthy > .machine").length !== 7) throw new Error("healthy count not updated"); if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
-
-# Overview keeps details out of sight, uses CSS SVG icons, and preserves badge geometry.
-ab eval 'for (const host of document.querySelectorAll("#grid-healthy > .machine")) { if (host.querySelector("summary .machine-provider") || host.querySelectorAll("summary .host-icon-check").length !== 1) throw new Error("healthy summary is not minimal"); } for (const badge of document.querySelectorAll("summary .machine-provider")) { const css = getComputedStyle(badge); if (css.borderRadius !== "999px" || css.fontSize !== "12px" || css.borderTopWidth !== "1px") throw new Error("badge styling changed"); if (!getComputedStyle(badge.querySelector(".host-icon")).maskImage.includes("data:image/svg+xml")) throw new Error("status icon is not CSS SVG"); } const host = document.querySelector("#machine-build-server"); if (getComputedStyle(host).borderRadius !== "1.5px" || getComputedStyle(host).borderLeftWidth !== "0px") throw new Error("host styling changed"); if (host.querySelector("summary .machine-issues")) throw new Error("sign-out details shown in overview");'
+ab wait --fn 'document.querySelector("#machine-workstation.needs-attention") && !!document.querySelector("#cell-workstation--codex.warn") && !!document.querySelector("#card-workstation--codex")'
+ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length !== 7) throw new Error("healthy count not updated"); if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
 
 # Select two different targets, including individual and fleet-wide opt-out.
-ab click '#machine-build-server summary'
+ab click '#cell-build-server--codex'
 ab click '#card-build-server--codex button[data-focus="logout"]'
 ab click '#card-build-server--codex .danger.solid'
 ab wait --fn '!!document.querySelector("#card-build-server--codex .slot-signin button.primary:not(:disabled)")'
-open_page "$hub_url" dark 960 720 '!!document.querySelector("#card-workstation--codex .slot-signin button.primary:not(:disabled)")'
-ab click '#machine-workstation summary'
+open_page "$hub_url" dark 1280 780 '!!document.querySelector("#fleet-matrix")'
+ab click '#cell-workstation--codex'
+ab wait --fn '!!document.querySelector("#card-workstation--codex .slot-signin button.primary:not(:disabled)")'
 ab eval 'const refs = [...document.querySelectorAll(".mark svg [id]")].map(el => el.id); if (!refs.length || new Set(refs).size !== refs.length) throw new Error("provider marks share SVG IDs");'
 ab click '#card-workstation--codex .slot-signin button'
 ab wait --fn 'document.querySelector("dialog").textContent.includes("Will sign in on 2 machines")'
