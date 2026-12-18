@@ -2812,8 +2812,12 @@ const timeoutErr = {
   // Matrix rows and columns are strictly alphanumeric, and uninstalled codex is hidden everywhere.
   const colHeaders = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("th")]
     .filter((th) => !th.classList.contains("host-h"))
-    .map((th) => th.textContent.trim());
+    .map((th) => th.querySelector(".th-id").textContent.trim());
   assert.deepEqual(colHeaders, ["agy", "claude"], "matrix columns must be A-Z and omit uninstalled codex");
+  // Clicking a provider column header opens the fleet-wide provider inspector.
+  hubDoc.getElementById("col-agy").click();
+  assert.ok(hubDoc.getElementById("provider-inspector-agy"), "clicking provider header opens provider inspector");
+  assert.ok(hubDoc.getElementById("provider-inspector-agy").textContent.includes("signs in per machine"));
   const rowNames = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("tr")]
     .map((tr) => tr.getAttribute("data-machine-row"))
     .filter(Boolean);
@@ -2854,7 +2858,7 @@ const timeoutErr = {
   assert.ok(hubDoc.getElementById("cell-empty-host--codex"), "reinstalled codex cell appears");
   const colsWithCodex = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("th")]
     .filter((th) => !th.classList.contains("host-h"))
-    .map((th) => th.textContent.trim());
+    .map((th) => th.querySelector(".th-id").textContent.trim());
   assert.deepEqual(colsWithCodex, ["agy", "claude", "codex"], "new column inserted in A-Z order");
 
   emitHub("machine", {

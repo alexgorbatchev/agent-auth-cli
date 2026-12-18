@@ -269,7 +269,7 @@ ab wait --fn '!!document.querySelector("#card-laptop--codex .facts:not([hidden])
 ab eval 'if (document.querySelector("#card-laptop--codex .slot-check button:not(:disabled)")) throw new Error("offline action enabled");'
 
 # Exercise matrix ordering and live status movement without losing inspector selection.
-ab eval 'const rows = [...document.querySelectorAll("#fleet-matrix tbody tr .host-name-text")].map(n => n.textContent); if (JSON.stringify(rows) !== JSON.stringify([...rows].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("hosts not alphabetical"); const cols = [...document.querySelectorAll("#fleet-matrix thead th:not(.host-h)")].map(n => n.textContent.trim()); if (JSON.stringify(cols) !== JSON.stringify([...cols].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("providers not alphabetical");'
+ab eval 'const rows = [...document.querySelectorAll("#fleet-matrix tbody tr .host-name-text")].map(n => n.textContent); if (JSON.stringify(rows) !== JSON.stringify([...rows].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("hosts not alphabetical"); const cols = [...document.querySelectorAll("#fleet-matrix thead th .th-id")].map(n => n.textContent.trim()); if (JSON.stringify(cols) !== JSON.stringify([...cols].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("providers not alphabetical");'
 ab click '#cell-workstation--codex'
 ab click '#card-workstation--codex button[data-focus="logout"]'
 ab wait --fn '!!document.querySelector("#card-workstation--codex .danger.solid")'

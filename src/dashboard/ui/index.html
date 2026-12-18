@@ -261,9 +261,33 @@ table.matrix thead th.host-h {
   border-right: 1px solid var(--border);
 }
 .th-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.th-cell .mark { width: 18px; height: 18px; font-size: 11px; }
-.th-cell .mark svg { width: 16px; height: 16px; }
-.th-cell span:last-child { max-width: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%;
+  border: 0; background: transparent; padding: 4px 2px; border-radius: 6px;
+  cursor: pointer; color: inherit; font: inherit;
+}
+.th-btn:hover { background: color-mix(in srgb, var(--accent-soft) 60%, transparent); color: var(--text); }
+table.matrix thead th.col-selected { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); color: var(--text); }
+.th-btn .mark { width: 18px; height: 18px; font-size: 11px; }
+.th-btn .mark svg { width: 16px; height: 16px; }
+.th-btn .th-id { max-width: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-fleet {
+  font-size: 9px; line-height: 1; padding: 2px 4px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); font-weight: 600; letter-spacing: 0.02em;
+}
+.provider-inspector { display: flex; flex-direction: column; gap: 12px; }
+.provider-inspector-head { display: flex; align-items: center; gap: 10px; }
+.provider-inspector-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.provider-inspector-sub { font-size: 12px; color: var(--muted); }
+.provider-inspector-note { margin: 0; font-size: 12px; color: var(--muted); }
+.provider-host-list { display: flex; flex-direction: column; gap: 6px; }
+.provider-host-row {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+  border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 12px;
+}
+.provider-host-row .ph-name { font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-host-row .badge { height: 20px; padding: 0 7px; font-size: 10.5px; }
 table.matrix tbody tr { border-bottom: 1px solid var(--border); }
 table.matrix tbody tr:last-child { border-bottom: 0; }
 table.matrix tbody tr.needs-attention td.host-col { box-shadow: inset 3px 0 0 var(--warn); }
@@ -573,6 +597,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     checkMachinePending: new Set(),
     selectedKey: null,
     selectedMachine: null,
+    selectedProvider: null,
   };
 
   function sortAlpha(a, b) {
@@ -877,7 +902,10 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     };
     let offline = 0, signed = 0, skipped = 0;
     const rows = [];
-    for (const m of state.machines.values()) {
+    const machinesSorted = [...state.machines.values()].sort(
+      (a, b) => sortAlpha(hostLabel(a), hostLabel(b)) || sortAlpha(a.name, b.name)
+    );
+    for (const m of machinesSorted) {
       const c = m.providers.find(c => c.descriptor.id === "codex");
       if (m.state !== "online") { offline++; continue; }
       if (c?.check.report?.status === "authenticated") { signed++; continue; }
@@ -1036,7 +1064,10 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       }
     }
     if (HUB) {
-      for (const m of state.machines.values()) {
+      const machinesSorted = [...state.machines.values()].sort(
+      (a, b) => sortAlpha(hostLabel(a), hostLabel(b)) || sortAlpha(a.name, b.name)
+    );
+    for (const m of machinesSorted) {
         const mbtn = $(`check-machine-${m.name}`);
         if (!mbtn) continue;
         const checking = state.checkMachinePending.has(m.name)
@@ -1516,7 +1547,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     const signInClass = signedIn ? "btn" : "btn primary";
     let signInBtn = null;
     if (offerSignIn && HUB && state.dashboard.codex_fleet && card.fleet_capable && report?.status === "unauthenticated") {
-      signInBtn = h("button", { class: signInClass, disabled: busy || checking, onclick: () => fleetLogin(id) }, signInLabel);
+      signInBtn = h("button", { class: signInClass, disabled: busy || checking, onclick: () => fleetLogin(id) }, "Sign in (fleet)…");
     } else if (offerSignIn && d.supported_methods.length > 1) {
       // With several methods, Sign in is a menu: picking a method starts the sign-in, so there is
       // no way to start one without choosing.
@@ -1595,11 +1626,20 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   function selectCell(key) {
     state.selectedKey = key;
     state.selectedMachine = machineOf(key);
+    state.selectedProvider = null;
+    renderHub();
+  }
+
+  function selectProvider(pid) {
+    state.selectedProvider = pid;
+    state.selectedKey = null;
+    state.selectedMachine = null;
     renderHub();
   }
 
   function selectMachine(name) {
     state.selectedMachine = name;
+    state.selectedProvider = null;
     const m = state.machines.get(name);
     const avail = (m?.providers || [])
       .filter((c) => c.descriptor.available)
@@ -1660,7 +1700,10 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     if (state.selectedMachine && !state.machines.has(state.selectedMachine)) {
       state.selectedMachine = null;
     }
-    if (!state.selectedKey && !state.selectedMachine) {
+    if (state.selectedProvider && !providerSet.has(state.selectedProvider)) {
+      state.selectedProvider = null;
+    }
+    if (!state.selectedKey && !state.selectedMachine && !state.selectedProvider) {
       if (attentionCells.length) {
         state.selectedKey = attentionCells[0].key;
         state.selectedMachine = attentionCells[0].machine.name;
@@ -1680,7 +1723,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     // 1. Matrix bar + legend
     const bar = h("div", { class: "matrix-bar" },
       h("strong", { text: "Fleet Matrix" }),
-      h("span", { text: `${onlineCount}/${machines.length} online · providers sorted A–Z` }),
+      h("span", { text: `${onlineCount}/${machines.length} online · click a cell or provider header` }),
       h("span", { class: "spacer" }),
       h("div", { class: "matrix-legend", "aria-hidden": "true" },
         h("span", { class: "leg" }, h("span", { class: "leg-chip ok", text: "✓" }), "Signed in"),
@@ -1693,8 +1736,20 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     const thead = h("thead", null,
       h("tr", null,
         h("th", { class: "host-h", scope: "col", text: "Machine" }),
-        ...providers.map((pid) => h("th", { scope: "col", title: displayName(pid) },
-          h("div", { class: "th-cell" }, markFor(pid), h("span", { text: pid }))))));
+        ...providers.map((pid) => {
+          const isFleet = pid === "codex" && Boolean(state.dashboard?.codex_fleet);
+          const colSel = state.selectedProvider === pid;
+          return h("th", { scope: "col", class: colSel ? "col-selected" : null, title: isFleet ? `${displayName(pid)} · supports approve-once fleet sign-in` : displayName(pid) },
+            h("button", {
+              class: "th-btn", id: `col-${pid}`, type: "button",
+              "aria-pressed": String(colSel),
+              "aria-label": `${displayName(pid)} across fleet`,
+              onclick: () => selectProvider(pid),
+            },
+            markFor(pid),
+            h("span", { class: "th-id", text: pid }),
+            isFleet ? h("span", { class: "th-fleet", text: "fleet" }) : null));
+        })));
 
     const tbody = h("tbody", null, ...machines.map((m) => {
       const online = m.state === "online";
@@ -1793,11 +1848,56 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     matrixPane.replaceChildren(bar, matrixCard, summaryStrip);
 
     // 4. Side inspector (preserve focus if active inside #inspector-card-slot)
-    renderInspector(inspectorPane, attentionCells);
+    renderInspector(inspectorPane, attentionCells, machines);
     syncCheckButtons();
   }
 
-  function renderInspector(inspectorPane, attentionCells) {
+  function renderProviderInspector(slot, pid, machines) {
+    const entries = [];
+    for (const m of machines) {
+      const c = m.providers.find((p) => p.descriptor.id === pid && p.descriptor.available);
+      if (c) entries.push({ machine: m, card: c, key: keyFor(m.name, pid), summary: cellSummary(c, m.state === "online") });
+    }
+    const online = entries.filter((e) => e.machine.state === "online");
+    const okCount = online.filter((e) => e.summary.cls === "ok").length;
+    const isCodexFleet = pid === "codex" && Boolean(state.dashboard?.codex_fleet);
+    const eligible = isCodexFleet
+      ? online.filter((e) =>
+        e.card.fleet_capable && e.card.check.report?.status === "unauthenticated"
+        && e.card.check.state === "idle" && e.card.logout.state === "idle"
+        && !ACTIVE.has(e.card.session?.status))
+      : [];
+
+    const head = h("div", { class: "provider-inspector-head" },
+      markFor(pid),
+      h("div", null,
+        h("h3", { text: displayName(pid) }),
+        h("div", { class: "provider-inspector-sub", text: `${okCount}/${online.length} online hosts signed in` })));
+
+    const actionArea = isCodexFleet
+      ? h("div", { class: "stack" },
+        h("button", {
+          class: "btn primary", id: "fleet-signin-col", type: "button",
+          disabled: !eligible.length,
+          onclick: () => eligible.length && fleetLogin(eligible[0].key),
+        }, eligible.length ? `Sign in across fleet (${eligible.length})` : "All eligible hosts signed in"),
+        h("p", { class: "provider-inspector-note", text: "Approve once to sign in across all or selected online machines." }))
+      : h("p", { class: "provider-inspector-note", text: `${displayName(pid)} signs in per machine. Pick a host below to check or sign in.` });
+
+    const list = h("div", { class: "provider-host-list" },
+      ...entries.map((e) => h("div", { class: "provider-host-row" },
+        h("span", { class: `host-dot ${e.summary.cls}`, "aria-hidden": "true" }),
+        h("span", { class: "ph-name", text: hostLabel(e.machine), title: hostLabel(e.machine) }),
+        h("span", { class: `badge ${e.summary.cls}`, text: e.summary.text }),
+        h("button", {
+          class: "btn small", type: "button",
+          onclick: () => selectCell(e.key),
+        }, "Inspect"))));
+
+    slot.replaceChildren(h("div", { class: "provider-inspector", id: `provider-inspector-${pid}` }, head, actionArea, list));
+  }
+
+  function renderInspector(inspectorPane, attentionCells, machines) {
     const selMachine = state.selectedMachine ? state.machines.get(state.selectedMachine) : null;
     const selCard = state.selectedKey ? state.cards.get(state.selectedKey) : null;
 
@@ -1811,22 +1911,23 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       inspectorPane.replaceChildren(hostBar, slot, queueWrap);
     }
 
-    if (selMachine) {
+    if (state.selectedProvider) {
+      hostBar.hidden = true;
+      renderProviderInspector(slot, state.selectedProvider, machines);
+    } else if (selMachine) {
       hostBar.hidden = false;
       hostBar.replaceChildren(
         h("strong", { text: hostLabel(selMachine) }),
         h("span", { class: "meta", "data-machine": selMachine.name, text: machineMeta(selMachine) }));
+      if (selCard && selCard.descriptor.available) {
+        renderCard(state.selectedKey);
+      } else {
+        const note = machineEmptyNote(selMachine) || "Select a cell in the matrix to inspect or sign in.";
+        slot.replaceChildren(h("p", { class: "machine-note", text: note }));
+      }
     } else {
       hostBar.hidden = true;
-    }
-
-    if (selCard && selCard.descriptor.available) {
-      renderCard(state.selectedKey);
-    } else if (selMachine) {
-      const note = machineEmptyNote(selMachine) || "Select a cell in the matrix to inspect or sign in.";
-      slot.replaceChildren(h("p", { class: "machine-note", text: note }));
-    } else {
-      slot.replaceChildren(h("p", { class: "machine-note", text: "Select a cell in the matrix to inspect or sign in." }));
+      slot.replaceChildren(h("p", { class: "machine-note", text: "Select a cell or provider header in the matrix to inspect or sign in." }));
     }
 
     const nextItems = attentionCells.filter((item) => item.key !== state.selectedKey);
