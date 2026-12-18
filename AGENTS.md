@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-11-21 07:00
+last_modified: 2026-12-18 07:57
 status: current
 ---
 
@@ -31,4 +31,5 @@ Development requires Rust 1.89+, `just`, `cargo-llvm-cov`, and the `llvm-tools-p
 - **Home folding**: Route every printed path and diagnostic message through `cli_command_kit::fold_home` / `fold_message` in both human and agent modes while keeping native paths for filesystem and subprocess calls.
 - **Secrets hygiene**: Never persist authorization codes or callback URLs to disk, session metadata, or logs. Strictly validate loopback callback URLs before local replay.
 - **Hub listener separation**: The hub's connector listener (`--connect-listen`) serves only `/connect` and `/health`. Never add page or API routes to it: deployments expose it to machines without the page's authenticating proxy.
+- **Provider icons**: Every registered provider must have an embedded inline SVG icon in the dashboard UI (`LOGOS` in `src/dashboard/ui/index.html`), enforced by `tests/dashboard.rs` and verified in dashboard screenshots.
 - **Public repository hygiene**: Keep issue-tracker numbers, ticket text, and private internal hostnames out of commits, pull requests, and tracked files. Keep `bin/`, `.tmp/`, `.state/`, and `.cache/` ignored. Preserve MIT attribution to `Alex Gorbatchev`.

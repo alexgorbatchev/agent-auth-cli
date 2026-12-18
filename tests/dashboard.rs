@@ -3511,3 +3511,16 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
     hub.server.stop().await;
     fx.reap_sessions().await;
 }
+
+#[test]
+fn every_registered_provider_has_an_embedded_svg_icon() {
+    let html = include_str!("../src/dashboard/ui/index.html");
+    let registry = agent_auth_cli::providers::ProviderRegistry::new();
+    for adapter in registry.all() {
+        let id = adapter.id();
+        assert!(
+            html.contains(&format!(r#""{id}": "<svg "#)),
+            "provider `{id}` must have an embedded SVG icon in dashboard UI LOGOS"
+        );
+    }
+}
