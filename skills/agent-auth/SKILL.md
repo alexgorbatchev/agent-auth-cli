@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp and Fly.io. Includes CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io and AWS. Includes CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-17 07:07
+  last_modified: 2026-12-18 07:35
   status: current
 ---
 
@@ -31,14 +31,14 @@ change. `provider list` shows installation (`available`), `supports_usage` and `
 3. Relay `auth_url`, any `user_code` and `expected_input.prompt` to the user.
 4. When `expected_input.required` is `false` and the user pasted nothing (device flows, local
    callback), run `AGENT=1 agent-auth session wait <id> --json`. When the user returned a code or
-   callback URL (`claude`, `agy`, `gcloud`, `fly`, remote `gws` or `codex --method oauth`), run
+   callback URL (`claude`, `agy`, `gcloud`, `fly`, `aws`, remote `gws` or `codex --method oauth`), run
    `printf '%s' "$USER_INPUT" | AGENT=1 agent-auth session submit <id> --input-stdin --json`.
 5. Abandon with `AGENT=1 agent-auth session cancel <id> --json`.
 
 Provider rules:
 
 - `gws`: check the required scopes before login. The default requests read-only Gmail, Calendar and Drive access. See [scope selection](references/providers.md#cloud-and-developer-tools) for custom grants.
-- `gcloud` and `fly`: submit the browser code through stdin. Warn the user that Fly.io resets saved WireGuard peers and per-login settings before approval.
+- `gcloud`, `fly`, and `aws`: submit the browser code through stdin. Warn the user that Fly.io resets saved WireGuard peers and per-login settings before approval.
 - `docker`, `vercel` and `amp`: relay the device link and code, then wait. For `npm`, relay only the web link and wait. Docker Hub and npm use the public registries.
 - `twg`: check the target machine's `TWG_SITE` and `TWG_PROFILE`, relay the activation URL and code,
   then wait. Never request tokens or accept terms for the user. Get explicit approval before sign-out:

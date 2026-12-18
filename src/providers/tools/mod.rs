@@ -28,6 +28,7 @@ pub(super) enum Tool {
     Vercel,
     Amp,
     Fly,
+    Aws,
 }
 
 impl Tool {
@@ -63,6 +64,9 @@ impl Tool {
             Self::Fly => {
                 cmd.env("FLY_NO_UPDATE_CHECK", "1");
             }
+            Self::Aws => {
+                cmd.env("AWS_PAGER", "").env("AWS_CLI_AUTO_PROMPT", "off");
+            }
             _ => {}
         }
         cmd
@@ -83,6 +87,12 @@ impl Tool {
             Self::Amp => &["AMP_API_KEY"],
             Self::Npm => &["NPM_TOKEN", "NODE_AUTH_TOKEN"],
             Self::Docker => &["DOCKER_AUTH_CONFIG"],
+            Self::Aws => &[
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN",
+                "AWS_WEB_IDENTITY_TOKEN_FILE",
+            ],
         };
         keys.iter()
             .any(|k| std::env::var_os(k).is_some_and(|s| !s.is_empty()))
@@ -140,9 +150,38 @@ impl Tool {
             Self::Fly => {
                 cmd.args(["auth", "login"]);
             }
+            Self::Aws => {
+                cmd.args(["login", "--remote"]);
+                if std::env::var_os("AWS_REGION").is_none()
+                    && std::env::var_os("AWS_DEFAULT_REGION").is_none()
+                    && !aws_config_has_region(ctx)
+                {
+                    cmd.args(["--region", "us-east-1"]);
+                }
+            }
         }
         Ok(cmd)
     }
+}
+
+fn aws_config_has_region(ctx: &ProviderContext) -> bool {
+    let path = std::env::var_os("AWS_CONFIG_FILE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            ctx.home
+                .clone()
+                .or_else(dirs::home_dir)
+                .map(|p| p.join(".aws/config"))
+        });
+    let Some(path) = path else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    text.lines()
+        .map(str::trim)
+        .any(|line| line.starts_with("region") && line.contains('='))
 }
 
 #[async_trait]
@@ -156,6 +195,7 @@ impl ProviderAdapter for Tool {
             Self::Vercel => "vercel",
             Self::Amp => "amp",
             Self::Fly => "fly",
+            Self::Aws => "aws",
         }
     }
     fn binary_name(&self) -> &'static str {
@@ -196,7 +236,7 @@ impl ProviderAdapter for Tool {
         let (term, mut child) = Terminal::spawn(
             cmd,
             self.id(),
-            matches!(self, Self::Docker | Self::Gcloud | Self::Fly),
+            matches!(self, Self::Docker | Self::Gcloud | Self::Fly | Self::Aws),
         )
         .map_err(|e| super::launch_failed(self.id(), e))?;
         let result = timeout(limit, self.challenge(&term))

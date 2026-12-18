@@ -203,6 +203,7 @@ fn broken_provider_executables_report_the_same_launch_failure() {
         "vercel",
         "amp",
         "fly",
+        "aws",
     ] {
         let fx = Fixture::new(tool, "#!/missing-interpreter\n");
         let result = fx.run(&["provider", "status", tool], None);
@@ -518,7 +519,9 @@ fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
 }
 
 const TOOLS: &str = include_str!("fixtures/tools");
-const NEW_TOOLS: [&str; 7] = ["gws", "gcloud", "docker", "npm", "vercel", "amp", "fly"];
+const NEW_TOOLS: [&str; 8] = [
+    "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws",
+];
 
 #[test]
 fn native_web_logins_verify_the_target_cli_and_keep_codes_private() {
@@ -539,7 +542,7 @@ fn native_web_logins_verify_the_target_cli_and_keep_codes_private() {
         let submit =
             |value: &str| fx.run(&["session", "submit", &id, "--input-stdin"], Some(value));
         assert_eq!(submit("SECRET\nsecond")["error"]["code"], "invalid_input");
-        let result = if matches!(tool, "gcloud" | "fly") {
+        let result = if matches!(tool, "gcloud" | "fly" | "aws") {
             assert_eq!(snapshot["expected_input"]["required"], true);
             submit("4/alpha-test")
         } else {
@@ -716,6 +719,11 @@ fn ambiguous_accounts_and_unverified_sign_ins_do_not_report_success() {
         ("gws", r#"{"auth_method":"oauth2"}"#, "verification_failed"),
         ("amp", r#"{"accounts":{}}"#, "invalid_response"),
         ("npm", "two names", "invalid_response"),
+        (
+            "aws",
+            r#"{"Arn":"arn:aws:iam::123:root"}"#,
+            "invalid_response",
+        ),
     ] {
         let fx = Fixture::new(tool, &format!("#!/bin/sh\necho '{output}'\n"));
         assert_eq!(

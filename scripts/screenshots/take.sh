@@ -83,7 +83,7 @@ start_machine() {
   "$setup" "$dir/home"
   local tool
   if [[ "$setup" = all_tools ]]; then
-    for tool in gws gcloud docker npm vercel amp fly; do
+    for tool in gws gcloud docker npm vercel amp fly aws; do
       cp "$repo/tests/fixtures/tools" "$dir/$tool"
       chmod 700 "$dir/$tool"
       set -- "$@" --provider-bin "$tool=$dir/$tool"
@@ -185,11 +185,11 @@ stop_servers
 
 all_tools() {
   signed_in_mix "$1"
-  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly}
-  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","twg","gws","gcloud","docker","npm","vercel","amp","fly"]' >"$1/../config.toml"
+  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws}
+  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws"]' >"$1/../config.toml"
 }
 start_machine workstation all_tools
-all_cards='document.querySelectorAll(".card").length === 13 && !document.querySelector(".badge.busy")'
+all_cards='document.querySelectorAll(".card").length === 14 && !document.querySelector(".badge.busy")'
 open_page "$dashboard_url" dark 960 720 "$all_cards"
 check_provider_icons
 shot providers-dark
@@ -244,7 +244,7 @@ stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn 'document.querySelector("#machine-laptop summary .machine-connection")?.textContent === "Offline"'
 ab wait 300
 shot hub-dark
-ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.3.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
+ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"2.5.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
 ab click '#upgrades'
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Latest release")'
 ab screenshot "$out/upgrades-dark.png"

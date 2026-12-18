@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-17 07:07
+last_modified: 2026-12-18 07:35
 status: current
 ---
 
@@ -10,7 +10,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 - `agent-auth`: root command; prints help when no subcommand is given.
 - `agent-auth provider`: provider command group.
-- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`), their default and supported methods, usage and logout support, and whether each binary is on `PATH`.
+- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`), their default and supported methods, usage and logout support, and whether each binary is on `PATH`.
 - `agent-auth provider status [name]`: inspect authentication status for one provider or all installed providers when `[name]` is omitted.
 - `agent-auth provider usage [name]`: fetch normalized usage and rate-limit quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`) for one provider or all installed providers when `[name]` is omitted.
 - `agent-auth provider login <name>`: launch a detached per-session worker, wait for the provider auth URL (and optional user code), print the session snapshot, and exit immediately.
@@ -106,7 +106,7 @@ Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` befor
 | `--auth <mode>` | string | `token` | `dashboard serve` | `token` requires the access token; `none` allows every request and is refused unless `--listen` is loopback |
 | `--token-file <path>` | path | unset; fresh token per start | `dashboard serve` | Read the token from this file, creating it (`0600`) with a fresh random token when missing, so the token survives restarts |
 | `--home <dir>` | path | unset; inherits native home | `dashboard serve` | Provider home directory for every status check, sign-in, and sign-out the dashboard runs |
-| `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `dashboard serve` | Provider executable override for one provider (`codex`, `claude`, `agy`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, or alias `antigravity`); repeat for each provider |
+| `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `dashboard serve` | Provider executable override for one provider (`codex`, `claude`, `agy`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, or alias `antigravity`); repeat for each provider |
 | `--hub <url>` | value (https URL; http on loopback) | unset | `dashboard serve` | Hub connector address to connect to; requires `--hub-token-file` |
 | `--display-name <name>` | string, 1–80 characters, trimmed, no control characters | enrolled name | `dashboard serve` | Human-readable hub label; requires `--hub`; does not change routing or credentials |
 | `--hub-token-file <path>` | path | unset | `dashboard serve` | This machine's hub token from `dashboard enroll`; requires `--hub` |
@@ -136,7 +136,7 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `POST /api/access` `{"token":"..."}`: exchanges the token for an `HttpOnly`, `SameSite=Strict` cookie (`204`); wrong token `401 dashboard_unauthorized`. With `--auth none` always `204`.
 - Every other `/api/*` request without a valid cookie: `401 dashboard_unauthorized`.
 - Every `POST` needs `Content-Type: application/json` and, when an `Origin` header is present, an origin equal to `http://<listen>` or the `--public-url` origin; otherwise `403 dashboard_forbidden_origin`.
-- `GET /api/dashboard`: `{"schema_version":1,"dashboard":{"version","auth","started_at"},"providers":[ProviderCard...]}` for enabled providers in registry order (`codex`, `claude`, `agy`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`).
+- `GET /api/dashboard`: `{"schema_version":1,"dashboard":{"version","auth","started_at"},"providers":[ProviderCard...]}` for enabled providers in registry order (`codex`, `claude`, `agy`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`).
 - `ProviderCard`: `{"schema_version":1,"descriptor":ProviderDescriptor,"check":{"state":"idle"|"checking","checked_at":RFC3339|null,"report":ProviderStatusReport|null},"session":SessionSnapshot|null,"logout":{"state":"idle"|"running","error":ErrorDetail|null}}`. `session` is the newest non-terminal sign-in for the provider from any client, else the last terminal one until dismissed.
 - `POST /api/providers/{id}/check` `{}`: `202 ProviderCard`; coalesces onto an in-flight check. When `descriptor.available` is `false`, no probe runs and any stale check state is cleared.
 - `POST /api/check` `{}`: `202 {"schema_version":1,"providers":[ProviderCard...]}`; checks every enabled, available provider concurrently and skips uninstalled binaries.

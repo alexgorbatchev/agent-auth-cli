@@ -30,6 +30,18 @@ fn valid_code(s: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
 }
 
+fn aws_signin_host(host: &str) -> bool {
+    host == "signin.aws.amazon.com"
+        || host
+            .strip_suffix(".signin.aws.amazon.com")
+            .is_some_and(|region| {
+                !region.is_empty()
+                    && region
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
+}
+
 impl Tool {
     pub(super) async fn challenge(self, term: &Terminal) -> Result<AuthChallenge> {
         let mut text = String::new();
@@ -164,6 +176,16 @@ impl Tool {
                 ExpectedInputKind::Code,
                 "Fly.io clears saved WireGuard peers and per-login settings on sign-in. Approve and paste the one-time code to continue.",
             ),
+            Self::Aws
+                if aws_signin_host(host)
+                    && path == "/v1/authorize"
+                    && param(url, "response_type")? == "code" =>
+            {
+                (
+                    ExpectedInputKind::Code,
+                    "Approve AWS sign-in in your browser, then paste the authorization code.",
+                )
+            }
             _ => return None,
         };
         Some(AuthChallenge {

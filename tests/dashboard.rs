@@ -1007,14 +1007,16 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
             &format!("twg={}", fx.root.join("twg").display()),
         ])
         .args(
-            ["gws", "gcloud", "docker", "npm", "vercel", "amp", "fly"]
-                .into_iter()
-                .flat_map(|name| {
-                    [
-                        "--provider-bin".to_string(),
-                        format!("{name}={}", fx.root.join(name).display()),
-                    ]
-                }),
+            [
+                "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws",
+            ]
+            .into_iter()
+            .flat_map(|name| {
+                [
+                    "--provider-bin".to_string(),
+                    format!("{name}={}", fx.root.join(name).display()),
+                ]
+            }),
         )
         .args(extra)
         .arg("--json")
@@ -1080,7 +1082,8 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
             "npm",
             "vercel",
             "amp",
-            "fly"
+            "fly",
+            "aws"
         ]
     );
     let token = fx.root.join("connector");
@@ -3440,7 +3443,9 @@ async fn fleet_upgrade_permissions_persistence_and_policies() {
 async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
     let fx = Fixture::new();
     let hub = start_hub(vec![enrolled("box", MACHINE_TOKEN)], AuthMode::None, None).await;
-    let tools = ["gws", "gcloud", "docker", "npm", "vercel", "amp", "fly"];
+    let tools = [
+        "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws",
+    ];
     for name in tools {
         OpenOptions::new()
             .create_new(true)
@@ -3479,7 +3484,7 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
         m["state"] == "online"
             && m["providers"]
                 .as_array()
-                .is_some_and(|cards| cards.len() == 7 && cards.iter().all(idle_check))
+                .is_some_and(|cards| cards.len() == tools.len() && cards.iter().all(idle_check))
     })
     .await;
     for tool in tools {

@@ -30,6 +30,7 @@ impl Tool {
             Self::Vercel => &["whoami"],
             Self::Amp => &["account", "list", "--json"],
             Self::Fly => &["auth", "whoami"],
+            Self::Aws => &["sts", "get-caller-identity", "--output", "json"],
         }
     }
 
@@ -67,6 +68,16 @@ impl Tool {
                     "not authenticated",
                     "you must be authenticated",
                     "no auth token",
+                ],
+                Self::Aws => &[
+                    "unable to locate credentials",
+                    "nocredentials",
+                    "expiredtoken",
+                    "invalidclienttokenid",
+                    "token has expired",
+                    "sso session associated with this profile has expired",
+                    "error loading sso token",
+                    "failed to refresh cached credentials",
                 ],
                 _ => &[],
             };
@@ -176,6 +187,25 @@ impl Tool {
                     .find_map(|k| a[k].as_str().and_then(identity))
             }
             Self::Npm | Self::Vercel | Self::Fly => Some(identity(&stdout).ok_or_else(bad)?),
+            Self::Aws => {
+                let v = json()?;
+                let acct_id = v["Account"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(bad)?;
+                account.workspace = Some(acct_id.to_owned());
+                account.profile = std::env::var("AWS_PROFILE")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty());
+                if !self.overrides() {
+                    account.credential_type = CredentialType::Oauth;
+                }
+                let arn_id = v["Arn"]
+                    .as_str()
+                    .and_then(|arn| arn.rsplit('/').next())
+                    .and_then(identity);
+                Some(arn_id.unwrap_or_else(|| AccountIdentity::AccountId(acct_id.to_owned())))
+            }
         };
         if let Some(id) = id {
             account = account.with_identity(id)

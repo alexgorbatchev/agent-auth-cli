@@ -22,6 +22,9 @@ case "$tool $*" in
     if [ -f "$logged" ]; then echo '{"accounts":[{"active":false,"email":"wrong@example.com"},{"active":true,"email":"dana@example.com"}]}'; else echo '{"accounts":[]}'; fi ;;
   "fly auth whoami")
     [ -f "$logged" ] || { echo 'No access token available' >&2; exit 1; }; echo dana@example.com ;;
+  "aws sts get-caller-identity --output json")
+    [ -f "$logged" ] || { echo 'aws: [ERROR]: An error occurred (NoCredentials): Unable to locate credentials.' >&2; exit 253; }
+    echo '{"UserId":"AROAEXAMPLE:dana@example.com","Account":"123456789012","Arn":"arn:aws:sts::123456789012:assumed-role/Admin/dana@example.com"}' ;;
   *)
     if [ -f "$HOME/bad" ]; then echo "https://vercel.com.example.org/oauth/device?user_code=ABCD-EFGH"; exit 2; fi
     case "$tool $*" in
@@ -47,10 +50,15 @@ case "$tool $*" in
         echo 'EFGH' ;;
       "amp login --oauth") echo 'https://ampcode.com/auth/cli/device?user_code=ABCD-EFGH' ;;
       "fly auth login") echo 'Opening https://fly.io/app/auth/cli/TEST ...'; printf 'paste code here if prompted > ' ;;
+      "aws login --remote"|"aws login --remote --region us-east-1")
+        [ -t 0 ] && [ -t 1 ] || exit 6
+        echo 'Browser will not be automatically opened.'
+        echo 'https://us-east-1.signin.aws.amazon.com/v1/authorize?response_type=code&state=TEST'
+        printf 'Enter the authorization code displayed in your browser: ' ;;
       *) exit 3 ;;
     esac
     case "$tool" in
-      gcloud|fly)
+      gcloud|fly|aws)
         read -r code
         [ "$code" = '4/alpha-test' ] || exit 7
         : > "$logged" ;;
