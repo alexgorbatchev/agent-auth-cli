@@ -239,40 +239,40 @@ select.btn.menu:disabled { opacity: 1; }
 .gate input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 
 /* Hub page: Fleet Status Matrix + pinned right side inspector. */
-.hub-shell { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
-.matrix-pane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.matrix-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 12px; color: var(--muted); }
+.hub-shell { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
+.matrix-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.matrix-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; color: var(--muted); }
 .matrix-bar strong { color: var(--text); font-size: 13px; }
 .matrix-bar .spacer { margin-right: auto; }
-.matrix-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11.5px; }
+.matrix-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11px; }
 .leg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .matrix-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .matrix-scroll { overflow-x: auto; }
 table.matrix { width: 100%; border-collapse: collapse; }
 table.matrix thead th {
   background: var(--surface-2); border-bottom: 1px solid var(--border);
-  padding: 9px 4px; font-weight: 500; font-size: 10.5px; color: var(--muted);
-  text-align: center; vertical-align: bottom; min-width: 54px;
+  padding: 6px 2px; font-weight: 500; font-size: 10px; color: var(--muted);
+  text-align: center; vertical-align: bottom; min-width: 44px;
 }
 table.matrix thead th.host-h {
   position: sticky; left: 0; z-index: 2;
-  text-align: left; padding: 9px 12px; min-width: 196px; width: 210px;
-  font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint);
+  text-align: left; padding: 6px 10px; min-width: 144px; width: 152px;
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--faint);
   border-right: 1px solid var(--border);
 }
-.th-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.th-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .th-btn {
-  display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%;
-  border: 0; background: transparent; padding: 4px 2px; border-radius: 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%;
+  border: 0; background: transparent; padding: 3px 1px; border-radius: 6px;
   cursor: pointer; color: inherit; font: inherit;
 }
 .th-btn:hover { background: color-mix(in srgb, var(--accent-soft) 60%, transparent); color: var(--text); }
 table.matrix thead th.col-selected { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); color: var(--text); }
-.th-btn .mark { width: 18px; height: 18px; font-size: 11px; }
-.th-btn .mark svg { width: 16px; height: 16px; }
-.th-btn .th-id { max-width: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-btn .mark { width: 16px; height: 16px; font-size: 10px; }
+.th-btn .mark svg { width: 15px; height: 15px; }
+.th-btn .th-id { max-width: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .th-fleet {
-  font-size: 9px; line-height: 1; padding: 2px 4px; border-radius: 999px;
+  font-size: 8.5px; line-height: 1; padding: 2px 4px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent); font-weight: 600; letter-spacing: 0.02em;
 }
 .provider-inspector { display: flex; flex-direction: column; gap: 12px; }
@@ -291,42 +291,45 @@ table.matrix thead th.col-selected { background: var(--accent-soft); box-shadow:
 table.matrix tbody tr { border-bottom: 1px solid var(--border); }
 table.matrix tbody tr:last-child { border-bottom: 0; }
 table.matrix tbody tr.needs-attention td.host-col { box-shadow: inset 3px 0 0 var(--warn); }
+table.matrix tbody tr:hover td { background: color-mix(in srgb, var(--accent-soft) 32%, var(--surface)); }
+table.matrix tbody tr:hover td.host-col { background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
+table.matrix th.col-hover, table.matrix td.col-hover { background: color-mix(in srgb, var(--accent-soft) 38%, var(--surface)); }
+table.matrix tbody tr:hover td.col-hover { background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface)); }
 table.matrix tbody tr.row-selected td.host-col { background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface)); }
 table.matrix tbody tr.row-offline td.host-col { opacity: 0.85; }
 td.host-col {
   position: sticky; left: 0; z-index: 1; background: var(--surface);
-  padding: 8px 10px 8px 12px; border-right: 1px solid var(--border);
+  padding: 6px 8px 6px 10px; border-right: 1px solid var(--border);
 }
-.host-cell { display: flex; align-items: center; gap: 8px; }
+.host-cell { display: flex; align-items: center; gap: 6px; }
 .host-pick {
   flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer;
 }
 .host-pick:hover .host-name-text { color: var(--accent); }
-.host-name { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 12.5px; }
+.host-name { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; }
 .host-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.host-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--faint); }
+.host-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--faint); }
 .host-dot.ok { background: var(--ok); }
 .host-dot.warn { background: var(--warn); }
 .host-dot.bad { background: var(--bad); }
 .host-dot.busy { background: var(--accent); }
-.host-sub { padding-left: 14px; font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.host-sub { padding-left: 12px; font-size: 10.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 .host-sub .ok { color: var(--ok); }
 .host-sub .warn { color: var(--warn); }
 .host-sub .bad { color: var(--bad); }
-.host-check { height: 24px; padding: 0 7px; font-size: 11px; flex: none; }
-td.m-cell { text-align: center; padding: 6px 3px; border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
-td.m-cell.empty { color: var(--faint); opacity: 0.4; font-size: 12px; }
+td.m-cell { text-align: center; padding: 5px 2px; border-left: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+td.m-cell.empty { color: var(--faint); opacity: 0.4; font-size: 11px; }
 td.m-cell.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
 .cell-btn {
-  display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0;
-  border-radius: 6px; border: 1px solid transparent; cursor: pointer;
-  font-weight: 700; font-size: 13px; line-height: 1; background: var(--surface-2); color: var(--muted);
+  display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border-radius: 5px; border: 1px solid transparent; cursor: pointer;
+  font-weight: 700; font-size: 12px; line-height: 1; background: var(--surface-2); color: var(--muted);
 }
 .cell-btn:hover { filter: brightness(1.12); }
-.cell-btn.ok, .leg-chip.ok { background: #16a34a; color: #ffffff; border-color: #22c55e; }
-.cell-btn.warn, .leg-chip.warn { background: #dc2626; color: #ffffff; border-color: #f87171; }
-.cell-btn.bad, .leg-chip.bad { background: #991b1b; color: #ffffff; border-color: #ef4444; }
-.cell-btn.busy, .leg-chip.busy { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.cell-btn.ok, .leg-chip.ok { background: #16a34a; color: #ffffff; border-color: transparent; }
+.cell-btn.warn, .leg-chip.warn { background: #dc2626; color: #ffffff; border-color: transparent; }
+.cell-btn.bad, .leg-chip.bad { background: #991b1b; color: #ffffff; border-color: transparent; }
+.cell-btn.busy, .leg-chip.busy { background: var(--accent); color: var(--accent-text); border-color: transparent; }
 .cell-btn.offline, .leg-chip.offline { background: var(--surface-2); color: var(--faint); border: 1px dashed var(--border); }
 .cell-btn .spin { width: 11px; height: 11px; }
 .leg-chip { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; font-weight: 700; font-size: 11px; border: 1px solid transparent; }
@@ -347,10 +350,11 @@ td.m-cell.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px
   display: flex; flex-direction: column; gap: 14px;
 }
 .inspector-host-bar {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  display: flex; align-items: flex-start; gap: 8px;
   padding-bottom: 10px; border-bottom: 1px solid var(--border);
   font-size: 11.5px; color: var(--muted);
 }
+.inspector-host-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .inspector-host-bar strong { color: var(--text); font-size: 13.5px; overflow-wrap: anywhere; }
 .inspector-host-bar .meta { min-width: 0; overflow-wrap: anywhere; }
 .inspector .card { border: 0; border-radius: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; background: transparent; }
@@ -1072,7 +1076,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
           mbtn.disabled = true;
           mbtn.setAttribute("aria-busy", "true");
         } else {
-          mbtn.textContent = "Check";
+          mbtn.textContent = "Check host";
           mbtn.disabled = m.state !== "online" || !m.providers.some((c) => c.descriptor.available);
           mbtn.removeAttribute("aria-busy");
         }
@@ -1734,16 +1738,16 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         ...providers.map((pid) => {
           const isFleet = pid === "codex" && Boolean(state.dashboard?.codex_fleet);
           const colSel = state.selectedProvider === pid;
-          return h("th", { scope: "col", class: colSel ? "col-selected" : null, title: isFleet ? `${displayName(pid)} · supports approve-once fleet sign-in` : displayName(pid) },
+          return h("th", { scope: "col", "data-col": pid, class: colSel ? "col-selected" : null, title: isFleet ? `${displayName(pid)} · supports approve-once fleet sign-in` : displayName(pid) },
             h("button", {
               class: "th-btn", id: `col-${pid}`, type: "button",
               "aria-pressed": String(colSel),
               "aria-label": `${displayName(pid)} across fleet`,
               onclick: () => selectProvider(pid),
             },
+            isFleet ? h("span", { class: "th-fleet", text: "fleet" }) : null,
             markFor(pid),
-            h("span", { class: "th-id", text: pid }),
-            isFleet ? h("span", { class: "th-fleet", text: "fleet" }) : null));
+            h("span", { class: "th-id", text: pid })));
         })));
 
     const tbody = h("tbody", null, ...machines.map((m) => {
@@ -1781,22 +1785,16 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
           h("div", { class: "host-name" },
             h("span", { class: `host-dot ${dotCls}`, "aria-hidden": "true" }),
             h("span", { class: "host-name-text", text: hostLabel(m), title: hostLabel(m) })),
-          subEl),
-          h("button", {
-            class: "btn small host-check", id: `check-machine-${m.name}`, type: "button",
-            disabled: !online || !avail.length,
-            "aria-label": `Check every provider on ${hostLabel(m)}`,
-            onclick: (ev) => { ev.stopPropagation(); actions.checkMachine(m.name); },
-          }, "Check")));
+          subEl)));
 
       const cells = providers.map((pid) => {
         const c = byPid.get(pid);
-        if (!c) return h("td", { class: "m-cell empty", "aria-label": `${hostLabel(m)} · ${displayName(pid)}: not installed` }, "—");
+        if (!c) return h("td", { class: "m-cell empty", "data-col": pid, "aria-label": `${hostLabel(m)} · ${displayName(pid)}: not installed` }, "—");
         const key = keyFor(m.name, pid);
         const s = cellSummary(c, online);
         const selected = state.selectedKey === key;
         const inner = s.cls === "busy" ? h("span", { class: "spin", "aria-hidden": "true" }) : s.sym;
-        return h("td", { class: `m-cell${selected ? " selected" : ""}` },
+        return h("td", { class: `m-cell${selected ? " selected" : ""}`, "data-col": pid },
           h("button", {
             class: `cell-btn ${s.cls}`, id: `cell-${key}`, type: "button",
             "aria-pressed": String(selected),
@@ -1815,9 +1813,30 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       return h("tr", { class: rowCls, id: `machine-${m.name}`, "data-machine-row": m.name }, hostTd, ...cells);
     }));
 
+    let matrixTable = null;
+    if (machines.length) {
+      matrixTable = h("table", { class: "matrix", id: "fleet-matrix" }, thead, tbody);
+      let hoveredCol = null;
+      const setHoveredCol = (col) => {
+        if (hoveredCol === col) return;
+        if (hoveredCol) {
+          for (const el of matrixTable.querySelectorAll(`[data-col="${hoveredCol}"]`)) el.classList.remove("col-hover");
+        }
+        hoveredCol = col;
+        if (hoveredCol) {
+          for (const el of matrixTable.querySelectorAll(`[data-col="${hoveredCol}"]`)) el.classList.add("col-hover");
+        }
+      };
+      matrixTable.addEventListener("mouseover", (ev) => {
+        const target = ev.target.closest?.("[data-col]");
+        setHoveredCol(target ? target.getAttribute("data-col") : null);
+      });
+      matrixTable.addEventListener("mouseleave", () => setHoveredCol(null));
+    }
+
     const matrixCard = h("div", { class: "matrix-card" },
-      machines.length
-        ? h("div", { class: "matrix-scroll" }, h("table", { class: "matrix", id: "fleet-matrix" }, thead, tbody))
+      matrixTable
+        ? h("div", { class: "matrix-scroll" }, matrixTable)
         : h("p", { class: "machine-note", text: "No machines enrolled yet." }));
 
     // 3. Summary strip
@@ -1911,9 +1930,17 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       renderProviderInspector(slot, state.selectedProvider, machines);
     } else if (selMachine) {
       hostBar.hidden = false;
+      const avail = selMachine.providers.some((c) => c.descriptor.available);
       hostBar.replaceChildren(
-        h("strong", { text: hostLabel(selMachine) }),
-        h("span", { class: "meta", "data-machine": selMachine.name, text: machineMeta(selMachine) }));
+        h("div", { class: "inspector-host-info" },
+          h("strong", { text: hostLabel(selMachine) }),
+          h("span", { class: "meta", "data-machine": selMachine.name, text: machineMeta(selMachine) })),
+        h("button", {
+          class: "btn small", id: `check-machine-${selMachine.name}`, type: "button",
+          disabled: selMachine.state !== "online" || !avail,
+          "aria-label": `Check every provider on ${hostLabel(selMachine)}`,
+          onclick: () => actions.checkMachine(selMachine.name),
+        }, "Check host"));
       if (selCard && selCard.descriptor.available) {
         renderCard(state.selectedKey);
       } else {
