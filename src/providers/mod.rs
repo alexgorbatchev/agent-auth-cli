@@ -225,13 +225,21 @@ impl ProviderRegistry {
     }
 
     /// Resolve aliases once, keeping only the selected adapters in registry order.
+    /// `"*"` selects every registered adapter; unknown names still fail validation.
     pub(crate) fn selected(names: &[String]) -> Result<Self> {
         let mut registry = Self::new();
-        let ids = names
-            .iter()
-            .map(|name| registry.get(name).map(|p| p.id()))
-            .collect::<Result<std::collections::HashSet<_>>>()?;
-        registry.providers.retain(|p| ids.contains(p.id()));
+        let mut all = false;
+        let mut ids = std::collections::HashSet::new();
+        for name in names {
+            if name.trim() == "*" {
+                all = true;
+            } else {
+                ids.insert(registry.get(name)?.id());
+            }
+        }
+        if !all {
+            registry.providers.retain(|p| ids.contains(p.id()));
+        }
         Ok(registry)
     }
 

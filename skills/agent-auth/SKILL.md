@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-18 07:35
+  last_modified: 2026-12-18 09:16
   status: current
 ---
 
@@ -50,7 +50,7 @@ Provider rules:
 
 ## Dashboard and hub
 
-A standalone loopback dashboard discovers installed tools automatically. With `--hub`, `--public-url` or a non-loopback listener, set `dashboard.providers` on each machine before starting the dashboard. An explicit list restricts any dashboard to those tools. An empty list disables all providers.
+A standalone loopback dashboard discovers installed tools automatically. With `--hub`, `--public-url` or a non-loopback listener, set `dashboard.providers` on each machine before starting the dashboard. An explicit list restricts any dashboard to those tools; `["*"]` enables all registered providers (uninstalled CLIs stay hidden). An empty list disables all providers.
 
 ```toml
 # ~/.config/agent-auth/config.toml, or --config <path>

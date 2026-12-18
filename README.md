@@ -149,7 +149,7 @@ Save a selection in `~/.config/agent-auth/config.toml` (or `$XDG_CONFIG_HOME/age
 providers = ["codex", "claude", "gh"]
 ```
 
-Choose names from `agent-auth provider list`. The alias `antigravity` selects `agy`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to an explicit selection. Local commands ignore this file.
+Choose names from `agent-auth provider list`. Use `["*"]` to enable all registered providers (uninstalled CLIs stay hidden until installed). The alias `antigravity` selects `agy`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to an explicit selection. Local commands ignore this file.
 
 Each installed, enabled provider has a row with status and actions. Select a signed-in provider’s name to [expand account details](docs/screenshots/dashboard-details-dark.png). Sign-ins use the same workers as the local CLI. The dashboard and hub can see and control CLI-started sessions only for enabled providers.
 

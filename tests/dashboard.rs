@@ -1097,6 +1097,8 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
     let before = fx.status_calls();
     assert!(read_ids(&hosted).await.is_empty());
     assert_eq!(fx.status_calls(), before);
+    fs::write(&default, "[dashboard]\nproviders = ['*']").unwrap();
+    assert_eq!(read_ids(&hosted).await.len(), 14);
     fs::write(
         &default,
         "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",
@@ -1121,6 +1123,7 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
         Some("[dashboard]\nproviders = 'SECRET'"),
         Some("wrong = 1"),
         Some("dashboard.providers = ['unknown']"),
+        Some("dashboard.providers = ['*', 'unknown']"),
     ] {
         if let Some(text) = input {
             fs::write(&explicit, text).unwrap();
