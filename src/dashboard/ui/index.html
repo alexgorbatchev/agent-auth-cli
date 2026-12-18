@@ -320,21 +320,16 @@ td.m-cell.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px
 .cell-btn {
   display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0;
   border-radius: 6px; border: 1px solid transparent; cursor: pointer;
-  font-weight: 700; font-size: 12px; background: var(--surface-2); color: var(--muted);
+  font-weight: 700; font-size: 13px; line-height: 1; background: var(--surface-2); color: var(--muted);
 }
 .cell-btn:hover { filter: brightness(1.12); }
-.cell-btn.ok { background: var(--ok-soft); color: var(--ok); }
-.cell-btn.warn { background: var(--warn-soft); color: var(--warn); }
-.cell-btn.bad { background: var(--bad-soft); color: var(--bad); }
-.cell-btn.busy { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
-.cell-btn.offline { background: var(--surface-2); color: var(--faint); border: 1px dashed var(--border); }
+.cell-btn.ok, .leg-chip.ok { background: #16a34a; color: #ffffff; border-color: #22c55e; }
+.cell-btn.warn, .leg-chip.warn { background: #dc2626; color: #ffffff; border-color: #f87171; }
+.cell-btn.bad, .leg-chip.bad { background: #991b1b; color: #ffffff; border-color: #ef4444; }
+.cell-btn.busy, .leg-chip.busy { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.cell-btn.offline, .leg-chip.offline { background: var(--surface-2); color: var(--faint); border: 1px dashed var(--border); }
 .cell-btn .spin { width: 11px; height: 11px; }
-.leg-chip { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 4px; font-weight: 700; font-size: 10px; }
-.leg-chip.ok { background: var(--ok-soft); color: var(--ok); }
-.leg-chip.warn { background: var(--warn-soft); color: var(--warn); }
-.leg-chip.bad { background: var(--bad-soft); color: var(--bad); }
-.leg-chip.busy { background: var(--accent-soft); color: var(--accent); }
-.leg-chip.offline { background: var(--surface-2); color: var(--faint); }
+.leg-chip { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; font-weight: 700; font-size: 11px; border: 1px solid transparent; }
 
 .summary-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .stat-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 12px 14px; min-width: 0; }
