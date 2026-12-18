@@ -10,17 +10,29 @@ use std::{
     process::Stdio,
 };
 use tokio::{
-    io::{Interest, unix::AsyncFd},
-    process::{Child, Command},
+    io::{AsyncWriteExt, Interest, unix::AsyncFd},
+    process::{Child, ChildStdin, Command},
+    sync::Mutex,
 };
 
-pub(super) struct Terminal(AsyncFd<File>, &'static str);
+pub(super) struct Terminal {
+    master: AsyncFd<File>,
+    stdin: Option<Mutex<ChildStdin>>,
+    provider: &'static str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StdinMode {
+    Null,
+    Pty,
+    Pipe,
+}
 
 impl Terminal {
     pub(super) fn spawn(
         mut cmd: Command,
         provider: &'static str,
-        interactive: bool,
+        stdin_mode: StdinMode,
     ) -> io::Result<(Self, Child)> {
         let (mut master, mut slave) = (-1, -1);
         // SAFETY: openpty fills both descriptors on success. Optional arguments are null.
@@ -49,11 +61,11 @@ impl Terminal {
             }
         }
         // SAFETY: AsyncFd owns this File exclusively until deregistration.
-        let term = Self(unsafe { AsyncFd::register(master) }?, provider);
-        cmd.stdin(if interactive {
-            Stdio::from(slave.try_clone()?)
-        } else {
-            Stdio::null()
+        let master = unsafe { AsyncFd::register(master) }?;
+        cmd.stdin(match stdin_mode {
+            StdinMode::Null => Stdio::null(),
+            StdinMode::Pty => Stdio::from(slave.try_clone()?),
+            StdinMode::Pipe => Stdio::piped(),
         })
         .stdout(slave.try_clone()?)
         .stderr(slave);
@@ -68,13 +80,22 @@ impl Terminal {
                 Ok(())
             });
         }
-        Ok((term, cmd.spawn()?))
+        let mut child = cmd.spawn()?;
+        let stdin = (stdin_mode == StdinMode::Pipe)
+            .then(|| child.stdin.take().map(Mutex::new))
+            .flatten();
+        let term = Self {
+            master,
+            stdin,
+            provider,
+        };
+        Ok((term, child))
     }
 
     pub(super) async fn read(&self, text: &mut String) -> Result<bool> {
         let mut buf = [0; 2048];
         match self
-            .0
+            .master
             .async_io(Interest::READABLE, |mut f| f.read(&mut buf))
             .await
         {
@@ -86,7 +107,7 @@ impl Terminal {
                 text.push_str(&String::from_utf8_lossy(&buf[..n]));
                 if text.len() > 65536 {
                     return Err(AuthError::ProviderFailed {
-                        provider: self.1.into(),
+                        provider: self.provider.into(),
                         reason: FailureReason::InvalidResponse,
                         message: "Unexpected volume of login output.".into(),
                     });
@@ -98,9 +119,28 @@ impl Terminal {
 
     pub(super) async fn send_line(&self, value: &str) -> Result<()> {
         let line = format!("{value}\n");
-        self.0
-            .async_io(Interest::WRITABLE, |mut f| f.write_all(line.as_bytes()))
-            .await?;
+        if let Some(stdin) = &self.stdin {
+            let mut pipe = stdin.lock().await;
+            pipe.write_all(line.as_bytes()).await?;
+            pipe.flush().await?;
+            return Ok(());
+        }
+        let bytes = line.as_bytes();
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let n = self
+                .master
+                .async_io(Interest::WRITABLE, |mut f| f.write(&bytes[offset..]))
+                .await?;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "failed to write to login terminal",
+                )
+                .into());
+            }
+            offset += n;
+        }
         Ok(())
     }
 }

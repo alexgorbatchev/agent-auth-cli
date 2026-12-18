@@ -260,8 +260,8 @@ impl ProviderAdapter for TwgProvider {
         let mut cmd = command(ctx, "login")?;
         cmd.args(["--oauth", "--output", "text"])
             .env("TWG_PLAIN_TUI", "1");
-        let (term, mut child) =
-            Terminal::spawn(cmd, "twg", true).map_err(|e| super::launch_failed("twg", e))?;
+        let (term, mut child) = Terminal::spawn(cmd, "twg", super::terminal::StdinMode::Pty)
+            .map_err(|e| super::launch_failed("twg", e))?;
         match timeout(limit, term.challenge()).await.unwrap_or_else(|_| {
             Err(AuthError::Timeout(
                 "Atlassian device authorization. Check TWG setup and consent.".into(),

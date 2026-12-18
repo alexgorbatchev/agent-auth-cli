@@ -542,7 +542,14 @@ fn native_web_logins_verify_the_target_cli_and_keep_codes_private() {
         let submit =
             |value: &str| fx.run(&["session", "submit", &id, "--input-stdin"], Some(value));
         assert_eq!(submit("SECRET\nsecond")["error"]["code"], "invalid_input");
-        let result = if matches!(tool, "gcloud" | "fly" | "aws") {
+        let result = if tool == "aws" {
+            assert_eq!(snapshot["expected_input"]["required"], true);
+            // AWS remote authorization codes can exceed 2 KiB and 4 KiB PTY canonical limits
+            // and may include punctuation outside base64url.
+            let long_code = format!("arn:aws:code#{}%end", "A".repeat(5000));
+            fs::write(fx.0.path().join("expected-code"), &long_code).unwrap();
+            submit(&long_code)
+        } else if matches!(tool, "gcloud" | "fly") {
             assert_eq!(snapshot["expected_input"]["required"], true);
             submit("4/alpha-test")
         } else {

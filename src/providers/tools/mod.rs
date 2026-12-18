@@ -2,7 +2,8 @@
 mod challenge;
 mod status;
 use super::{
-    ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, strip_ansi, terminal::Terminal,
+    ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, strip_ansi,
+    terminal::{StdinMode, Terminal},
 };
 use crate::{
     error::{AuthError, FailureReason, Result},
@@ -233,12 +234,13 @@ impl ProviderAdapter for Tool {
         limit: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
         let cmd = self.login(ctx)?;
-        let (term, mut child) = Terminal::spawn(
-            cmd,
-            self.id(),
-            matches!(self, Self::Docker | Self::Gcloud | Self::Fly | Self::Aws),
-        )
-        .map_err(|e| super::launch_failed(self.id(), e))?;
+        let stdin_mode = match self {
+            Self::Docker | Self::Gcloud | Self::Fly => StdinMode::Pty,
+            Self::Aws => StdinMode::Pipe,
+            _ => StdinMode::Null,
+        };
+        let (term, mut child) = Terminal::spawn(cmd, self.id(), stdin_mode)
+            .map_err(|e| super::launch_failed(self.id(), e))?;
         let result = timeout(limit, self.challenge(&term))
             .await
             .unwrap_or_else(|_| {
@@ -321,10 +323,8 @@ impl Login {
             }
             ExpectedInputKind::Code
                 if !value.is_empty()
-                    && value.len() <= 2048
-                    && value
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"-_./~+=".contains(&b)) =>
+                    && value.len() <= 16384
+                    && value.bytes().all(|b| b.is_ascii_graphic()) =>
             {
                 self.term.send_line(value).await
             }

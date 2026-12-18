@@ -51,16 +51,25 @@ case "$tool $*" in
       "amp login --oauth") echo 'https://ampcode.com/auth/cli/device?user_code=ABCD-EFGH' ;;
       "fly auth login") echo 'Opening https://fly.io/app/auth/cli/TEST ...'; printf 'paste code here if prompted > ' ;;
       "aws login --remote"|"aws login --remote --region us-east-1")
-        [ -t 0 ] && [ -t 1 ] || exit 6
+        [ ! -t 0 ] && [ -t 1 ] || exit 6
         echo 'Browser will not be automatically opened.'
         echo 'https://us-east-1.signin.aws.amazon.com/v1/authorize?response_type=code&state=TEST'
         printf 'Enter the authorization code displayed in your browser: ' ;;
       *) exit 3 ;;
     esac
     case "$tool" in
-      gcloud|fly|aws)
+      gcloud|fly)
         read -r code
         [ "$code" = '4/alpha-test' ] || exit 7
+        : > "$logged" ;;
+      aws)
+        read -r code
+        if [ -f "$HOME/expected-code" ]; then
+          read -r expected < "$HOME/expected-code" || true
+          [ "$code" = "$expected" ] || exit 7
+        else
+          [ "$code" = '4/alpha-test' ] || exit 7
+        fi
         : > "$logged" ;;
       *)
         while [ ! -f "$logged" ]; do
