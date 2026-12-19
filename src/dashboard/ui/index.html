@@ -257,13 +257,13 @@ select.btn.menu:disabled { opacity: 1; }
 .matrix-bar .spacer { margin-right: auto; }
 .matrix-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11px; }
 .leg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.matrix-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.matrix-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; width: fit-content; max-width: 100%; }
 .matrix-scroll { overflow-x: auto; }
-table.matrix { width: 100%; border-collapse: collapse; }
+table.matrix { width: auto; border-collapse: collapse; }
 table.matrix thead th {
   background: var(--surface-2); border-bottom: 1px solid var(--border);
-  padding: 6px 2px; font-weight: 500; font-size: 10px; color: var(--muted);
-  text-align: center; vertical-align: bottom; min-width: 44px;
+  padding: 6px 4px; font-weight: 500; font-size: 10px; color: var(--muted);
+  text-align: center; vertical-align: bottom; min-width: 68px; width: 76px;
 }
 table.matrix thead th.host-h {
   position: sticky; left: 0; z-index: 2;
