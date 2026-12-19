@@ -296,9 +296,15 @@ table.matrix thead th.col-selected { background: var(--accent-soft); box-shadow:
 }
 .queue-bar .queue-actions { display: flex; gap: 6px; }
 .sync-source-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
+.sync-source-row strong { color: var(--text); font-weight: 600; }
 .sync-source-row select {
-  flex: 1; height: 32px; margin: 0; padding: 0 8px; border-radius: 6px;
-  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; line-height: 1;
+  flex: 1; height: 32px; margin: 0; padding: 0 28px 0 10px; border-radius: 6px;
+  border: 1px solid var(--border); background-color: var(--surface-2); color: var(--text); font: inherit; line-height: 1;
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%239aa0ad' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
 }
 .lease-explain { font-size: 12px; color: var(--muted); }
 .lease-explain summary {
@@ -998,9 +1004,18 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       ? preferredSource
       : sources[0].name;
 
-    const sourceSelect = h("select", { "aria-label": "Source machine" },
-      ...sources.map((s) => h("option", { value: s.name, text: hostLabel(s) })));
-    sourceSelect.value = sourceName;
+    const sourceControl = sources.length > 1
+      ? (() => {
+        const sel = h("select", { "aria-label": "Source machine" },
+          ...sources.map((s) => h("option", { value: s.name, text: hostLabel(s) })));
+        sel.value = sourceName;
+        sel.onchange = () => {
+          sourceName = sel.value;
+          rebuildTargets();
+        };
+        return sel;
+      })()
+      : h("strong", { text: hostLabel(sources[0]) });
 
     const targetsWrap = h("div", { class: "targets" });
     const summaryEl = h("p", {});
@@ -1054,10 +1069,6 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         : `${isLease ? "Lease" : "Sync"} to ${n} ${n === 1 ? "machine" : "machines"}`;
     };
 
-    sourceSelect.onchange = () => {
-      sourceName = sourceSelect.value;
-      rebuildTargets();
-    };
     rebuildTargets();
 
     runBtn.onclick = async () => {
@@ -1088,7 +1099,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     };
 
     content.append(
-      h("div", { class: "sync-source-row" }, h("span", { text: "Source:" }), sourceSelect),
+      h("div", { class: "sync-source-row" }, h("span", { text: "Source:" }), sourceControl),
       targetsWrap,
       summaryEl,
       noteEl,
