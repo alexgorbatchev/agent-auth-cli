@@ -1,0 +1,1068 @@
+//! Portable credential export/import and owner-backed short-lived leasing for fleet sync.
+//!
+//! Credentials flow only over the authenticated hub<->machine WebSocket (`HubMessage`) and are
+//! never written to hub disk or logs. Rotating providers (`aws`, `claude`) export only short-lived
+//! access credentials; the source machine retains its refresh token and renews targets centrally.
+use crate::{
+    error::{AuthError, Result},
+    providers::ProviderContext,
+};
+use base64::{Engine, engine::general_purpose::STANDARD as B64};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncMode {
+    #[default]
+    None,
+    Portable,
+    Lease,
+}
+
+pub fn sync_mode(provider: &str) -> SyncMode {
+    match provider {
+        "amp" | "docker" | "fly" | "gh" | "npm" | "vercel" => SyncMode::Portable,
+        "aws" | "claude" => SyncMode::Lease,
+        _ => SyncMode::None,
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct CredentialBundle {
+    pub provider: String,
+    pub mode: SyncMode,
+    pub payload: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+}
+
+impl std::fmt::Debug for CredentialBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialBundle")
+            .field("provider", &self.provider)
+            .field("mode", &self.mode)
+            .field("expires_at", &self.expires_at)
+            .field("payload", &"[redacted]")
+            .finish()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct LeaseMarker {
+    group: String,
+    digest: [u8; 32],
+}
+
+fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(&tmp, bytes)?;
+    }
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn bad(msg: impl Into<String>) -> AuthError {
+    AuthError::InvalidInput(msg.into())
+}
+
+fn req_str<'a>(val: &'a Value, key: &str) -> Result<&'a str> {
+    if let Some(s) = val
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && !s.contains('\n'))
+    {
+        return Ok(s);
+    }
+    Err(bad(format!("missing or invalid {key}")))
+}
+
+fn home_dir(ctx: &ProviderContext) -> Result<PathBuf> {
+    if let Some(h) = ctx.home.clone().or_else(dirs::home_dir) {
+        return Ok(h);
+    }
+    Err(bad("cannot locate home directory"))
+}
+
+fn xdg_dir(ctx: &ProviderContext, var: &str, fallback_rel: &str) -> Result<PathBuf> {
+    if ctx.home.is_none()
+        && let Some(val) = std::env::var_os(var)
+    {
+        let p = PathBuf::from(val);
+        if p.is_absolute() {
+            return Ok(p);
+        }
+    }
+    Ok(home_dir(ctx)?.join(fallback_rel))
+}
+
+fn lease_marker_path(home: &Path, provider: &str) -> PathBuf {
+    home.join(".config/agent-auth/leases")
+        .join(format!("{provider}.json"))
+}
+
+fn read_marker(home: &Path, provider: &str) -> Option<LeaseMarker> {
+    let data = fs::read(lease_marker_path(home, provider)).ok()?;
+    serde_json::from_slice(&data).ok()
+}
+
+fn write_marker(home: &Path, provider: &str, group: &str, content: &[u8]) -> Result<()> {
+    let path = lease_marker_path(home, provider);
+    let body = serde_json::to_vec(&LeaseMarker {
+        group: group.to_owned(),
+        digest: digest(content),
+    })?;
+    save(&path, &body)
+}
+
+pub fn is_lease_managed(provider: &str, home: &Path) -> bool {
+    if sync_mode(provider) != SyncMode::Lease {
+        return false;
+    }
+    let Some(marker) = read_marker(home, provider) else {
+        return false;
+    };
+    let current = match provider {
+        "aws" => fs::read(home.join(".aws/credentials")).ok(),
+        "claude" => fs::read(home.join(".claude/.credentials.json")).ok(),
+        _ => None,
+    };
+    current.is_some_and(|bytes| digest(&bytes) == marker.digest)
+}
+
+fn check_lease_guard(home: &Path, provider: &str, group: &str, target_file: &Path) -> bool {
+    let Some(marker) = read_marker(home, provider) else {
+        return false;
+    };
+    if marker.group != group {
+        return false;
+    }
+    let Ok(existing) = fs::read(target_file) else {
+        return false;
+    };
+    digest(&existing) == marker.digest
+}
+
+fn cmd_for(ctx: &ProviderContext) -> Command {
+    let mut cmd = Command::new(&ctx.binary);
+    ctx.apply_env(&mut cmd);
+    cmd.kill_on_drop(true).env("NO_COLOR", "1");
+    cmd
+}
+
+async fn run_capture(mut cmd: Command, stdin_data: Option<&str>) -> Result<String> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if stdin_data.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return Err(bad(format!("failed to run provider CLI: {e}"))),
+    };
+    if let Some(input) = stdin_data
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(input.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    }
+    let out = match timeout(Duration::from_secs(20), child.wait_with_output()).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return Err(bad(format!("provider CLI failed: {e}"))),
+        Err(_) => return Err(bad("provider CLI timed out")),
+    };
+    if !out.status.success() {
+        return Err(bad(format!(
+            "provider CLI exited with status {}",
+            out.status.code().unwrap_or(-1)
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+// ---------- Export ----------
+
+pub async fn export_credential(provider: &str, ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let mode = sync_mode(provider);
+    if mode == SyncMode::None {
+        return Err(AuthError::InvalidInput(format!(
+            "{provider} does not support credential sync"
+        )));
+    }
+    match provider {
+        "gh" => export_gh(ctx).await,
+        "amp" => export_amp(ctx),
+        "npm" => export_npm(ctx),
+        "vercel" => export_vercel(ctx),
+        "fly" => export_fly(ctx),
+        "docker" => export_docker(ctx).await,
+        "aws" => export_aws(ctx).await,
+        "claude" => export_claude(ctx),
+        _ => Err(AuthError::InvalidInput(format!(
+            "{provider} does not support credential sync"
+        ))),
+    }
+}
+
+async fn export_gh(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let host = std::env::var("GH_HOST")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "github.com".to_owned());
+    let mut cmd = cmd_for(ctx);
+    cmd.args(["auth", "token", "--hostname", &host]);
+    let token = run_capture(cmd, None).await?.trim().to_owned();
+    if token.is_empty() {
+        return Err(AuthError::InvalidInput("no GitHub CLI token found".into()));
+    }
+    Ok(CredentialBundle {
+        provider: "gh".into(),
+        mode: SyncMode::Portable,
+        payload: json!({ "host": host, "token": token }),
+        expires_at: None,
+    })
+}
+
+fn amp_secrets_path(ctx: &ProviderContext) -> Result<PathBuf> {
+    Ok(xdg_dir(ctx, "XDG_DATA_HOME", ".local/share")?.join("amp/secrets.json"))
+}
+
+fn export_amp(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let path = amp_secrets_path(ctx)?;
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Err(bad("no Amp credentials found"));
+    };
+    let data: Value = serde_json::from_str(&raw)?;
+    let Some(obj) = data.as_object().filter(|m| !m.is_empty()) else {
+        return Err(bad("Amp credentials file is empty"));
+    };
+    Ok(CredentialBundle {
+        provider: "amp".into(),
+        mode: SyncMode::Portable,
+        payload: json!({ "secrets": obj }),
+        expires_at: None,
+    })
+}
+
+fn export_npm(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let path = home_dir(ctx)?.join(".npmrc");
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Err(bad("no npm credentials found"));
+    };
+    let lines: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.starts_with('#') && !line.starts_with(';') && line.contains(":_authToken=")
+        })
+        .map(ToOwned::to_owned)
+        .collect();
+    if lines.is_empty() {
+        return Err(bad("no npm auth tokens found in .npmrc"));
+    }
+    Ok(CredentialBundle {
+        provider: "npm".into(),
+        mode: SyncMode::Portable,
+        payload: json!({ "lines": lines }),
+        expires_at: None,
+    })
+}
+
+fn vercel_auth_path(ctx: &ProviderContext) -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(home_dir(ctx)?.join("Library/Application Support/com.vercel.cli/auth.json"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(xdg_dir(ctx, "XDG_DATA_HOME", ".local/share")?.join("com.vercel.cli/auth.json"))
+    }
+}
+
+fn export_vercel(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let path = vercel_auth_path(ctx)?;
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Err(bad("no Vercel credentials found"));
+    };
+    let data: Value = serde_json::from_str(&raw)?;
+    let token = req_str(&data, "token")?;
+    Ok(CredentialBundle {
+        provider: "vercel".into(),
+        mode: SyncMode::Portable,
+        payload: json!({ "token": token }),
+        expires_at: None,
+    })
+}
+
+fn export_fly(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let path = home_dir(ctx)?.join(".fly/config.yml");
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Err(bad("no Fly.io credentials found"));
+    };
+    let Some(token) = text.lines().find_map(|line| {
+        let rest = line.strip_prefix("access_token:")?.trim();
+        let unquoted = rest.trim_matches(|c| c == '"' || c == '\'');
+        (!unquoted.is_empty()).then(|| unquoted.to_owned())
+    }) else {
+        return Err(bad("no Fly.io access_token found"));
+    };
+    Ok(CredentialBundle {
+        provider: "fly".into(),
+        mode: SyncMode::Portable,
+        payload: json!({ "access_token": token }),
+        expires_at: None,
+    })
+}
+
+async fn export_docker(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let path = home_dir(ctx)?.join(".docker/config.json");
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Err(bad("no Docker config found"));
+    };
+    let data: Value = serde_json::from_str(&raw)?;
+    let server = "https://index.docker.io/v1/";
+    if let Some(auth_b64) = data
+        .get("auths")
+        .and_then(|a| a.get(server))
+        .and_then(|e| e.get("auth"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        && let Ok(decoded) = B64.decode(auth_b64)
+        && let Ok(pair) = String::from_utf8(decoded)
+        && let Some((user, secret)) = pair.split_once(':')
+    {
+        return Ok(CredentialBundle {
+            provider: "docker".into(),
+            mode: SyncMode::Portable,
+            payload: json!({ "server": server, "username": user, "secret": secret }),
+            expires_at: None,
+        });
+    }
+    if let Some(store) = data.get("credsStore").and_then(Value::as_str)
+        && !store.is_empty()
+        && store
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        let mut cmd = Command::new(format!("docker-credential-{store}"));
+        cmd.arg("get").kill_on_drop(true);
+        let out = run_capture(cmd, Some(server)).await?;
+        let cred: Value = serde_json::from_str(&out)?;
+        let user = cred.get("Username").and_then(Value::as_str).unwrap_or("");
+        let secret = cred.get("Secret").and_then(Value::as_str).unwrap_or("");
+        if !user.is_empty() && !secret.is_empty() {
+            return Ok(CredentialBundle {
+                provider: "docker".into(),
+                mode: SyncMode::Portable,
+                payload: json!({ "server": server, "username": user, "secret": secret }),
+                expires_at: None,
+            });
+        }
+    }
+    Err(AuthError::InvalidInput(
+        "no portable Docker Hub credentials found".into(),
+    ))
+}
+
+async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    // Trigger native refresh via STS check first so login cache holds fresh STS creds.
+    let mut cmd = cmd_for(ctx);
+    cmd.args(["sts", "get-caller-identity", "--output", "json"])
+        .env("AWS_PAGER", "")
+        .env("AWS_CLI_AUTO_PROMPT", "off");
+    let _ = run_capture(cmd, None).await?;
+
+    let cache_dir = home_dir(ctx)?.join(".aws/login/cache");
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let mut best: Option<(i64, Value)> = None;
+    let Ok(entries) = fs::read_dir(&cache_dir) else {
+        return Err(bad("no AWS login cache found on source host"));
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(at) = val.get("accessToken").and_then(Value::as_object) else {
+            continue;
+        };
+        let (Some(key_id), Some(secret), Some(session), Some(exp_str)) = (
+            at.get("accessKeyId").and_then(Value::as_str),
+            at.get("secretAccessKey").and_then(Value::as_str),
+            at.get("sessionToken").and_then(Value::as_str),
+            at.get("expiresAt").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Ok(exp_dt) = OffsetDateTime::parse(exp_str, &Rfc3339) else {
+            continue;
+        };
+        let exp = exp_dt.unix_timestamp();
+        if exp <= now + 30 {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(b_exp, _)| exp > *b_exp) {
+            best = Some((
+                exp,
+                json!({
+                    "access_key_id": key_id,
+                    "secret_access_key": secret,
+                    "session_token": session,
+                }),
+            ));
+        }
+    }
+    let Some((exp, payload)) = best else {
+        return Err(bad("no active AWS STS session in login cache"));
+    };
+    Ok(CredentialBundle {
+        provider: "aws".into(),
+        mode: SyncMode::Lease,
+        payload,
+        expires_at: Some(exp),
+    })
+}
+
+fn export_claude(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let path = home_dir(ctx)?.join(".claude/.credentials.json");
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Err(bad("no Claude file credentials found on source host"));
+    };
+    let data: Value = serde_json::from_str(&text)?;
+    let Some(oauth) = data.get("claudeAiOauth").and_then(Value::as_object) else {
+        return Err(bad("no Claude OAuth credentials found"));
+    };
+    let Some(access) = oauth
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(bad("missing Claude accessToken"));
+    };
+    let Some(exp_ms) = oauth.get("expiresAt").and_then(Value::as_i64) else {
+        return Err(bad("missing Claude expiresAt"));
+    };
+    let exp_sec = exp_ms / 1000;
+    if exp_sec <= OffsetDateTime::now_utc().unix_timestamp() + 60 {
+        return Err(bad("Claude access token is expired"));
+    }
+    // Never include refreshToken or refreshTokenExpiresAt in leased bundles.
+    let mut leased = Map::new();
+    leased.insert("accessToken".into(), json!(access));
+    leased.insert("expiresAt".into(), json!(exp_ms));
+    for key in [
+        "scopes",
+        "subscriptionType",
+        "rateLimitTier",
+        "subscriptionTypeSource",
+    ] {
+        if let Some(v) = oauth.get(key) {
+            leased.insert(key.into(), v.clone());
+        }
+    }
+    Ok(CredentialBundle {
+        provider: "claude".into(),
+        mode: SyncMode::Lease,
+        payload: json!({ "claudeAiOauth": leased }),
+        expires_at: Some(exp_sec),
+    })
+}
+
+// ---------- Import ----------
+
+pub async fn import_credential(
+    bundle: &CredentialBundle,
+    ctx: &ProviderContext,
+    group: Option<&str>,
+    renew: bool,
+) -> Result<bool> {
+    let expected = sync_mode(&bundle.provider);
+    if expected == SyncMode::None || expected != bundle.mode {
+        return Err(AuthError::InvalidInput(format!(
+            "invalid sync bundle for {}",
+            bundle.provider
+        )));
+    }
+    match bundle.provider.as_str() {
+        "gh" => import_gh(bundle, ctx).await.map(|()| true),
+        "amp" => import_amp(bundle, ctx).map(|()| true),
+        "npm" => import_npm(bundle, ctx).map(|()| true),
+        "vercel" => import_vercel(bundle, ctx).map(|()| true),
+        "fly" => import_fly(bundle, ctx).map(|()| true),
+        "docker" => import_docker(bundle, ctx).await.map(|()| true),
+        "aws" => import_aws(bundle, ctx, group, renew),
+        "claude" => import_claude(bundle, ctx, group, renew),
+        _ => Err(AuthError::InvalidInput(format!(
+            "{} does not support credential sync",
+            bundle.provider
+        ))),
+    }
+}
+
+async fn import_gh(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let host = bundle
+        .payload
+        .get("host")
+        .and_then(Value::as_str)
+        .unwrap_or("github.com");
+    let token = req_str(&bundle.payload, "token")?;
+    let mut cmd = cmd_for(ctx);
+    cmd.args(["auth", "login", "--hostname", host, "--with-token"]);
+    let _ = run_capture(cmd, Some(&format!("{token}\n"))).await?;
+    Ok(())
+}
+
+fn import_amp(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let Some(incoming) = bundle.payload.get("secrets").and_then(Value::as_object) else {
+        return Err(bad("missing Amp secrets"));
+    };
+    let path = amp_secrets_path(ctx)?;
+    let mut existing = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
+        .unwrap_or_default();
+    for (k, v) in incoming {
+        existing.insert(k.clone(), v.clone());
+    }
+    let body = serde_json::to_vec_pretty(&existing)?;
+    save(&path, &body)
+}
+
+fn import_npm(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let Some(arr) = bundle.payload.get("lines").and_then(Value::as_array) else {
+        return Err(bad("missing npm auth lines"));
+    };
+    let incoming: Vec<&str> = arr
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|l| l.contains(":_authToken=") && !l.contains('\n'))
+        .collect();
+    if incoming.is_empty() {
+        return Err(bad("empty npm auth lines"));
+    }
+    let path = home_dir(ctx)?.join(".npmrc");
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let incoming_prefixes: Vec<&str> = incoming
+        .iter()
+        .filter_map(|l| l.split_once(":_authToken=").map(|(p, _)| p))
+        .collect();
+    let mut out: Vec<String> = existing
+        .lines()
+        .filter(|line| {
+            !incoming_prefixes
+                .iter()
+                .any(|p| line.trim().starts_with(&format!("{p}:_authToken=")))
+        })
+        .map(ToOwned::to_owned)
+        .collect();
+    for line in incoming {
+        out.push(line.to_owned());
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    save(&path, text.as_bytes())
+}
+
+fn import_vercel(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let token = req_str(&bundle.payload, "token")?;
+    let path = vercel_auth_path(ctx)?;
+    let mut existing = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
+        .unwrap_or_default();
+    existing.insert("token".into(), json!(token));
+    let body = serde_json::to_vec_pretty(&existing)?;
+    save(&path, &body)
+}
+
+fn import_fly(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let token = req_str(&bundle.payload, "access_token")?;
+    let path = home_dir(ctx)?.join(".fly/config.yml");
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let mut replaced = false;
+    let mut out = Vec::new();
+    for line in existing.lines() {
+        if line.starts_with("access_token:") {
+            out.push(format!("access_token: {token}"));
+            replaced = true;
+        } else {
+            out.push(line.to_owned());
+        }
+    }
+    if !replaced {
+        out.insert(0, format!("access_token: {token}"));
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    save(&path, text.as_bytes())
+}
+
+async fn import_docker(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let user = req_str(&bundle.payload, "username")?;
+    let secret = req_str(&bundle.payload, "secret")?;
+    let mut cmd = cmd_for(ctx);
+    cmd.args(["login", "--username", user, "--password-stdin"]);
+    let _ = run_capture(cmd, Some(&format!("{secret}\n"))).await?;
+    Ok(())
+}
+
+fn merge_ini_default(existing: &str, kvs: &[(&str, &str)]) -> String {
+    let mut out = Vec::new();
+    let mut in_default = false;
+    let mut wrote_default = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_default {
+                in_default = false;
+            }
+            if trimmed == "[default]" {
+                in_default = true;
+                wrote_default = true;
+                out.push("[default]".to_owned());
+                for (k, v) in kvs {
+                    out.push(format!("{k} = {v}"));
+                }
+                continue;
+            }
+        }
+        if !in_default {
+            out.push(line.to_owned());
+        }
+    }
+    if !wrote_default {
+        if !out.is_empty() && !out.last().is_some_and(|l| l.is_empty()) {
+            out.push(String::new());
+        }
+        out.push("[default]".to_owned());
+        for (k, v) in kvs {
+            out.push(format!("{k} = {v}"));
+        }
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
+fn import_aws(
+    bundle: &CredentialBundle,
+    ctx: &ProviderContext,
+    group: Option<&str>,
+    renew: bool,
+) -> Result<bool> {
+    let home = home_dir(ctx)?;
+    let creds_path = home.join(".aws/credentials");
+    if renew {
+        let Some(g) = group else {
+            return Ok(false);
+        };
+        if !check_lease_guard(&home, "aws", g, &creds_path) {
+            return Ok(false);
+        }
+    }
+    let key_id = req_str(&bundle.payload, "access_key_id")?;
+    let secret = req_str(&bundle.payload, "secret_access_key")?;
+    let session = req_str(&bundle.payload, "session_token")?;
+    let existing = fs::read_to_string(&creds_path).unwrap_or_default();
+    let merged = merge_ini_default(
+        &existing,
+        &[
+            ("aws_access_key_id", key_id),
+            ("aws_secret_access_key", secret),
+            ("aws_session_token", session),
+        ],
+    );
+    save(&creds_path, merged.as_bytes())?;
+    if let Some(g) = group {
+        write_marker(&home, "aws", g, merged.as_bytes())?;
+    }
+    Ok(true)
+}
+
+fn import_claude(
+    bundle: &CredentialBundle,
+    ctx: &ProviderContext,
+    group: Option<&str>,
+    renew: bool,
+) -> Result<bool> {
+    let home = home_dir(ctx)?;
+    let creds_path = home.join(".claude/.credentials.json");
+    if renew {
+        let Some(g) = group else {
+            return Ok(false);
+        };
+        if !check_lease_guard(&home, "claude", g, &creds_path) {
+            return Ok(false);
+        }
+    }
+    let Some(incoming) = bundle
+        .payload
+        .get("claudeAiOauth")
+        .and_then(Value::as_object)
+    else {
+        return Err(bad("missing claudeAiOauth"));
+    };
+    let mut existing = fs::read_to_string(&creds_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
+        .unwrap_or_default();
+    existing.insert("claudeAiOauth".into(), Value::Object(incoming.clone()));
+    let body = serde_json::to_vec_pretty(&existing)?;
+    save(&creds_path, &body)?;
+    if let Some(g) = group {
+        write_marker(&home, "claude", g, &body)?;
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::Sandbox;
+    use std::sync::Arc;
+
+    fn test_ctx(dir: &Path, bin: &Path) -> ProviderContext {
+        ProviderContext {
+            binary: bin.to_path_buf(),
+            home: Some(dir.to_path_buf()),
+            extra_env: Default::default(),
+            sandbox: Arc::new(Sandbox::new_in(dir, "sync-test").unwrap()),
+            claude_console: false,
+            claude_email: None,
+            claude_sso: false,
+        }
+    }
+
+    #[test]
+    fn sync_mode_classifies_all_providers() {
+        for p in ["amp", "docker", "fly", "gh", "npm", "vercel"] {
+            assert_eq!(sync_mode(p), SyncMode::Portable, "{p}");
+        }
+        for p in ["aws", "claude"] {
+            assert_eq!(sync_mode(p), SyncMode::Lease, "{p}");
+        }
+        for p in ["codex", "agy", "gcloud", "gws", "remarkable", "twg"] {
+            assert_eq!(sync_mode(p), SyncMode::None, "{p}");
+        }
+    }
+
+    #[tokio::test]
+    async fn portable_file_providers_roundtrip_without_clobbering_host_state() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let bin = PathBuf::from("/bin/true");
+        let src_ctx = test_ctx(src.path(), &bin);
+        let dst_ctx = test_ctx(dst.path(), &bin);
+
+        // Fly: preserves target wire_guard_state
+        save(
+            &src.path().join(".fly/config.yml"),
+            b"access_token: test-token\nwire_guard_state:\n  peer: source-only\n",
+        )
+        .unwrap();
+        save(
+            &dst.path().join(".fly/config.yml"),
+            b"access_token: old-token\nwire_guard_state:\n  peer: target-keep\n",
+        )
+        .unwrap();
+        let fly_bundle = export_credential("fly", &src_ctx).await.unwrap();
+        assert!(format!("{fly_bundle:?}").contains("[redacted]"));
+        import_credential(&fly_bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+        let dst_fly = fs::read_to_string(dst.path().join(".fly/config.yml")).unwrap();
+        assert!(dst_fly.contains("access_token: test-token"));
+        assert!(dst_fly.contains("peer: target-keep"));
+        assert!(!dst_fly.contains("source-only"));
+
+        // npm: preserves unrelated .npmrc lines
+        save(
+            &src.path().join(".npmrc"),
+            b"registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=npm-tok-1\n",
+        )
+        .unwrap();
+        save(
+            &dst.path().join(".npmrc"),
+            b"save-exact=true\n//registry.npmjs.org/:_authToken=old\n",
+        )
+        .unwrap();
+        let npm_bundle = export_credential("npm", &src_ctx).await.unwrap();
+        import_credential(&npm_bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+        let dst_npm = fs::read_to_string(dst.path().join(".npmrc")).unwrap();
+        assert!(dst_npm.contains("save-exact=true"));
+        assert!(dst_npm.contains("//registry.npmjs.org/:_authToken=npm-tok-1"));
+        assert!(!dst_npm.contains("=old"));
+
+        // amp & vercel
+        save(
+            &amp_secrets_path(&src_ctx).unwrap(),
+            br#"{"apiKey@https://ampcode.com/":"amp-key-1"}"#,
+        )
+        .unwrap();
+        let amp_bundle = export_credential("amp", &src_ctx).await.unwrap();
+        import_credential(&amp_bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+        assert!(
+            fs::read_to_string(amp_secrets_path(&dst_ctx).unwrap())
+                .unwrap()
+                .contains("amp-key-1")
+        );
+
+        save(
+            &vercel_auth_path(&src_ctx).unwrap(),
+            br#"{"token":"v-tok-1"}"#,
+        )
+        .unwrap();
+        let v_bundle = export_credential("vercel", &src_ctx).await.unwrap();
+        import_credential(&v_bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+        assert!(
+            fs::read_to_string(vercel_auth_path(&dst_ctx).unwrap())
+                .unwrap()
+                .contains("v-tok-1")
+        );
+    }
+
+    #[tokio::test]
+    async fn lease_providers_strip_refresh_tokens_and_respect_local_override() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let bin = PathBuf::from("/bin/true");
+        let src_ctx = test_ctx(src.path(), &bin);
+        let dst_ctx = test_ctx(dst.path(), &bin);
+
+        // Claude: strips refreshToken, preserves target mcpOAuth, stops renewal on local edit
+        let future_ms = (OffsetDateTime::now_utc().unix_timestamp() + 3600) * 1000;
+        save(
+            &src.path().join(".claude/.credentials.json"),
+            serde_json::to_vec(&json!({
+                "claudeAiOauth": {
+                    "accessToken": "cl-access-1",
+                    "refreshToken": "cl-refresh-secret",
+                    "expiresAt": future_ms,
+                    "subscriptionType": "max"
+                }
+            }))
+            .unwrap()
+            .as_slice(),
+        )
+        .unwrap();
+        save(
+            &dst.path().join(".claude/.credentials.json"),
+            br#"{"mcpOAuth":{"local":"keep"}}"#,
+        )
+        .unwrap();
+        let claude_bundle = export_credential("claude", &src_ctx).await.unwrap();
+        assert!(
+            claude_bundle.payload["claudeAiOauth"]
+                .get("refreshToken")
+                .is_none()
+        );
+        import_credential(&claude_bundle, &dst_ctx, Some("grp1"), false)
+            .await
+            .unwrap();
+        assert!(is_lease_managed("claude", dst.path()));
+        let dst_cl = fs::read_to_string(dst.path().join(".claude/.credentials.json")).unwrap();
+        assert!(dst_cl.contains("cl-access-1"));
+        assert!(dst_cl.contains("\"local\":\"keep\"") || dst_cl.contains("\"local\": \"keep\""));
+        assert!(!dst_cl.contains("cl-refresh-secret"));
+        // Renewal succeeds while unmodified
+        assert!(
+            import_credential(&claude_bundle, &dst_ctx, Some("grp1"), true)
+                .await
+                .unwrap()
+        );
+        // Local edit breaks lease
+        save(
+            &dst.path().join(".claude/.credentials.json"),
+            b"{\"local\":true}",
+        )
+        .unwrap();
+        assert!(!is_lease_managed("claude", dst.path()));
+        assert!(
+            !import_credential(&claude_bundle, &dst_ctx, Some("grp1"), true)
+                .await
+                .unwrap()
+        );
+
+        // AWS: export from login cache + import preserving non-default profiles + lease guard
+        let future_rfc = (OffsetDateTime::now_utc() + time::Duration::minutes(15))
+            .format(&Rfc3339)
+            .unwrap();
+        save(
+            &src.path().join(".aws/login/cache/session.json"),
+            serde_json::to_vec(&json!({
+                "accessToken": {
+                    "accessKeyId": "ASIA1",
+                    "secretAccessKey": "SEC1",
+                    "sessionToken": "TOK1",
+                    "expiresAt": future_rfc
+                },
+                "refreshToken": "do-not-export"
+            }))
+            .unwrap()
+            .as_slice(),
+        )
+        .unwrap();
+        let aws_bundle = export_credential("aws", &src_ctx).await.unwrap();
+        assert!(aws_bundle.payload.get("refreshToken").is_none());
+        assert!(aws_bundle.expires_at.is_some());
+        save(
+            &dst.path().join(".aws/credentials"),
+            b"[prod]\naws_access_key_id = PRODKEY\n",
+        )
+        .unwrap();
+        assert!(
+            import_credential(&aws_bundle, &dst_ctx, Some("grp2"), false)
+                .await
+                .unwrap()
+        );
+        assert!(is_lease_managed("aws", dst.path()));
+        let dst_aws = fs::read_to_string(dst.path().join(".aws/credentials")).unwrap();
+        assert!(dst_aws.contains("[prod]"));
+        assert!(dst_aws.contains("PRODKEY"));
+        assert!(dst_aws.contains("aws_access_key_id = ASIA1"));
+        assert!(
+            import_credential(&aws_bundle, &dst_ctx, Some("grp2"), true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !import_credential(&aws_bundle, &dst_ctx, Some("other"), true)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn cli_backed_providers_export_and_import() {
+        use std::os::unix::fs::PermissionsExt;
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+
+        // Fake gh binary
+        let gh_bin = src.path().join("fake-gh");
+        fs::write(
+            &gh_bin,
+            "#!/bin/sh\nif [ \"$1\" = \"auth\" ] && [ \"$2\" = \"token\" ]; then echo ghp_test_123; exit 0; fi\ncat > \"$HOME/gh-imported.txt\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&gh_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        let gh_bundle = export_credential("gh", &test_ctx(src.path(), &gh_bin))
+            .await
+            .unwrap();
+        assert_eq!(gh_bundle.payload["token"], "ghp_test_123");
+        import_credential(&gh_bundle, &test_ctx(dst.path(), &gh_bin), None, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(dst.path().join("gh-imported.txt"))
+                .unwrap()
+                .trim(),
+            "ghp_test_123"
+        );
+
+        // Fake docker binary + config.json auths
+        let docker_bin = src.path().join("fake-docker");
+        fs::write(
+            &docker_bin,
+            "#!/bin/sh\ncat > \"$HOME/docker-imported.txt\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&docker_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        save(
+            &src.path().join(".docker/config.json"),
+            serde_json::to_vec(&json!({
+                "auths": {
+                    "https://index.docker.io/v1/": {
+                        "auth": B64.encode("alice:dckr_pat_999")
+                    }
+                }
+            }))
+            .unwrap()
+            .as_slice(),
+        )
+        .unwrap();
+        let docker_bundle = export_credential("docker", &test_ctx(src.path(), &docker_bin))
+            .await
+            .unwrap();
+        assert_eq!(docker_bundle.payload["username"], "alice");
+        import_credential(
+            &docker_bundle,
+            &test_ctx(dst.path(), &docker_bin),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(dst.path().join("docker-imported.txt"))
+                .unwrap()
+                .trim(),
+            "dckr_pat_999"
+        );
+
+        // Unsupported provider rejected
+        assert!(
+            export_credential("agy", &test_ctx(src.path(), &gh_bin))
+                .await
+                .is_err()
+        );
+        assert!(
+            import_credential(
+                &CredentialBundle {
+                    provider: "agy".into(),
+                    mode: SyncMode::None,
+                    payload: json!({}),
+                    expires_at: None,
+                },
+                &test_ctx(dst.path(), &gh_bin),
+                None,
+                false,
+            )
+            .await
+            .is_err()
+        );
+    }
+}

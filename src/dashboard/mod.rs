@@ -12,6 +12,7 @@ pub mod probe;
 pub mod runtime;
 pub mod server;
 pub mod state;
+pub mod sync;
 pub mod wire;
 
 pub use hub::{BoundHub, HubOptions};

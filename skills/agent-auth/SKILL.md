@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-18 09:16
+  last_modified: 2026-12-18 16:30
   status: current
 ---
 
@@ -77,7 +77,14 @@ check: `agent-auth dashboard probe http://127.0.0.1:<connect port>/health`.
 ## Fleet sign-in and CLI handoff
 
 For a shared Codex account, use **Sign in** on a signed-out machine in the hub and review the checked
-targets before approving the device code (uncheck **Sign in across fleet** for one machine). An
+targets before approving the device code (uncheck **Sign in across fleet** for one machine). For
+portable static-token CLIs (`amp`, `docker`, `fly`, `gh`, `npm`, `vercel`), sign in on one host and
+use **Sync to fleet…** to copy credentials in memory to selected targets and verify each host. For
+rotating-token CLIs (`aws`, `claude`), use **Lease to fleet…** to push short-lived access
+credentials from a signed-in source host with automatic background renewal (targets never receive
+refresh tokens, and local login or sign-out overrides the lease). For per-device CLIs (`agy`,
+`gcloud`, `gws`, `remarkable`, `twg`), click the provider column header and use **Sign in remaining**
+to step through signed-out hosts sequentially. An
 independent sign-in on a machine replaces its managed access.
 
 Manage CLI tokens with `agent-auth --json token --dashboard-token-file FILE list` (the dashboard

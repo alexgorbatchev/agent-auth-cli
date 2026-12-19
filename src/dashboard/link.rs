@@ -220,6 +220,24 @@ async fn session(
                             });
                             None
                         }
+                        Ok(HubMessage::ExportCredential { id, provider }) => {
+                            let dashboard = dashboard.clone();
+                            let tx = replies_tx.clone();
+                            requests.spawn(async move {
+                                let (status, body) = dashboard.export_credential(&provider).await;
+                                let _ = tx.send(MachineMessage::Reply { id, status, body }).await;
+                            });
+                            None
+                        }
+                        Ok(HubMessage::ImportCredential { id, bundle, group, renew }) => {
+                            let dashboard = dashboard.clone();
+                            let tx = replies_tx.clone();
+                            requests.spawn(async move {
+                                let (status, body) = dashboard.import_credential(bundle, group, renew).await;
+                                let _ = tx.send(MachineMessage::Reply { id, status, body }).await;
+                            });
+                            None
+                        }
                         Ok(HubMessage::Request { id, method, path, body }) => {
                             if method == "UPGRADE" && path.is_empty() {
                                 let dir = supervisor_dir();

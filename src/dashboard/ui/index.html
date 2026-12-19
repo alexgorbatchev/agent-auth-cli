@@ -285,6 +285,20 @@ table.matrix thead th.col-selected { background: var(--accent-soft); box-shadow:
   font-size: 8.5px; line-height: 1; padding: 2px 4px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent); font-weight: 600; letter-spacing: 0.02em;
 }
+.th-fleet.th-sync { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.th-fleet.th-lease { background: var(--accent-soft); color: var(--accent); }
+.queue-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 10px; border-radius: 8px;
+  background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  font-size: 12px;
+}
+.queue-bar .queue-actions { display: flex; gap: 6px; }
+.sync-source-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.sync-source-row select {
+  flex: 1; height: 32px; padding: 0 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit;
+}
 .provider-inspector { display: flex; flex-direction: column; gap: 12px; }
 .provider-inspector-head { display: flex; align-items: center; gap: 10px; }
 .provider-inspector-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -576,6 +590,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     selectedKey: null,
     selectedMachine: null,
     selectedProvider: null,
+    queue: null,
   };
 
   function sortAlpha(a, b) {
@@ -931,6 +946,173 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     };
   }
 
+  function syncModeFor(pid) {
+    for (const m of state.machines.values()) {
+      const c = m.providers.find((p) => p.descriptor.id === pid);
+      if (c?.sync_mode && c.sync_mode !== "none") return c.sync_mode;
+    }
+    return "none";
+  }
+
+  function syncFleet(pid, preferredSource = null) {
+    const mode = syncModeFor(pid);
+    if (mode === "none") return;
+    const isLease = mode === "lease";
+    const machines = [...state.machines.values()].sort(
+      (a, b) => sortAlpha(hostLabel(a), hostLabel(b)) || sortAlpha(a.name, b.name)
+    );
+    const sources = [];
+    const candidates = [];
+    for (const m of machines) {
+      const c = m.providers.find((p) => p.descriptor.id === pid && p.descriptor.available);
+      if (!c) continue;
+      const online = m.state === "online";
+      const signedIn = c.check.report?.status === "authenticated";
+      if (online && signedIn && !(isLease && c.fleet_managed)) sources.push(m);
+      candidates.push({ m, c, online, signedIn });
+    }
+    if (!sources.length) {
+      toast(`Sign in to ${displayName(pid)} on one online host first.`);
+      return;
+    }
+
+    const { modal, content } = dialog(
+      isLease ? `Lease ${displayName(pid)} to fleet` : `Sync ${displayName(pid)} to fleet`
+    );
+    let sourceName = (preferredSource && sources.some((s) => s.name === preferredSource))
+      ? preferredSource
+      : sources[0].name;
+
+    const sourceSelect = h("select", { "aria-label": "Source machine" },
+      ...sources.map((s) => h("option", { value: s.name, text: hostLabel(s) })));
+    sourceSelect.value = sourceName;
+
+    const targetsWrap = h("div", { class: "targets" });
+    const summaryEl = h("p", {});
+    const noteEl = h("p", {
+      text: isLease
+        ? "Pushes short-lived credentials from the source host and renews them automatically until a machine signs out or signs in locally."
+        : "Copies credentials in memory from the source host to each selected machine and verifies sign-in.",
+    });
+    const runBtn = h("button", { class: "btn primary", type: "button" });
+    let selected = new Set();
+
+    const rebuildTargets = () => {
+      selected = new Set();
+      const rows = [];
+      let offline = 0;
+      let signed = 0;
+      for (const { m, online, signedIn } of candidates) {
+        if (m.name === sourceName) continue;
+        if (!online) { offline++; continue; }
+        if (signedIn) signed++;
+        const checked = !signedIn;
+        if (checked) selected.add(m.name);
+        const box = h("input", { type: "checkbox" });
+        box.checked = checked;
+        box.onchange = () => {
+          box.checked ? selected.add(m.name) : selected.delete(m.name);
+          updateBtn();
+        };
+        rows.push(h("label", { class: "choice" }, box,
+          hostLabel(m) + (signedIn ? " (already signed in)" : "")));
+      }
+      targetsWrap.replaceChildren(...(rows.length ? rows : [h("p", { text: "No other online hosts have this CLI installed." })]));
+      summaryEl.textContent = [
+        signed ? `${signed} already signed in` : "",
+        offline ? `${offline} offline` : "",
+      ].filter(Boolean).join(" · ");
+      summaryEl.hidden = !summaryEl.textContent;
+      updateBtn();
+    };
+
+    const updateBtn = () => {
+      const n = selected.size;
+      runBtn.disabled = n === 0;
+      runBtn.textContent = n === 0
+        ? "Select target machines"
+        : `${isLease ? "Lease" : "Sync"} to ${n} ${n === 1 ? "machine" : "machines"}`;
+    };
+
+    sourceSelect.onchange = () => {
+      sourceName = sourceSelect.value;
+      rebuildTargets();
+    };
+    rebuildTargets();
+
+    runBtn.onclick = async () => {
+      runBtn.disabled = true;
+      runBtn.replaceChildren(h("span", { class: "spin" }), isLease ? "Leasing…" : "Syncing…");
+      try {
+        const res = await api("POST", "/api/fleet/sync", {
+          provider: pid,
+          source: sourceName,
+          targets: [...selected],
+        });
+        const entries = Object.entries(res.results || {}).sort(([a], [b]) => sortAlpha(a, b));
+        const okCount = entries.filter(([, r]) => r.status === "synced").length;
+        content.replaceChildren(
+          h("p", { text: `${okCount} of ${entries.length} ${entries.length === 1 ? "machine" : "machines"} synced from ${hostLabel(state.machines.get(sourceName) || { name: sourceName })}.` }),
+          ...entries.map(([name, r]) =>
+            h("div", { class: "row" },
+              hostLabel(state.machines.get(name) || { name }),
+              h("strong", {
+                class: r.status === "synced" ? "ok" : "bad",
+                text: r.status === "synced" ? (isLease ? "leased" : "synced") : `failed: ${r.error || "error"}`,
+              }))));
+      } catch (e) {
+        runBtn.disabled = false;
+        updateBtn();
+        fail(e);
+      }
+    };
+
+    content.append(
+      h("div", { class: "sync-source-row" }, h("span", { text: "Source:" }), sourceSelect),
+      targetsWrap,
+      summaryEl,
+      noteEl,
+      runBtn
+    );
+  }
+
+  function startSignInQueue(pid, hostNames) {
+    if (!hostNames.length) return;
+    state.queue = { pid, hosts: [...hostNames], index: 0 };
+    const key = keyFor(hostNames[0], pid);
+    selectCell(key);
+    actions.login(key);
+  }
+
+  function advanceSignInQueue(skipCurrent = false) {
+    const q = state.queue;
+    if (!q) return;
+    let idx = skipCurrent ? q.index + 1 : q.index;
+    while (idx < q.hosts.length) {
+      const mName = q.hosts[idx];
+      const m = state.machines.get(mName);
+      const c = state.cards.get(keyFor(mName, q.pid));
+      const needsSignIn = m?.state === "online" && c?.descriptor.available && c.check.report?.status !== "authenticated";
+      if (needsSignIn) {
+        q.index = idx;
+        const key = keyFor(mName, q.pid);
+        selectCell(key);
+        if (!c.session || !ACTIVE.has(c.session.status)) actions.login(key);
+        return;
+      }
+      idx++;
+    }
+    const name = displayName(q.pid);
+    state.queue = null;
+    renderHub();
+    toast(`Finished signing in to ${name} across queued hosts.`);
+  }
+
+  function stopSignInQueue() {
+    state.queue = null;
+    renderHub();
+  }
+
   function tokenFrom(text) {
     const s = (text || "").trim();
     const m = s.match(/(?:^|[#&])token=([^&\s]+)/);
@@ -1010,7 +1192,14 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       }
     }
     if (HUB) {
-      if (!batch) renderHub();
+      if (!batch) {
+        if (state.queue && machine === state.queue.hosts[state.queue.index] && pid === state.queue.pid
+          && card.check.report?.status === "authenticated") {
+          advanceSignInQueue(true);
+          return;
+        }
+        renderHub();
+      }
     } else {
       renderCard(key);
       if (!batch) syncCheckButtons();
@@ -1562,8 +1751,15 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       }, ui.busy === "login" ? h("span", { class: "spin" }) : null, signInLabel);
     }
 
+    const canSync = HUB && signedIn
+      && (card.sync_mode === "portable" || (card.sync_mode === "lease" && !card.fleet_managed));
+    const syncBtn = canSync ? h("button", {
+      class: "btn primary", type: "button", disabled: busy || checking,
+      onclick: () => syncFleet(pidOf(id), machineOf(id)),
+    }, card.sync_mode === "lease" ? "Lease to fleet…" : "Sync to fleet…") : null;
+
     return h("div", { class: "card-foot" },
-      h("span", { class: "slots" }, slot("signout", signOutBtn), slot("check", checkBtn), slot("signin", signInBtn)));
+      h("span", { class: "slots" }, slot("signout", signOutBtn), slot("check", checkBtn), slot("sync", syncBtn), slot("signin", signInBtn)));
   }
 
   let markSequence = 0;
@@ -1738,15 +1934,24 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         h("th", { class: "host-h", scope: "col", text: "Machine" }),
         ...providers.map((pid) => {
           const isFleet = pid === "codex" && Boolean(state.dashboard?.codex_fleet);
+          const smode = isFleet ? "fleet" : syncModeFor(pid);
           const colSel = state.selectedProvider === pid;
-          return h("th", { scope: "col", "data-col": pid, class: colSel ? "col-selected" : null, title: isFleet ? `${displayName(pid)} · supports approve-once fleet sign-in` : displayName(pid) },
+          const tip = isFleet ? `${displayName(pid)} · supports approve-once fleet sign-in`
+            : smode === "portable" ? `${displayName(pid)} · supports credential sync across hosts`
+            : smode === "lease" ? `${displayName(pid)} · supports leased sync with automatic renewal`
+            : displayName(pid);
+          const pill = isFleet ? h("span", { class: "th-fleet", text: "fleet" })
+            : smode === "portable" ? h("span", { class: "th-fleet th-sync", text: "sync" })
+            : smode === "lease" ? h("span", { class: "th-fleet th-lease", text: "lease" })
+            : null;
+          return h("th", { scope: "col", "data-col": pid, class: colSel ? "col-selected" : null, title: tip },
             h("button", {
               class: "th-btn", id: `col-${pid}`, type: "button",
               "aria-pressed": String(colSel),
               "aria-label": `${displayName(pid)} across fleet`,
               onclick: () => selectProvider(pid),
             },
-            isFleet ? h("span", { class: "th-fleet", text: "fleet" }) : null,
+            pill,
             markFor(pid),
             h("span", { class: "th-id", text: pid })));
         })));
@@ -1856,12 +2061,17 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     const online = entries.filter((e) => e.machine.state === "online");
     const okCount = online.filter((e) => e.summary.cls === "ok").length;
     const isCodexFleet = pid === "codex" && Boolean(state.dashboard?.codex_fleet);
+    const smode = syncModeFor(pid);
     const eligible = isCodexFleet
       ? online.filter((e) =>
         e.card.fleet_capable && e.card.check.report?.status === "unauthenticated"
         && e.card.check.state === "idle" && e.card.logout.state === "idle"
         && !ACTIVE.has(e.card.session?.status))
       : [];
+    const signedOutOnline = online.filter((e) => e.card.check.report?.status !== "authenticated");
+    const syncSources = online.filter((e) =>
+      e.card.check.report?.status === "authenticated" && !(smode === "lease" && e.card.fleet_managed));
+    const syncTargets = online.filter((e) => e.card.check.report?.status !== "authenticated");
 
     const head = h("div", { class: "provider-inspector-head" },
       markFor(pid),
@@ -1869,15 +2079,50 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         h("h3", { text: displayName(pid) }),
         h("div", { class: "provider-inspector-sub", text: `${okCount}/${online.length} online hosts signed in` })));
 
-    const actionArea = isCodexFleet
-      ? h("div", { class: "stack" },
+    let actionArea;
+    if (isCodexFleet) {
+      actionArea = h("div", { class: "stack" },
         h("button", {
           class: "btn primary", id: "fleet-signin-col", type: "button",
           disabled: !eligible.length,
           onclick: () => eligible.length && fleetLogin(eligible[0].key),
         }, eligible.length ? `Sign in across fleet (${eligible.length})` : "All eligible hosts signed in"),
-        h("p", { class: "provider-inspector-note", text: "Approve once to sign in across all or selected online machines." }))
-      : h("p", { class: "provider-inspector-note", text: `${displayName(pid)} signs in per machine. Pick a host below to check or sign in.` });
+        h("p", { class: "provider-inspector-note", text: "Approve once to sign in across all or selected online machines." }));
+    } else if (smode === "portable" || smode === "lease") {
+      const canSyncNow = syncSources.length > 0 && online.length > 1;
+      const syncLabel = smode === "lease" ? "Lease to fleet…" : "Sync to fleet…";
+      actionArea = h("div", { class: "stack" },
+        h("div", { class: "row" },
+          canSyncNow
+            ? h("button", {
+              class: "btn primary", id: "fleet-sync-col", type: "button",
+              onclick: () => syncFleet(pid, syncSources[0].machine.name),
+            }, syncTargets.length ? `${syncLabel} (${syncTargets.length} signed out)` : syncLabel)
+            : signedOutOnline.length
+              ? h("button", {
+                class: "btn primary", id: "fleet-queue-col", type: "button",
+                onclick: () => startSignInQueue(pid, [signedOutOnline[0].machine.name]),
+              }, `Sign in on ${hostLabel(signedOutOnline[0].machine)} first`)
+              : null),
+        h("p", {
+          class: "provider-inspector-note",
+          text: smode === "lease"
+            ? "Sign in on one host, then lease short-lived credentials to other machines with automatic renewal."
+            : "Sign in on one host, then copy credentials in memory to other machines.",
+        }));
+    } else {
+      actionArea = h("div", { class: "stack" },
+        signedOutOnline.length
+          ? h("button", {
+            class: "btn primary", id: "fleet-queue-col", type: "button",
+            onclick: () => startSignInQueue(pid, signedOutOnline.map((e) => e.machine.name)),
+          }, `Sign in remaining (${signedOutOnline.length})`)
+          : null,
+        h("p", {
+          class: "provider-inspector-note",
+          text: `${displayName(pid)} signs in per machine. ${signedOutOnline.length ? "Start the queue to step through signed-out hosts automatically." : "All online hosts are signed in."}`,
+        }));
+    }
 
     const list = h("div", { class: "provider-host-list" },
       ...entries.map((e) => h("div", { class: "provider-host-row" },
@@ -1914,6 +2159,15 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         h("span", { class: "meta", "data-machine": selMachine.name, text: machineMeta(selMachine) }));
       if (selCard && selCard.descriptor.available) {
         renderCard(state.selectedKey);
+        if (state.queue && state.selectedKey === keyFor(state.queue.hosts[state.queue.index], state.queue.pid)) {
+          const q = state.queue;
+          const bar = h("div", { class: "queue-bar", id: "signin-queue-bar" },
+            h("span", { text: `Sign-in queue: ${displayName(q.pid)} · host ${q.index + 1} of ${q.hosts.length} (${hostLabel(selMachine)})` }),
+            h("div", { class: "queue-actions" },
+              h("button", { class: "btn small", type: "button", onclick: () => advanceSignInQueue(true) }, "Skip"),
+              h("button", { class: "btn small", type: "button", onclick: stopSignInQueue }, "Stop queue")));
+          slot.prepend(bar);
+        }
       } else {
         const note = machineEmptyNote(selMachine) || "Select a cell in the matrix to inspect or sign in.";
         slot.replaceChildren(h("p", { class: "machine-note", text: note }));

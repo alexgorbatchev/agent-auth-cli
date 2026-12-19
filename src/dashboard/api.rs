@@ -53,6 +53,8 @@ pub struct ProviderCard {
     pub fleet_capable: bool,
     #[serde(default)]
     pub fleet_managed: bool,
+    #[serde(default)]
+    pub sync_mode: super::sync::SyncMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

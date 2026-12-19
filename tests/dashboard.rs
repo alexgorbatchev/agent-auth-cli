@@ -3553,3 +3553,258 @@ fn every_registered_provider_has_an_embedded_svg_icon() {
         );
     }
 }
+
+#[tokio::test]
+async fn fleet_credential_sync_portable_and_owner_lease() {
+    use std::os::unix::fs::PermissionsExt;
+    let first = Fixture::new();
+    let second = Fixture::new();
+    let write_fake_fly = |path: &Path| {
+        fs::write(
+            path,
+            r#"#!/bin/sh
+if grep -q "access_token: fly-live-tok" "$HOME/.fly/config.yml" 2>/dev/null; then
+  printf '{"email":"fly@example.test"}\n'
+  exit 0
+fi
+printf 'Error: not logged in\n' >&2
+exit 1
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let write_fake_claude = |path: &Path| {
+        fs::write(
+            path,
+            r#"#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+  if grep -q "cl-live-access" "$HOME/.claude/.credentials.json" 2>/dev/null; then
+    printf '{"loggedIn":true,"authMethod":"claude.ai","email":"cl@example.test","subscriptionType":"max"}\n'
+    exit 0
+  fi
+  printf '{"loggedIn":false}\n'
+  exit 1
+fi
+exit 1
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    for fx in [&first, &second] {
+        write_fake_fly(&fx.root.join("fly"));
+        write_fake_claude(&fx.root.join("claude"));
+    }
+    // Seed authenticated fly + claude credentials on `first`, plus host-specific state on `second`.
+    fs::create_dir_all(first.home.join(".fly")).unwrap();
+    fs::write(
+        first.home.join(".fly/config.yml"),
+        "access_token: fly-live-tok\nwire_guard_state:\n  peer: source-only\n",
+    )
+    .unwrap();
+    fs::create_dir_all(second.home.join(".fly")).unwrap();
+    fs::write(
+        second.home.join(".fly/config.yml"),
+        "wire_guard_state:\n  peer: second-keep\n",
+    )
+    .unwrap();
+    let future_ms = (time::OffsetDateTime::now_utc().unix_timestamp() + 3600) * 1000;
+    fs::create_dir_all(first.home.join(".claude")).unwrap();
+    fs::write(
+        first.home.join(".claude/.credentials.json"),
+        serde_json::to_vec(&json!({
+            "claudeAiOauth": {
+                "accessToken": "cl-live-access",
+                "refreshToken": "cl-secret-refresh",
+                "expiresAt": future_ms,
+                "subscriptionType": "max"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let make_entry = |name: &str, token: &str| MachineEntry {
+        name: name.into(),
+        token_sha256: machines::hash_token(token),
+    };
+    let entries = vec![
+        make_entry("one", MACHINE_TOKEN),
+        make_entry("two", "other-fixture-token"),
+        make_entry("three", "offline-fixture-token"),
+    ];
+    let hub = hub_at(
+        tempfile::tempdir().unwrap(),
+        entries.clone(),
+        AuthMode::None,
+        None,
+    )
+    .await;
+
+    let attach_sync = async |connect: &str, fx: &Fixture, token: &str| -> Server {
+        let link = HubLink::new(&url::Url::parse(connect).unwrap(), token.into()).unwrap();
+        let mut bins = BTreeMap::new();
+        bins.insert("fly".into(), fx.root.join("fly"));
+        bins.insert("claude".into(), fx.root.join("claude"));
+        let bound = BoundDashboard::bind(ServeOptions {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            public_url: Some("https://dash.example.test/".parse().unwrap()),
+            token: None,
+            hub: Some(link),
+            settings: DashboardSettings {
+                auth: AuthMode::Token,
+                providers: vec!["fly".into(), "claude".into()],
+                runtime_dir: fx.rt.clone(),
+                worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
+                provider_home: Some(fx.home.clone()),
+                provider_bins: bins,
+                fold_home: Some(fx.home.clone()),
+            },
+        })
+        .await
+        .unwrap();
+        let base = format!("http://{}", bound.state().listen);
+        let token = bound.state().token.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(bound.run(async move {
+            let _ = rx.await;
+        }));
+        Server {
+            base,
+            token,
+            cookie: None,
+            http: Client::new(),
+            stop: Some(tx),
+            handle,
+        }
+    };
+
+    let a = attach_sync(&hub.connect, &first, MACHINE_TOKEN).await;
+    let b = attach_sync(&hub.connect, &second, "other-fixture-token").await;
+
+    wait_machine(&hub.server, "one", |m| {
+        m["state"] == "online"
+            && provider(m, "fly")["check"]["report"]["status"] == "authenticated"
+            && provider(m, "claude")["check"]["report"]["status"] == "authenticated"
+    })
+    .await;
+    wait_machine(&hub.server, "two", |m| {
+        m["state"] == "online"
+            && provider(m, "fly")["check"]["report"]["status"] == "unauthenticated"
+            && provider(m, "claude")["check"]["report"]["status"] == "unauthenticated"
+    })
+    .await;
+
+    // 1. Portable sync: fly one -> two (+ offline three fails gracefully)
+    let (status, body) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({ "provider": "fly", "source": "one", "targets": ["two", "three"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mode"], "portable");
+    assert!(body.get("group").is_none());
+    assert_eq!(body["results"]["two"]["status"], "synced");
+    assert_eq!(body["results"]["three"]["status"], "failed");
+    let second_fly = fs::read_to_string(second.home.join(".fly/config.yml")).unwrap();
+    assert!(second_fly.contains("access_token: fly-live-tok"));
+    assert!(second_fly.contains("peer: second-keep"));
+    assert!(!second_fly.contains("source-only"));
+    wait_machine(&hub.server, "two", |m| {
+        provider(m, "fly")["check"]["report"]["status"] == "authenticated"
+            && provider(m, "fly")["sync_mode"] == "portable"
+    })
+    .await;
+
+    // 2. Owner-backed lease sync: claude one -> two
+    let (status, body) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({ "provider": "claude", "source": "one", "targets": ["two"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mode"], "lease");
+    let group_id = body["group"].as_str().expect("lease group id").to_owned();
+    assert_eq!(body["results"]["two"]["status"], "synced");
+    // Hub lease file has no secrets
+    let lease_file = hub._tmp.path().join(format!("hub/leases/{group_id}.json"));
+    let lease_text = fs::read_to_string(&lease_file).unwrap();
+    assert!(!lease_text.contains("cl-live-access"));
+    assert!(!lease_text.contains("cl-secret-refresh"));
+    // Target has access token, no refresh token, and reports fleet_managed: true
+    let second_cl = fs::read_to_string(second.home.join(".claude/.credentials.json")).unwrap();
+    assert!(second_cl.contains("cl-live-access"));
+    assert!(!second_cl.contains("cl-secret-refresh"));
+    wait_machine(&hub.server, "two", |m| {
+        provider(m, "claude")["check"]["report"]["status"] == "authenticated"
+            && provider(m, "claude")["fleet_managed"] == true
+            && provider(m, "claude")["sync_mode"] == "lease"
+    })
+    .await;
+
+    // 3. Error cases: leased host cannot be a lease source; unsupported provider; empty targets
+    let (status, err) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({ "provider": "claude", "source": "two", "targets": ["one"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["error"]["code"], "source_is_leased");
+
+    let (status, err) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({ "provider": "agy", "source": "one", "targets": ["two"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["error"]["code"], "unsupported_sync");
+
+    let (status, err) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({ "provider": "fly", "source": "one", "targets": ["one"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["error"]["code"], "invalid_targets");
+
+    // 4. Hub restart resumes persisted lease group, renews from source, and drops target on local override
+    a.stop().await;
+    b.stop().await;
+    hub.server.stop().await;
+    // Rotate access token on source `one`
+    fs::write(
+        first.home.join(".claude/.credentials.json"),
+        serde_json::to_vec(&json!({
+            "claudeAiOauth": {
+                "accessToken": "cl-live-access-v2",
+                "refreshToken": "cl-secret-refresh-2",
+                "expiresAt": future_ms + 3_600_000,
+                "subscriptionType": "max"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let hub2 = hub_at(hub._tmp, entries, AuthMode::None, None).await;
+    let a2 = attach_sync(&hub2.connect, &first, MACHINE_TOKEN).await;
+    let b2 = attach_sync(&hub2.connect, &second, "other-fixture-token").await;
+    wait_until(Duration::from_secs(10), || {
+        fs::read_to_string(second.home.join(".claude/.credentials.json"))
+            .is_ok_and(|s| s.contains("cl-live-access-v2"))
+    })
+    .await;
+    a2.stop().await;
+    b2.stop().await;
+    hub2.server.stop().await;
+}

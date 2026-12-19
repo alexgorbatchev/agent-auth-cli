@@ -202,12 +202,19 @@ impl Dashboard {
             .then(|| self.context(self.registry.get(id).ok()?.as_ref()).ok())
             .flatten()
             .and_then(|ctx| super::lease::home(&ctx));
+        let sync_mode = super::sync::sync_mode(id);
+        let sync_leased = (sync_mode == super::sync::SyncMode::Lease && descriptor.available)
+            .then(|| self.settings.provider_home.clone().or_else(dirs::home_dir))
+            .flatten()
+            .is_some_and(|home| super::sync::is_lease_managed(id, &home));
         ProviderCard {
             fleet_capable: fleet_home.is_some(),
             fleet_managed: fleet_home
                 .as_deref()
                 .and_then(super::lease::managed)
-                .is_some(),
+                .is_some()
+                || sync_leased,
+            sync_mode,
             schema_version: SCHEMA_VERSION,
             descriptor,
             check: CheckInfo {
@@ -410,6 +417,84 @@ impl Dashboard {
             }
             let _ = self.check("codex");
             422
+        }
+    }
+
+    pub(super) async fn export_credential(
+        self: &Arc<Self>,
+        provider: &str,
+    ) -> (u16, serde_json::Value) {
+        let Ok(adapter) = self.adapter(provider) else {
+            return (
+                404,
+                serde_json::json!({ "error": "provider not enabled on source host" }),
+            );
+        };
+        let Ok(ctx) = self.context(adapter.as_ref()) else {
+            return (
+                422,
+                serde_json::json!({ "error": "provider CLI is not available on source host" }),
+            );
+        };
+        match super::sync::export_credential(provider, &ctx).await {
+            Ok(bundle) => (
+                200,
+                serde_json::to_value(&bundle).unwrap_or(serde_json::Value::Null),
+            ),
+            Err(err) => (422, serde_json::json!({ "error": err.to_string() })),
+        }
+    }
+
+    pub(super) async fn import_credential(
+        self: &Arc<Self>,
+        bundle: super::sync::CredentialBundle,
+        group: Option<String>,
+        renew: bool,
+    ) -> (u16, serde_json::Value) {
+        let provider = bundle.provider.clone();
+        let Ok(adapter) = self.adapter(&provider) else {
+            return (
+                404,
+                serde_json::json!({ "error": "provider not enabled on target host" }),
+            );
+        };
+        let _guard = self.login_locks[&provider].lock().await;
+        if self.card(&provider).logout.state == LogoutState::Running
+            || self.active_session(&provider).await.is_some()
+        {
+            return (
+                423,
+                serde_json::json!({ "error": "provider has an active sign-in or sign-out" }),
+            );
+        }
+        let Ok(ctx) = self.context(adapter.as_ref()) else {
+            return (
+                422,
+                serde_json::json!({ "error": "provider CLI is not available on target host" }),
+            );
+        };
+        match super::sync::import_credential(&bundle, &ctx, group.as_deref(), renew).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return (
+                    409,
+                    serde_json::json!({ "error": "lease replaced locally" }),
+                );
+            }
+            Err(err) => return (422, serde_json::json!({ "error": err.to_string() })),
+        }
+        let report = self.run_status(adapter.as_ref()).await;
+        let ok = report
+            .as_ref()
+            .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
+        self.update(&provider, |entry| entry.finish_check(report));
+        if ok {
+            (200, serde_json::Value::Null)
+        } else {
+            (
+                422,
+                serde_json::json!({ "error": "imported credentials did not verify as authenticated" }),
+            )
         }
     }
 

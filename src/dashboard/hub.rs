@@ -5,6 +5,7 @@
 //! API, which may rely on an authenticating proxy in front of the browser listener.
 
 mod fleet;
+mod sync;
 pub(crate) mod upgrades;
 use crate::{
     dashboard::{
@@ -357,6 +358,7 @@ fn sanitize(providers: Vec<ProviderCard>) -> Vec<ProviderCard> {
 struct HubState {
     upgrades: Arc<upgrades::Upgrades>,
     fleet: Arc<fleet::Fleet>,
+    sync: Arc<sync::SyncBroker>,
     hub: Arc<Hub>,
     gate: Gate,
 }
@@ -441,6 +443,7 @@ impl BoundHub {
         let _lock = runtime::InstanceLock::acquire(&dir)?;
         gate.tokens = Arc::new(super::tokens::Tokens::open(dir.join("cli-tokens.json"))?);
         let upgrades = Arc::new(upgrades::Upgrades::open(dir.join("upgrades.json"))?);
+        let sync = Arc::new(sync::SyncBroker::new(dir.join("leases")));
         let fleet = Arc::new(fleet::Fleet::new(dir, opts.codex_bin));
         Ok(Self {
             _lock,
@@ -449,6 +452,7 @@ impl BoundHub {
             state: HubState {
                 upgrades,
                 fleet,
+                sync,
                 hub: Hub::new(opts.auth, opts.machines),
                 gate,
             },
@@ -467,6 +471,7 @@ impl BoundHub {
     {
         let hub = Arc::clone(&self.state.hub);
         self.state.fleet.resume(&hub, &self.state.gate.tokens)?;
+        self.state.sync.resume(&hub)?;
         let mut stop_browser = hub.shutdown.subscribe();
         let mut stop_connector = hub.shutdown.subscribe();
         let browser = axum::serve(self.browser, browser_router(self.state.clone()))
@@ -484,6 +489,7 @@ impl BoundHub {
         });
         let (a, b) = tokio::join!(async { browser.await }, async { connector.await });
         self.state.fleet.drain().await;
+        self.state.sync.drain().await;
         a.and(b).map_err(AuthError::Io)
     }
 }
@@ -504,6 +510,7 @@ fn browser_router(state: HubState) -> Router {
         .route("/api/cli/machines/{name}/{*rest}", post(machine_request))
         .route("/api/cli/codex", post(super::tokens::receive))
         .route("/api/fleet/codex", post(fleet::start))
+        .route("/api/fleet/sync", post(sync::sync_credentials))
         .route("/api/fleet/{id}", get(fleet::status))
         .route("/api/fleet/{id}/cancel", post(fleet::cancel))
         .route("/api/events", get(events))

@@ -48,6 +48,17 @@ pub enum HubMessage {
         grant: super::lease::Grant,
         renew: bool,
     },
+    /// Export credentials for a portable or owner-leased provider. Never an HTTP action.
+    ExportCredential { id: u64, provider: String },
+    /// Import credentials pushed over the enrolled connection. Never an HTTP action.
+    ImportCredential {
+        id: u64,
+        bundle: super::sync::CredentialBundle,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+        #[serde(default)]
+        renew: bool,
+    },
     /// The hub accepted the machine under this name.
     Welcome { name: String },
     /// Run one dashboard API request on the machine, for example `POST /api/providers/codex/login`.
