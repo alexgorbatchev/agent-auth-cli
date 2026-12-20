@@ -222,10 +222,10 @@ select.btn.menu:disabled { opacity: 1; }
   padding: 4px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
   user-select: all;
 }
-.paste { display: flex; gap: 8px; }
+.paste { display: flex; flex-wrap: wrap; gap: 8px; }
 .paste-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .paste input {
-  flex: 1; min-width: 0; height: 32px; padding: 0 10px;
+  flex: 1 1 220px; min-width: 0; height: 32px; padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--border) 70%, var(--muted)); border-radius: 8px; background: var(--surface);
   font-family: var(--mono); font-size: 13px;
 }
