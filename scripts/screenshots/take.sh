@@ -27,8 +27,14 @@ done
 cargo build --locked --quiet --manifest-path "$repo/Cargo.toml" --bin agent-auth
 bin="$repo/target/debug/agent-auth"
 
-# A short path keeps the runtime directory's Unix socket paths under the platform limit.
+# A short path keeps the runtime directory's and Chromium's Unix socket paths under the platform limit.
 work="$(mktemp -d /tmp/agent-auth-shots-XXXXXX)"
+mkdir -p "$work/tmp"
+if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] \
+  && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1" ] \
+  && [[ "${AGENT_BROWSER_ARGS:-}" != *--no-sandbox* ]]; then
+  export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:+${AGENT_BROWSER_ARGS}$'\n'}--no-sandbox"
+fi
 session="$(agent-browser session id --scope worktree --prefix screenshots)"
 # "pid runtime-dir" per running server; the runtime directory is empty for the hub.
 servers=()
@@ -58,7 +64,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ab() { agent-browser --session "$session" "$@" >/dev/null; }
+ab() { TMPDIR="$work/tmp" agent-browser --session "$session" "$@" >/dev/null; }
 free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 wait_http() {
   local url="$1" pid="$2" log="$3"
