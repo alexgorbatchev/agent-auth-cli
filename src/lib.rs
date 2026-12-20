@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod dashboard;
 pub mod error;
+pub mod mcp;
 pub mod process;
 pub mod protocol;
 pub mod providers;

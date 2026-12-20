@@ -187,6 +187,32 @@ async fn execute_inner(
             };
             Ok(worker::run_worker(worker_args).await)
         }
+        Some(("mcp", subject)) => match subject.subcommand() {
+            Some(("serve", leaf)) => {
+                let mut provider_bins = BTreeMap::new();
+                for (name, path) in leaf
+                    .get_many::<(String, PathBuf)>("provider-bin")
+                    .into_iter()
+                    .flatten()
+                {
+                    let adapter = registry.get(name)?;
+                    provider_bins.insert(adapter.id().to_owned(), path.clone());
+                }
+                let config = crate::mcp::McpConfig {
+                    runtime_dir,
+                    worker_exe: environment.worker_exe.clone(),
+                    fold_home: environment.home.clone(),
+                    provider_home: leaf.get_one::<PathBuf>("home").cloned(),
+                    provider_bins,
+                    url: leaf.get_one::<url::Url>("url").map(|u| u.to_string()),
+                    token_file: leaf.get_one::<PathBuf>("token-file").cloned(),
+                    dashboard_token_file: leaf.get_one::<PathBuf>("dashboard-token-file").cloned(),
+                };
+                crate::mcp::serve_io(stdin, output, config).await?;
+                Ok(0)
+            }
+            _ => unreachable!(),
+        },
         Some(("completion", subject)) => {
             use clap_complete::Generator;
             let leaf = subject.subcommand().unwrap().1;

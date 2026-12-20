@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-18 07:35
+last_modified: 2026-12-20 12:45
 status: current
 ---
 
@@ -29,6 +29,8 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth dashboard probe <url>`: `GET` an `http://` address and exit `0` on a 2xx answer, for container health checks (`agent-auth dashboard probe http://127.0.0.1:7881/health`). Any other answer exits `1` (`protocol_error`, `timeout`, or `io_error`); an `https://` address exits `2`.
 - `agent-auth dashboard status`: report `running` or `stopped` with listen address, public URL, auth mode, pid, start time, and the hub URL when started with `--hub`. Never prints the token. Removes a stale state file whose pid is gone.
 - `agent-auth dashboard url`: print `<public-url or http://listen>/#token=<token>` (`<base>/` with `--auth none`). Exits `1` with `dashboard_not_running` when no dashboard is running.
+- `agent-auth mcp`: MCP server command group.
+- `agent-auth mcp serve`: run the Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio (newline-delimited JSON on stdin/stdout; diagnostics only on stderr). Exposes 26 structured tools (`provider_*`, `session_*`, `dashboard_status`, `token_*`, `remote_*`, `fleet_*`) with home-folded JSON outputs, strict URL validation, and zero secret echo.
 - `agent-auth completion`: shell completion command group.
 - `agent-auth completion script <shell>`: print a completion script for `<shell>` (`bash`, `zsh`, `fish`, or `powershell`).
 - `agent-auth skill`: print the offline Skills CLI install command and canonical skill URL identically in human and agent modes. Accepts no positional arguments or command-specific flags.
@@ -169,6 +171,23 @@ Only `/api/cli/` bypasses the proxy identity header. It requires `Authorization:
 
 The hub advertises `codex_fleet`. Provider cards indicate `fleet_capable`, `fleet_managed`, and `sync_mode` (`none`, `portable`, `lease`). From the browser, `POST /api/fleet/codex` with `{"machines":["workstation"]}` starts device approval for eligible signed-out machines. Poll `GET /api/fleet/{id}` for status, challenge and per-machine results. `POST /api/fleet/{id}/cancel` cancels pending approval. `POST /api/fleet/sync` with `{"provider":"gh","source":"host-a","targets":["host-b"]}` exports credentials from `source` over the private WebSocket (`export_credential`) and imports + verifies them on each online target (`import_credential`) without persisting secrets on the hub; for `lease` providers (`aws`, `claude`), the hub persists only group membership (`leases/<id>.json`) to renew short-lived access credentials from `source` before expiry until a target replaces or signs out locally. The private link delivers a `codex_grant` with a request ID, group and temporary access in `grant`, and a `renew` flag. Never log frames. Enrollment changes invalidate membership. Keep the hub runtime directory private and persistent across restarts. Groups end when no enrolled machine remains managed.
 
+## MCP server flags
+
+| Flag | Type | Default | Commands | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `--url <url>` | value (http or https URL) | unset (`AGENT_AUTH_URL`) | `mcp serve` | Default dashboard or hub base URL for remote, token, and fleet tools |
+| `--token-file <path>` | path | unset (`AGENT_AUTH_TOKEN_FILE`) | `mcp serve` | Default scoped CLI token file for remote tools |
+| `--dashboard-token-file <path>` | path | unset (`AGENT_AUTH_DASHBOARD_TOKEN_FILE`) | `mcp serve` | Default dashboard or hub administrator token file for token and fleet tools |
+| `--home <dir>` | path | unset; inherits native home | `mcp serve` | Default provider home directory override for local provider tools |
+| `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `mcp serve` | Default provider executable override for local provider tools |
+
+MCP tools exposed by `agent-auth mcp serve`:
+- Local providers: `provider_list`, `provider_status`, `provider_usage`, `provider_login`, `provider_logout`.
+- Local sessions & dashboard: `session_list`, `session_status`, `session_wait`, `session_submit`, `session_cancel`, `dashboard_status`.
+- CLI token administration: `token_list`, `token_create` (writes secret atomically to a new `0600` file, returns metadata only), `token_revoke`.
+- Remote control, handoff, and fleet upgrades: `remote_status`, `remote_login`, `remote_submit`, `remote_cancel`, `remote_receive`, `remote_upgrade_status`, `remote_upgrade_apply`, `remote_upgrade_policy`.
+- Fleet approvals and sync/leasing: `fleet_codex_start`, `fleet_codex_status`, `fleet_codex_cancel`, `fleet_sync`.
+
 ## Completion flags
 
 - `--no-descriptions` (`bool`, default `false`): omit descriptions from generated completion scripts on `agent-auth completion script <shell>`.
@@ -184,5 +203,6 @@ The hub advertises `codex_fleet`. Provider cards indicate `fleet_capable`, `flee
 
 - `AGENT`: `1`, `true`, or `yes` (case-insensitive) enables compact `key:value` agent output and the agent help skill alert.
 - `AGENT_AUTH_RUNTIME_DIR`: overrides the default per-user runtime directory for Unix domain sockets (`0700`).
+- `AGENT_AUTH_DASHBOARD_TOKEN_FILE`: default dashboard or hub administrator access token file for `agent-auth mcp serve`.
 
 Display names are optional in hello messages; invalid remote labels are ignored.

@@ -465,6 +465,48 @@ pub fn command(mode: Mode) -> Command {
                 ),
         )
         .subcommand(
+            Command::new("mcp")
+                .about("Run the Model Context Protocol (MCP) server for AI agents")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new("serve")
+                        .about("Serve agent-auth capabilities over MCP stdio (JSON-RPC 2.0)")
+                        .arg(
+                            Arg::new("url")
+                                .long("url")
+                                .value_name("url")
+                                .env("AGENT_AUTH_URL")
+                                .value_parser(parse_public_url)
+                                .help("Default dashboard or hub base URL for remote, token, and fleet tools"),
+                        )
+                        .arg(
+                            Arg::new("token-file")
+                                .long("token-file")
+                                .value_name("path")
+                                .env("AGENT_AUTH_TOKEN_FILE")
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("Default scoped CLI token file for remote tools"),
+                        )
+                        .arg(
+                            Arg::new("dashboard-token-file")
+                                .long("dashboard-token-file")
+                                .value_name("path")
+                                .env("AGENT_AUTH_DASHBOARD_TOKEN_FILE")
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("Default dashboard or hub administrator token file for token and fleet tools"),
+                        )
+                        .arg(home_arg())
+                        .arg(
+                            Arg::new("provider-bin")
+                                .long("provider-bin")
+                                .value_name("name=path")
+                                .action(ArgAction::Append)
+                                .value_parser(crate::dashboard::runtime::parse_provider_bin)
+                                .help("Override one provider CLI executable path (repeatable)"),
+                        ),
+                ),
+        )
+        .subcommand(
             Command::new("completion")
                 .about("Generate shell completion scripts")
                 .subcommand_required(true)

@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-20 07:45
+  last_modified: 2026-12-20 12:45
   status: current
 ---
 
@@ -99,6 +99,10 @@ permission, `agent-auth remote --machine NAME status PROVIDER` continues a brows
 machine on a standalone dashboard). With a Receive Codex permission,
 `agent-auth remote receive --follow` installs fleet Codex access on a signed-out terminal.
 Use a separate hub token created with `--upgrades` for `agent-auth remote upgrade status`, `apply` and per-machine `policy`. Check the plan before and after requesting a rollout.
+
+## MCP server
+
+Run `agent-auth mcp serve` to expose all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over MCP stdio (JSON-RPC 2.0) without shelling out to CLI commands. Pass optional `--url` (`AGENT_AUTH_URL`), `--token-file` (`AGENT_AUTH_TOKEN_FILE`), `--dashboard-token-file` (`AGENT_AUTH_DASHBOARD_TOKEN_FILE`), `--home`, and repeatable `--provider-bin <name=path>` flags to set defaults for tool calls. Submitted codes, callback URLs, cookies, and token secrets are never logged or returned in MCP responses.
 
 ## Exit codes
 
