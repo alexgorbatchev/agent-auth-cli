@@ -1,6 +1,11 @@
 use super::*;
-use crate::protocol::{AccountIdentity, CredentialType};
+use crate::protocol::{AccountIdentity, CredentialType, ErrorDetail};
 use serde_json::Value;
+
+pub(super) enum AccountStatus {
+    Authenticated(AccountInfo),
+    Unauthenticated(Option<ErrorDetail>),
+}
 
 fn identity(value: &str) -> Option<AccountIdentity> {
     let s = value.trim();
@@ -34,7 +39,7 @@ impl Tool {
         }
     }
 
-    async fn output(self, mut cmd: Command) -> Result<std::process::Output> {
+    pub(super) async fn output(self, mut cmd: Command) -> Result<std::process::Output> {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -44,7 +49,7 @@ impl Tool {
         Ok(child.wait_with_output().await?)
     }
 
-    pub(super) async fn account(self, ctx: &ProviderContext) -> Result<Option<AccountInfo>> {
+    pub(super) async fn account_status(self, ctx: &ProviderContext) -> Result<AccountStatus> {
         let mut cmd = self.command(ctx);
         cmd.args(self.status_args());
         let out = self.output(cmd).await?;
@@ -82,7 +87,7 @@ impl Tool {
                 _ => &[],
             };
             if signed_out.iter().any(|s| stderr.contains(s)) {
-                return Ok(None);
+                return Ok(AccountStatus::Unauthenticated(None));
             }
             return Err(self.fail(
                 FailureReason::CommandFailed,
@@ -114,7 +119,7 @@ impl Tool {
                     ));
                 }
                 if v["token_valid"] == false || v["auth_method"] == "none" {
-                    return Ok(None);
+                    return Ok(AccountStatus::Unauthenticated(None));
                 }
                 if v["token_valid"] != true {
                     return Err(self.fail(
@@ -135,7 +140,7 @@ impl Tool {
                 let list = json()?;
                 let rows = list.as_array().ok_or_else(bad)?;
                 if rows.is_empty() {
-                    return Ok(None);
+                    return Ok(AccountStatus::Unauthenticated(None));
                 }
                 let Some(row) = rows.iter().find(|v| v["status"] == "ACTIVE") else {
                     return Err(bad());
@@ -153,7 +158,7 @@ impl Tool {
                     // Docker info omits accounts held by a credential helper.
                     // Only request the helper's registry-to-username list, never a credential.
                     let Some(user) = self.docker_user(ctx).await? else {
-                        return Ok(None);
+                        return Ok(AccountStatus::Unauthenticated(None));
                     };
                     identity(&user)
                 }
@@ -168,7 +173,7 @@ impl Tool {
                 let v = json()?;
                 let accounts = v["accounts"].as_array().ok_or_else(bad)?;
                 if accounts.is_empty() {
-                    return Ok(None);
+                    return Ok(AccountStatus::Unauthenticated(None));
                 }
                 let active = accounts
                     .iter()
@@ -181,7 +186,9 @@ impl Tool {
                                 && a["current"] != false
                         })
                     });
-                let Some(a) = active else { return Ok(None) };
+                let Some(a) = active else {
+                    return Ok(AccountStatus::Unauthenticated(None));
+                };
                 ["email", "username", "name"]
                     .iter()
                     .find_map(|k| a[k].as_str().and_then(identity))
@@ -193,15 +200,22 @@ impl Tool {
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .ok_or_else(bad)?;
+                let caller_arn = v["Arn"].as_str();
+                if !self.overrides()
+                    && let Some(err) = aws::check_session_freshness(
+                        ctx,
+                        caller_arn,
+                        time::OffsetDateTime::now_utc().unix_timestamp(),
+                    )
+                {
+                    return Ok(AccountStatus::Unauthenticated(Some(err)));
+                }
                 account.workspace = Some(acct_id.to_owned());
-                account.profile = std::env::var("AWS_PROFILE")
-                    .ok()
-                    .filter(|s| !s.trim().is_empty());
+                account.profile = aws::active_profile(ctx);
                 if !self.overrides() {
                     account.credential_type = CredentialType::Oauth;
                 }
-                let arn_id = v["Arn"]
-                    .as_str()
+                let arn_id = caller_arn
                     .and_then(|arn| arn.rsplit('/').next())
                     .and_then(identity);
                 Some(arn_id.unwrap_or_else(|| AccountIdentity::AccountId(acct_id.to_owned())))
@@ -210,7 +224,7 @@ impl Tool {
         if let Some(id) = id {
             account = account.with_identity(id)
         }
-        Ok(Some(account))
+        Ok(AccountStatus::Authenticated(account))
     }
 
     async fn docker_user(self, ctx: &ProviderContext) -> Result<Option<String>> {

@@ -4,7 +4,7 @@ pub mod codex;
 pub mod gh;
 pub mod remarkable;
 mod terminal;
-mod tools;
+pub(crate) mod tools;
 pub mod twg;
 
 use crate::{

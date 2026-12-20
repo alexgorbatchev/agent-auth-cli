@@ -61,6 +61,8 @@ impl std::fmt::Debug for CredentialBundle {
 struct LeaseMarker {
     group: String,
     digest: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_expires_at: Option<i64>,
 }
 
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -136,11 +138,18 @@ fn read_marker(home: &Path, provider: &str) -> Option<LeaseMarker> {
     serde_json::from_slice(&data).ok()
 }
 
-fn write_marker(home: &Path, provider: &str, group: &str, content: &[u8]) -> Result<()> {
+fn write_marker(
+    home: &Path,
+    provider: &str,
+    group: &str,
+    content: &[u8],
+    session_expires_at: Option<i64>,
+) -> Result<()> {
     let path = lease_marker_path(home, provider);
     let body = serde_json::to_vec(&LeaseMarker {
         group: group.to_owned(),
         digest: digest(content),
+        session_expires_at,
     })?;
     save(&path, &body)
 }
@@ -158,6 +167,33 @@ pub fn is_lease_managed(provider: &str, home: &Path) -> bool {
         _ => None,
     };
     current.is_some_and(|bytes| digest(&bytes) == marker.digest)
+}
+
+pub(crate) fn aws_lease_session_expires_at(home: &Path) -> Option<i64> {
+    let marker = read_marker(home, "aws")?;
+    let current = fs::read(home.join(".aws/credentials")).ok()?;
+    if digest(&current) != marker.digest {
+        return None;
+    }
+    marker.session_expires_at
+}
+
+pub(crate) fn clear_aws_lease(ctx: &ProviderContext) -> Result<()> {
+    let home = home_dir(ctx)?;
+    if !is_lease_managed("aws", &home) {
+        return Ok(());
+    }
+    let creds_path = home.join(".aws/credentials");
+    if let Ok(existing) = fs::read_to_string(&creds_path) {
+        let stripped = strip_ini_default(&existing);
+        if stripped.trim().is_empty() {
+            let _ = fs::remove_file(&creds_path);
+        } else {
+            save(&creds_path, stripped.as_bytes())?;
+        }
+    }
+    let _ = fs::remove_file(lease_marker_path(&home, "aws"));
+    Ok(())
 }
 
 fn check_lease_guard(home: &Path, provider: &str, group: &str, target_file: &Path) -> bool {
@@ -396,24 +432,55 @@ async fn export_docker(ctx: &ProviderContext) -> Result<CredentialBundle> {
 }
 
 async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    use crate::providers::tools::aws;
+
     // Trigger native refresh via STS check first so login cache holds fresh STS creds.
     let mut cmd = cmd_for(ctx);
     cmd.args(["sts", "get-caller-identity", "--output", "json"])
         .env("AWS_PAGER", "")
         .env("AWS_CLI_AUTO_PROMPT", "off");
-    let _ = run_capture(cmd, None).await?;
+    let sts_out = run_capture(cmd, None).await?;
+    let caller_arn = serde_json::from_str::<Value>(&sts_out)
+        .ok()
+        .and_then(|v| v.get("Arn").and_then(Value::as_str).map(ToOwned::to_owned));
 
-    let cache_dir = home_dir(ctx)?.join(".aws/login/cache");
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    let mut best: Option<(i64, Value)> = None;
-    let Ok(entries) = fs::read_dir(&cache_dir) else {
-        return Err(bad("no AWS login cache found on source host"));
+    let Some(cache_dir) = aws::login_cache_dir(ctx) else {
+        return Err(bad("cannot locate AWS login cache directory"));
     };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let profile = aws::active_profile(ctx);
+    let profile_name = profile.as_deref().unwrap_or("default");
+    if let Some(session_arn) = aws::config_login_session(ctx, profile_name) {
+        let p = cache_dir.join(aws::cache_filename(&session_arn));
+        if p.is_file() {
+            candidates.push(p);
         }
+    }
+    if candidates.is_empty()
+        && let Some(arn) = caller_arn.as_deref()
+    {
+        let p = cache_dir.join(aws::cache_filename(arn));
+        if p.is_file() {
+            candidates.push(p);
+        }
+    }
+    if candidates.is_empty() {
+        let Ok(entries) = fs::read_dir(&cache_dir) else {
+            return Err(bad("no AWS login cache found on source host"));
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("json") {
+                candidates.push(p);
+            }
+        }
+    }
+
+    let mut best: Option<(i64, Value)> = None;
+    let mut saw_stale_session = false;
+    for p in candidates {
         let Ok(text) = fs::read_to_string(&p) else {
             continue;
         };
@@ -434,22 +501,37 @@ async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
         let Ok(exp_dt) = OffsetDateTime::parse(exp_str, &Rfc3339) else {
             continue;
         };
-        let exp = exp_dt.unix_timestamp();
+        let mut exp = exp_dt.unix_timestamp();
         if exp <= now + 30 {
             continue;
         }
+        let session_expires_at = aws::parse_id_token_claims(&val)
+            .map(|c| c.iat.saturating_add(aws::LOGIN_SESSION_MAX_AGE_SECS));
+        if let Some(session_exp) = session_expires_at {
+            if session_exp <= now + 30 {
+                saw_stale_session = true;
+                continue;
+            }
+            exp = exp.min(session_exp);
+        }
         if best.as_ref().is_none_or(|(b_exp, _)| exp > *b_exp) {
-            best = Some((
-                exp,
-                json!({
-                    "access_key_id": key_id,
-                    "secret_access_key": secret,
-                    "session_token": session,
-                }),
-            ));
+            let mut payload = json!({
+                "access_key_id": key_id,
+                "secret_access_key": secret,
+                "session_token": session,
+            });
+            if let Some(session_exp) = session_expires_at {
+                payload["session_expires_at"] = json!(session_exp);
+            }
+            best = Some((exp, payload));
         }
     }
     let Some((exp, payload)) = best else {
+        if saw_stale_session {
+            return Err(bad(
+                "AWS login session exceeded the 12-hour limit; re-authenticate with `aws login`",
+            ));
+        }
         return Err(bad("no active AWS STS session in login cache"));
     };
     Ok(CredentialBundle {
@@ -681,6 +763,33 @@ fn merge_ini_default(existing: &str, kvs: &[(&str, &str)]) -> String {
     text
 }
 
+fn strip_ini_default(existing: &str) -> String {
+    let mut out = Vec::new();
+    let mut in_default = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_default = trimmed == "[default]";
+            if !in_default {
+                out.push(line.to_owned());
+            }
+            continue;
+        }
+        if !in_default {
+            out.push(line.to_owned());
+        }
+    }
+    while out.first().is_some_and(|l| l.trim().is_empty()) {
+        out.remove(0);
+    }
+    if out.is_empty() {
+        return String::new();
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
 fn import_aws(
     bundle: &CredentialBundle,
     ctx: &ProviderContext,
@@ -700,6 +809,10 @@ fn import_aws(
     let key_id = req_str(&bundle.payload, "access_key_id")?;
     let secret = req_str(&bundle.payload, "secret_access_key")?;
     let session = req_str(&bundle.payload, "session_token")?;
+    let session_expires_at = bundle
+        .payload
+        .get("session_expires_at")
+        .and_then(Value::as_i64);
     let existing = fs::read_to_string(&creds_path).unwrap_or_default();
     let merged = merge_ini_default(
         &existing,
@@ -711,7 +824,7 @@ fn import_aws(
     );
     save(&creds_path, merged.as_bytes())?;
     if let Some(g) = group {
-        write_marker(&home, "aws", g, merged.as_bytes())?;
+        write_marker(&home, "aws", g, merged.as_bytes(), session_expires_at)?;
     }
     Ok(true)
 }
@@ -747,7 +860,7 @@ fn import_claude(
     let body = serde_json::to_vec_pretty(&existing)?;
     save(&creds_path, &body)?;
     if let Some(g) = group {
-        write_marker(&home, "claude", g, &body)?;
+        write_marker(&home, "claude", g, &body, None)?;
     }
     Ok(true)
 }
@@ -973,6 +1086,119 @@ mod tests {
                 .await
                 .unwrap()
         );
+
+        // AWS lease cleanup removes [default] and lease marker while preserving non-default profiles
+        clear_aws_lease(&dst_ctx).unwrap();
+        assert!(!is_lease_managed("aws", dst.path()));
+        let after_clear = fs::read_to_string(dst.path().join(".aws/credentials")).unwrap();
+        assert!(after_clear.contains("[prod]"));
+        assert!(after_clear.contains("PRODKEY"));
+        assert!(!after_clear.contains("[default]"));
+        assert!(!after_clear.contains("ASIA1"));
+    }
+
+    #[tokio::test]
+    async fn aws_export_rejects_stale_login_sessions_and_propagates_session_expiry() {
+        use crate::providers::tools::aws;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let bin = PathBuf::from("/bin/true");
+        let src_ctx = test_ctx(src.path(), &bin);
+        let dst_ctx = test_ctx(dst.path(), &bin);
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let future_rfc = (OffsetDateTime::now_utc() + time::Duration::minutes(15))
+            .format(&Rfc3339)
+            .unwrap();
+        let make_jwt = |iat: i64| {
+            let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"ES256","typ":"JWT"}"#);
+            let body = URL_SAFE_NO_PAD.encode(
+                json!({
+                    "iat": iat,
+                    "exp": iat + 900,
+                    "sub": "arn:aws:sts::123456789012:assumed-role/Admin/dana"
+                })
+                .to_string(),
+            );
+            format!("{hdr}.{body}.sig")
+        };
+
+        let cache_file = src
+            .path()
+            .join(".aws/login/cache")
+            .join(aws::cache_filename(
+                "arn:aws:sts::123456789012:assumed-role/Admin/dana",
+            ));
+        save(
+            &src.path().join(".aws/config"),
+            b"[default]\nlogin_session = arn:aws:sts::123456789012:assumed-role/Admin/dana\n",
+        )
+        .unwrap();
+
+        // Stale (>12h) login session is rejected even when the 15-minute accessToken is fresh
+        save(
+            &cache_file,
+            serde_json::to_vec(&json!({
+                "accessToken": {
+                    "accessKeyId": "ASIASTALE",
+                    "secretAccessKey": "SECSTALE",
+                    "sessionToken": "TOKSTALE",
+                    "expiresAt": future_rfc
+                },
+                "idToken": make_jwt(now - aws::LOGIN_SESSION_MAX_AGE_SECS - 3600),
+                "refreshToken": "do-not-export"
+            }))
+            .unwrap()
+            .as_slice(),
+        )
+        .unwrap();
+        let err = export_credential("aws", &src_ctx).await.unwrap_err();
+        assert!(
+            err.to_string().contains("12-hour limit"),
+            "unexpected error: {err}"
+        );
+
+        // Fresh login session exports session_expires_at and caps expires_at to the 12h ceiling
+        let near_ceiling_iat = now - aws::LOGIN_SESSION_MAX_AGE_SECS + 300;
+        let expected_session_exp = near_ceiling_iat + aws::LOGIN_SESSION_MAX_AGE_SECS;
+        save(
+            &cache_file,
+            serde_json::to_vec(&json!({
+                "accessToken": {
+                    "accessKeyId": "ASIAFRESH",
+                    "secretAccessKey": "SECFRESH",
+                    "sessionToken": "TOKFRESH",
+                    "expiresAt": future_rfc
+                },
+                "idToken": make_jwt(near_ceiling_iat),
+                "refreshToken": "do-not-export"
+            }))
+            .unwrap()
+            .as_slice(),
+        )
+        .unwrap();
+        let bundle = export_credential("aws", &src_ctx).await.unwrap();
+        assert_eq!(bundle.expires_at, Some(expected_session_exp));
+        assert_eq!(
+            bundle
+                .payload
+                .get("session_expires_at")
+                .and_then(Value::as_i64),
+            Some(expected_session_exp)
+        );
+
+        // Target persists session_expires_at in the lease marker and detects expiry at/after ceiling
+        import_credential(&bundle, &dst_ctx, Some("grp-exp"), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            aws_lease_session_expires_at(dst.path()),
+            Some(expected_session_exp)
+        );
+        assert!(aws::check_session_freshness(&dst_ctx, None, expected_session_exp - 1).is_none());
+        let expired = aws::check_session_freshness(&dst_ctx, None, expected_session_exp).unwrap();
+        assert_eq!(expired.code, "session_expired");
     }
 
     #[tokio::test]

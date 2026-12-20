@@ -1,4 +1,5 @@
 //! Native web sign-ins. Each CLI owns authorization, persistence and account selection.
+pub(crate) mod aws;
 mod challenge;
 mod status;
 use super::{
@@ -155,7 +156,7 @@ impl Tool {
                 cmd.args(["login", "--remote"]);
                 if std::env::var_os("AWS_REGION").is_none()
                     && std::env::var_os("AWS_DEFAULT_REGION").is_none()
-                    && !aws_config_has_region(ctx)
+                    && !aws::config_has_region(ctx)
                 {
                     cmd.args(["--region", "us-east-1"]);
                 }
@@ -163,26 +164,6 @@ impl Tool {
         }
         Ok(cmd)
     }
-}
-
-fn aws_config_has_region(ctx: &ProviderContext) -> bool {
-    let path = std::env::var_os("AWS_CONFIG_FILE")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            ctx.home
-                .clone()
-                .or_else(dirs::home_dir)
-                .map(|p| p.join(".aws/config"))
-        });
-    let Some(path) = path else {
-        return false;
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    text.lines()
-        .map(str::trim)
-        .any(|line| line.starts_with("region") && line.contains('='))
 }
 
 #[async_trait]
@@ -211,21 +192,52 @@ impl ProviderAdapter for Tool {
             _ => &[AuthMethod::Oauth],
         }
     }
+    fn supports_logout(&self) -> bool {
+        matches!(self, Self::Aws)
+    }
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
-        let account = timeout(limit, self.account(ctx))
+        let outcome = timeout(limit, self.account_status(ctx))
             .await
             .map_err(|_| AuthError::Timeout(format!("{} account check", self.id())))??;
+        let (status, account, error) = match outcome {
+            status::AccountStatus::Authenticated(account) => {
+                (ProviderAuthState::Authenticated, Some(account), None)
+            }
+            status::AccountStatus::Unauthenticated(error) => {
+                (ProviderAuthState::Unauthenticated, None, error)
+            }
+        };
         Ok(ProviderStatusReport {
             schema_version: SCHEMA_VERSION,
             provider: self.id().into(),
-            status: if account.is_some() {
-                ProviderAuthState::Authenticated
-            } else {
-                ProviderAuthState::Unauthenticated
-            },
+            status,
             account,
-            error: None,
+            error,
         })
+    }
+    async fn logout(&self, ctx: &ProviderContext, limit: Duration) -> Result<()> {
+        if *self != Self::Aws {
+            return Err(self.unsupported("logout"));
+        }
+        if self.overrides() {
+            return Err(self.fail(
+                FailureReason::CredentialConflict,
+                "An environment credential may override the saved account. Remove the override before signing out.",
+            ));
+        }
+        let mut cmd = self.command(ctx);
+        cmd.arg("logout");
+        let out = timeout(limit, self.output(cmd))
+            .await
+            .map_err(|_| AuthError::Timeout("aws logout".into()))??;
+        if !out.status.success() {
+            return Err(self.fail(
+                FailureReason::CommandFailed,
+                "Sign-out failed. Check the AWS CLI setup and retry.",
+            ));
+        }
+        crate::dashboard::sync::clear_aws_lease(ctx)?;
+        Ok(())
     }
     async fn start_session(
         &self,

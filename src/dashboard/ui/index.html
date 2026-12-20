@@ -1588,8 +1588,8 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 
   function checkErrorFor(card) {
     const r = card.check.report;
-    if (r?.status !== "error" || !r.error) return null;
-    return h("p", { class: "note bad" }, r.error.message, r.error.hint ? h("span", { class: "hint", text: r.error.hint }) : null);
+    if (!r?.error || r.status === "authenticated") return null;
+    return h("p", { class: r.status === "error" ? "note bad" : "note" }, r.error.message, r.error.hint ? h("span", { class: "hint", text: r.error.hint }) : null);
   }
 
   // Sign-in links come from the machine; on the hub a machine is only as trusted as its token, so

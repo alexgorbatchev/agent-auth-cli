@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-18 07:35
+last_modified: 2026-12-20 07:45
 status: current
 ---
 
@@ -8,7 +8,7 @@ status: current
 
 ### Cloud and developer tools
 
-Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. These seven providers support status and sign-in only. Use the native CLI for sign-out.
+Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. Except for AWS (`aws logout` plus leased credential cleanup), these providers support status and sign-in only; use the native CLI for sign-out.
 
 | Provider | How to finish | What status checks |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ Run `agent-auth provider status <name>` first. If signed out, use `agent-auth pr
 | Vercel (`vercel`) | Check the device code in the browser and wait. | `vercel whoami`. |
 | Amp (`amp`) | Check the device code in the browser and wait. | The selected account in `amp account list --json`. |
 | Fly.io (`fly`) | Submit the one-time code from Fly.io. | `fly auth whoami`. **Signing in clears saved WireGuard peers and other per-login settings.** |
-| AWS (`aws`) | Submit the authorization code from `aws login --remote` (defaults to `us-east-1` when no region is configured). | `aws sts get-caller-identity --output json`. Respects `AWS_PROFILE`; refuses login while environment credential overrides (`AWS_ACCESS_KEY_ID`, etc.) are set. |
+| AWS (`aws`) | Submit the authorization code from `aws login --remote` (defaults to `us-east-1` when no region is configured). | `aws sts get-caller-identity --output json`, plus the `aws login` cache's `idToken` `iat` (or fleet lease expiry) against AWS's 12-hour sign-in session ceiling. Sessions older than 12 hours report `unauthenticated` with `session_expired` and are refused for fleet leasing. Respects `AWS_PROFILE`, `AWS_CONFIG_FILE`, and `AWS_LOGIN_CACHE_DIRECTORY`; refuses login and logout while environment credential overrides (`AWS_ACCESS_KEY_ID`, etc.) are set. Supports `provider logout aws`. |
 
 For Google Workspace, configure the OAuth client with `gws auth setup` first. The default request is read-only access to Gmail, Calendar and Drive. Set `AGENT_AUTH_GWS_SCOPES` on the target machine to replace that request with a comma-separated list of Google scope URLs. The native CLI adds its identity scopes. To request the Drive file scope instead of the default service scopes, run
 

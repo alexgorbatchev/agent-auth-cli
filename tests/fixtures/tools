@@ -25,6 +25,8 @@ case "$tool $*" in
   "aws sts get-caller-identity --output json")
     [ -f "$logged" ] || { echo 'aws: [ERROR]: An error occurred (NoCredentials): Unable to locate credentials.' >&2; exit 253; }
     echo '{"UserId":"AROAEXAMPLE:dana@example.com","Account":"123456789012","Arn":"arn:aws:sts::123456789012:assumed-role/Admin/dana@example.com"}' ;;
+  "aws logout")
+    /bin/rm -f "$logged" ;;
   *)
     if [ -f "$HOME/bad" ]; then echo "https://vercel.com.example.org/oauth/device?user_code=ABCD-EFGH"; exit 2; fi
     case "$tool $*" in

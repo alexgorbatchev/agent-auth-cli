@@ -783,3 +783,118 @@ fn npm_rejects_masked_codes_and_unrelated_destinations() {
         fx.cleanup();
     }
 }
+
+#[test]
+fn aws_stale_login_session_is_detected_and_logout_works() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+
+    let fx = Fixture::new("aws", include_str!("fixtures/tools"));
+    let home = fx.0.path();
+    fs::write(home.join("approved-aws"), "").unwrap();
+
+    let arn = "arn:aws:sts::123456789012:assumed-role/Admin/dana@example.com";
+    let digest = Sha256::digest(arn.as_bytes());
+    let mut filename = String::new();
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut filename, "{b:02x}");
+    }
+    filename.push_str(".json");
+
+    let write_cache = |dir: &std::path::Path, name: &str, iat: i64| {
+        let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"ES256","typ":"JWT"}"#);
+        let body = URL_SAFE_NO_PAD.encode(
+            serde_json::json!({
+                "iat": iat,
+                "exp": iat + 900,
+                "sub": arn,
+            })
+            .to_string(),
+        );
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join(name),
+            serde_json::json!({
+                "accessToken": {
+                    "accessKeyId": "ASIAEXAMPLE",
+                    "secretAccessKey": "SECRET",
+                    "sessionToken": "TOKEN",
+                    "expiresAt": "2099-01-01T00:00:00Z"
+                },
+                "idToken": format!("{hdr}.{body}.sig"),
+                "refreshToken": "REFRESH"
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let cache_dir = home.join(".aws/login/cache");
+    fs::create_dir_all(home.join(".aws")).unwrap();
+    fs::write(
+        home.join(".aws/config"),
+        format!("[default]\nlogin_session = {arn}\n"),
+    )
+    .unwrap();
+
+    // Fresh (<12h) login session reports authenticated
+    write_cache(&cache_dir, &filename, now - 3600);
+    let fresh = fx.run(&["provider", "status", "aws"], None);
+    assert_eq!(fresh["status"], "authenticated", "{fresh}");
+    assert_eq!(fresh["account"]["email"], "dana@example.com");
+
+    // Stale (>12h) login session reports unauthenticated with session_expired even while STS succeeds
+    write_cache(&cache_dir, &filename, now - 13 * 3600);
+    let stale = fx.run(&["provider", "status", "aws"], None);
+    assert_eq!(stale["status"], "unauthenticated", "{stale}");
+    assert!(stale["account"].is_null());
+    assert_eq!(stale["error"]["code"], "session_expired");
+    assert_eq!(stale["error"]["reason"], "session_expired");
+    assert!(
+        stale["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("12-hour limit")
+    );
+
+    // Environment credential override bypasses the login cache check
+    let env_out = fx
+        .cmd()
+        .env("AWS_ACCESS_KEY_ID", "AKIAOVERRIDE")
+        .args(["--json", "provider", "status", "aws"])
+        .output()
+        .unwrap();
+    assert!(env_out.status.success());
+    let env_ok: Value = serde_json::from_slice(&env_out.stdout).unwrap();
+    assert_eq!(env_ok["status"], "authenticated", "{env_ok}");
+
+    // Fallback scan by idToken.sub works even without ~/.aws/config login_session
+    fs::remove_file(home.join(".aws/config")).unwrap();
+    fs::remove_file(cache_dir.join(&filename)).unwrap();
+    write_cache(&cache_dir, "custom.json", now - 14 * 3600);
+    let stale_fallback = fx.run(&["provider", "status", "aws"], None);
+    assert_eq!(
+        stale_fallback["status"], "unauthenticated",
+        "{stale_fallback}"
+    );
+    assert_eq!(stale_fallback["error"]["code"], "session_expired");
+
+    // Logout refuses when env overrides are set, otherwise runs `aws logout`
+    let conflict_out = fx
+        .cmd()
+        .env("AWS_ACCESS_KEY_ID", "AKIAOVERRIDE")
+        .args(["--json", "provider", "logout", "aws"])
+        .output()
+        .unwrap();
+    assert!(!conflict_out.status.success());
+    let logout_conflict: Value = serde_json::from_slice(&conflict_out.stderr).unwrap();
+    assert_eq!(logout_conflict["error"]["reason"], "credential_conflict");
+
+    let logged_out = fx.run(&["provider", "logout", "aws"], None);
+    assert_eq!(logged_out["status"], "logged_out", "{logged_out}");
+    let after = fx.run(&["provider", "status", "aws"], None);
+    assert_eq!(after["status"], "unauthenticated", "{after}");
+    assert!(after["error"].is_null());
+}

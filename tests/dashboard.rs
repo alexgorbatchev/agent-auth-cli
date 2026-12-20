@@ -3519,7 +3519,7 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
     for tool in tools {
         let card = provider(&online, tool);
         assert_eq!(card["descriptor"]["supports_usage"], false);
-        assert_eq!(card["descriptor"]["supports_logout"], false);
+        assert_eq!(card["descriptor"]["supports_logout"], tool == "aws");
         assert_eq!(
             card["check"]["report"]["status"], "unauthenticated",
             "{card}"
