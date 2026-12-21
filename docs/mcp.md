@@ -1,12 +1,12 @@
 ---
 created_on: 2026-12-20 18:50
-last_modified: 2026-12-21 08:52
+last_modified: 2026-12-21 09:01
 status: current
 ---
 
 # MCP Server
 
-`agent-auth mcp serve` exposes `agent-auth` over the Model Context Protocol (MCP, JSON-RPC 2.0) so AI agents, local MCP clients, and remote MCP gateways such as Executor can inspect provider sign-in status and normalized usage quotas, drive non-blocking sign-in and re-authentication flows, manage CLI tokens and active sessions, and coordinate fleet approvals and remote Codex handoffs without shelling out to ad-hoc CLI commands.
+`agent-auth mcp serve` exposes `agent-auth` over the Model Context Protocol (MCP, JSON-RPC 2.0) so AI agents, local MCP clients, and remote MCP gateways such as Executor can inspect SSH identities, request human unlocks, check provider sign-in status and normalized usage quotas, drive non-blocking sign-in and re-authentication flows, manage CLI tokens and active sessions, and coordinate fleet approvals and remote Codex handoffs without shelling out to ad-hoc CLI commands.
 
 ## Transports
 
@@ -59,7 +59,7 @@ Global flag `--runtime-dir <dir>` (`AGENT_AUTH_RUNTIME_DIR`) applies to all loca
 | `--home <dir>` | | native home | Default provider home directory override for local provider tools |
 | `--provider-bin <name=path>` | | lookup on `PATH` | Default provider CLI executable override (repeatable) |
 
-Per-call arguments (`url`, `token_file`, `dashboard_token_file`, `home`, `provider_bin`) override the server defaults when supplied.
+Tools that declare `url`, `token_file`, `dashboard_token_file`, `home` or `provider_bin` accept per-call overrides of the server defaults. SSH tools always use the server configuration.
 
 ## Response and Error Contract
 

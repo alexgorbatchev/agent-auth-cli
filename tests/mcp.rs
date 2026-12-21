@@ -255,6 +255,36 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
     assert_eq!(tools.len(), 32);
     let names: HashSet<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.len(), 32);
+    for name in &names {
+        let entry = format!("`{name}`");
+        assert!(
+            include_str!("../docs/mcp.md").contains(&entry),
+            "missing MCP reference for {name}"
+        );
+        assert!(
+            include_str!("../skills/agent-auth/references/commands.md").contains(&entry),
+            "missing embedded reference for {name}"
+        );
+    }
+    for (name, read_only, destructive) in [
+        ("ssh_list", true, false),
+        ("remote_ssh_list", true, false),
+        ("remote_ssh_request", false, false),
+        ("remote_ssh_name", false, false),
+        ("remote_ssh_remove", false, true),
+    ] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], read_only);
+        assert_eq!(tool["annotations"]["destructiveHint"], destructive);
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+        assert!(
+            tool["inputSchema"]["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|k| matches!(k.as_str(), "machine" | "fingerprint" | "name"))
+        );
+    }
     assert!(names.contains("read_skill_doc"));
     assert!(names.contains("provider_status"));
     assert!(names.contains("provider_usage"));

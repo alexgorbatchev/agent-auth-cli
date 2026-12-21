@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-21 08:52
+last_modified: 2026-12-21 09:01
 status: current
 ---
 
@@ -187,6 +187,7 @@ The hub advertises `codex_fleet`. Provider cards indicate `fleet_capable`, `flee
 | `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `mcp serve` | Default provider executable override for local provider tools |
 
 MCP tools exposed by `agent-auth mcp serve`:
+- SSH inventory uses `ssh_list` for the configured local agent and `remote_ssh_list` for a machine or hub. Use `remote_ssh_request` to ask the user to unlock, `remote_ssh_name` to label an identity and `remote_ssh_remove` to unload it. Only the remote tools are available through Executor.
 - Local providers: `provider_list`, `provider_status`, `provider_usage`, `provider_login`, `provider_logout`.
 - Local sessions & dashboard: `session_list`, `session_status`, `session_wait`, `session_submit`, `session_cancel`, `dashboard_status`.
 - CLI token administration: `token_list`, `token_create` (writes secret atomically to a new `0600` file, returns metadata only), `token_revoke`.
