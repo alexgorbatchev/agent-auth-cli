@@ -88,7 +88,7 @@ start_machine() {
   printf '%s\n' '[dashboard]' 'providers = ["codex", "claude", "agy", "remarkable", "gh", "twg"]' >"$dir/config.toml"
   "$setup" "$dir/home"
   local tool
-  if [[ "$setup" = all_tools ]]; then
+  if [[ "$setup" = all_tools || "$setup" = fly_and_vercel ]]; then
     for tool in gws gcloud docker npm vercel amp fly aws; do
       cp "$repo/tests/fixtures/tools" "$dir/$tool"
       chmod 700 "$dir/$tool"
@@ -142,6 +142,7 @@ open_page() {
 }
 
 shot() { ab screenshot --full "$out/$1.png"; echo "wrote $out/$1.png"; }
+shot_viewport() { ab screenshot "$out/$1.png"; echo "wrote $out/$1.png"; }
 
 check_provider_icons() {
   ab eval 'for (const card of document.querySelectorAll(".card")) {
@@ -202,7 +203,15 @@ shot providers-dark
 open_page "$dashboard_url" light 390 844 "$all_cards"
 check_provider_icons
 ab eval 'if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
-shot providers-phone
+shot_viewport providers-phone
+stop_servers
+
+fly_and_vercel() {
+  touch "$1"/approved-fly
+  printf '%s\n' '[dashboard]' 'providers = ["fly","vercel"]' >"$1/../config.toml"
+}
+start_machine workstation fly_and_vercel
+open_page "$dashboard_url" light 390 844 'document.querySelectorAll(".card").length === 2 && !document.querySelector(".badge.busy")'
 ab click '#card-vercel .slot-signin button.primary'
 ab wait --fn 'document.querySelector("#card-vercel .code")?.textContent === "ABCD-EFGH"'
 ab click '#card-fly .slot-signin button'
