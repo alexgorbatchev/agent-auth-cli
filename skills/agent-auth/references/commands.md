@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-20 12:45
+last_modified: 2026-12-20 18:50
 status: current
 ---
 
@@ -30,7 +30,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth dashboard status`: report `running` or `stopped` with listen address, public URL, auth mode, pid, start time, and the hub URL when started with `--hub`. Never prints the token. Removes a stale state file whose pid is gone.
 - `agent-auth dashboard url`: print `<public-url or http://listen>/#token=<token>` (`<base>/` with `--auth none`). Exits `1` with `dashboard_not_running` when no dashboard is running.
 - `agent-auth mcp`: MCP server command group.
-- `agent-auth mcp serve`: run the Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio (newline-delimited JSON on stdin/stdout; diagnostics only on stderr). Exposes 26 structured tools (`provider_*`, `session_*`, `dashboard_status`, `token_*`, `remote_*`, `fleet_*`) with home-folded JSON outputs, strict URL validation, and zero secret echo.
+- `agent-auth mcp serve`: run the Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio (default) or Streamable HTTP (`--listen <addr:port>` serving `POST /mcp`, `DELETE /mcp`, and `GET /health` with bearer token auth). Exposes 26 structured tools (`provider_*`, `session_*`, `dashboard_status`, `token_*`, `remote_*`, `fleet_*`) with home-folded JSON outputs, strict URL validation, and zero secret echo.
 - `agent-auth completion`: shell completion command group.
 - `agent-auth completion script <shell>`: print a completion script for `<shell>` (`bash`, `zsh`, `fish`, or `powershell`).
 - `agent-auth skill`: print the offline Skills CLI install command and canonical skill URL identically in human and agent modes. Accepts no positional arguments or command-specific flags.
@@ -175,6 +175,9 @@ The hub advertises `codex_fleet`. Provider cards indicate `fleet_capable`, `flee
 
 | Flag | Type | Default | Commands | Description |
 | :--- | :--- | :--- | :--- | :--- |
+| `--listen <addr:port>` | value (socket address) | unset (stdio) | `mcp serve` | Serve Streamable HTTP MCP on `POST /mcp` and `GET /health` instead of stdio |
+| `--auth <mode>` | string | `token` | `mcp serve` | Access control for `--listen` (`token` or `none`; `none` requires loopback) |
+| `--mcp-token-file <path>` | path | unset (`AGENT_AUTH_MCP_TOKEN_FILE`, or fresh random token) | `mcp serve` | Bearer token file for `--listen`, created (`0600`) when missing |
 | `--url <url>` | value (http or https URL) | unset (`AGENT_AUTH_URL`) | `mcp serve` | Default dashboard or hub base URL for remote, token, and fleet tools |
 | `--token-file <path>` | path | unset (`AGENT_AUTH_TOKEN_FILE`) | `mcp serve` | Default scoped CLI token file for remote tools |
 | `--dashboard-token-file <path>` | path | unset (`AGENT_AUTH_DASHBOARD_TOKEN_FILE`) | `mcp serve` | Default dashboard or hub administrator token file for token and fleet tools |
@@ -204,5 +207,6 @@ MCP tools exposed by `agent-auth mcp serve`:
 - `AGENT`: `1`, `true`, or `yes` (case-insensitive) enables compact `key:value` agent output and the agent help skill alert.
 - `AGENT_AUTH_RUNTIME_DIR`: overrides the default per-user runtime directory for Unix domain sockets (`0700`).
 - `AGENT_AUTH_DASHBOARD_TOKEN_FILE`: default dashboard or hub administrator access token file for `agent-auth mcp serve`.
+- `AGENT_AUTH_MCP_TOKEN_FILE`: bearer token file for `agent-auth mcp serve --listen`.
 
 Display names are optional in hello messages; invalid remote labels are ignored.

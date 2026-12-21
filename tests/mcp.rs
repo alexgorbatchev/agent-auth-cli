@@ -838,3 +838,153 @@ async fn cli_mcp_serve_and_binary_stdio_roundtrip() {
     assert_eq!(lines[0]["result"], json!({}));
     assert!(lines[1]["result"]["structuredContent"]["providers"].is_array());
 }
+
+#[tokio::test]
+async fn streamable_http_mcp_auth_health_and_jsonrpc() {
+    use agent_auth_cli::mcp::http::{BoundHttpMcp, HttpMcpOptions};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = test_config(tmp.path());
+
+    // Non-loopback with --auth none must be rejected.
+    let rejected = BoundHttpMcp::bind(HttpMcpOptions {
+        listen: "0.0.0.0:0".parse().unwrap(),
+        auth: AuthMode::None,
+        token: None,
+        config: cfg.clone(),
+    })
+    .await;
+    assert!(rejected.is_err());
+
+    let token = "mcp-secret-token-0123456789abcdef".to_owned();
+    let bound = BoundHttpMcp::bind(HttpMcpOptions {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        auth: AuthMode::Token,
+        token: Some(token.clone()),
+        config: cfg,
+    })
+    .await
+    .unwrap();
+    let addr = bound.local_addr();
+    assert_eq!(bound.auth_mode(), AuthMode::Token);
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let _ = bound
+            .run(async move {
+                let _ = stop_rx.await;
+            })
+            .await;
+    });
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    // Health works without auth.
+    let health = client.get(format!("{base}/health")).send().await.unwrap();
+    assert_eq!(health.status(), 200);
+    assert_eq!(health.text().await.unwrap(), "ok\n");
+
+    // Missing or wrong bearer token gets 401 on POST and DELETE.
+    let unauth = client
+        .post(format!("{base}/mcp"))
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"ping"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), 401);
+
+    let wrong = client
+        .delete(format!("{base}/mcp"))
+        .bearer_auth("wrong-token")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), 401);
+
+    // Valid bearer token: initialize, notification (202), batch, tool call, DELETE (204).
+    let init = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(init.status(), 200);
+    let init_body: Value = init.json().await.unwrap();
+    assert_eq!(init_body["result"]["serverInfo"]["name"], "agent-auth");
+
+    let notif = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notif.status(), 202);
+
+    let batch = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .json(&json!([
+            {"jsonrpc":"2.0","id":2,"method":"ping"},
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dashboard_status","arguments":{}}}
+        ]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(batch.status(), 200);
+    let batch_body: Value = batch.json().await.unwrap();
+    assert_eq!(batch_body.as_array().unwrap().len(), 2);
+    assert_eq!(
+        batch_body[1]["result"]["structuredContent"]["status"],
+        "stopped"
+    );
+
+    // Empty body, empty batch, invalid UTF-8, and oversized body return 400 / 413.
+    let empty = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .body("   ")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status(), 400);
+
+    let empty_batch = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .body("[]")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty_batch.status(), 400);
+
+    let bad_utf8 = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .body(vec![0xff, 0xfe])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_utf8.status(), 400);
+
+    let huge = client
+        .post(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .body(vec![b' '; 1024 * 1024 + 1])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(huge.status(), 413);
+
+    let del = client
+        .delete(format!("{base}/mcp"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status(), 204);
+
+    let _ = stop_tx.send(());
+    let _ = server.await;
+}

@@ -1,0 +1,184 @@
+---
+created_on: 2026-12-20 18:50
+last_modified: 2026-12-20 18:50
+status: current
+---
+
+# MCP Server
+
+`agent-auth mcp serve` exposes `agent-auth` over the Model Context Protocol (MCP, JSON-RPC 2.0) so AI agents, local MCP clients, and remote MCP gateways such as Executor can inspect provider sign-in status and normalized usage quotas, drive non-blocking sign-in and re-authentication flows, manage CLI tokens and active sessions, and coordinate fleet approvals and remote Codex handoffs without shelling out to ad-hoc CLI commands.
+
+## Transports
+
+### 1. Stdio (default)
+
+Run `agent-auth mcp serve` without `--listen` for local MCP clients (Claude Code, Codex, Cursor, Antigravity, T3 Code):
+
+```sh
+agent-auth mcp serve
+```
+
+- Speaks newline-delimited JSON-RPC 2.0 on `stdin`/`stdout`.
+- Diagnostics go to `stderr` only; `stdout` carries JSON-RPC frames exclusively.
+- Negotiates MCP protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05`.
+- Supports `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`.
+
+### 2. Streamable HTTP (`--listen`)
+
+Pass `--listen <addr:port>` for remote MCP clients, Docker sidecars, and Executor (`apps/mcp` `mcpRouter`):
+
+```sh
+agent-auth mcp serve \
+  --listen 127.0.0.1:7882 \
+  --mcp-token-file ~/.config/agent-auth/mcp-token \
+  --url https://hub.example.com \
+  --token-file ~/.config/agent-auth/cli-token \
+  --dashboard-token-file ~/.config/agent-auth/dashboard-token
+```
+
+- Serves `POST /mcp` (single JSON-RPC request or batch; notifications return `202 Accepted`), `DELETE /mcp` (`204 No Content`), and `GET /health` (`200 ok\n`).
+- Enforces `Authorization: Bearer <token>` with constant-time comparison when `--auth token` (default).
+- Refuses `--auth none` on any non-loopback `--listen` address (exits `2`).
+- Rejects request bodies larger than 1 MiB and never logs request payloads.
+- Stops cleanly on `SIGINT` or `SIGTERM`.
+
+## CLI Flags and Environment Variables
+
+Global flag `--runtime-dir <dir>` (`AGENT_AUTH_RUNTIME_DIR`) applies to all local session and dashboard status tools.
+
+| Flag | Environment Variable | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--listen <addr:port>` | | unset (stdio) | Serve Streamable HTTP MCP on `POST /mcp` and `GET /health` instead of stdio |
+| `--auth <mode>` | | `token` | Access control for `--listen` (`token` or `none`; `none` requires loopback) |
+| `--mcp-token-file <path>` | `AGENT_AUTH_MCP_TOKEN_FILE` | fresh random token per start | Bearer token file for `--listen`, created (`0600`) when missing |
+| `--url <url>` | `AGENT_AUTH_URL` | unset | Default dashboard or hub base URL for `token_*`, `remote_*`, and `fleet_*` tools |
+| `--token-file <path>` | `AGENT_AUTH_TOKEN_FILE` | unset | Default scoped CLI bearer token file for `remote_*` tools |
+| `--dashboard-token-file <path>` | `AGENT_AUTH_DASHBOARD_TOKEN_FILE` | unset | Default dashboard/hub administrator token file for `token_*` and `fleet_*` tools |
+| `--home <dir>` | | native home | Default provider home directory override for local provider tools |
+| `--provider-bin <name=path>` | | lookup on `PATH` | Default provider CLI executable override (repeatable) |
+
+Per-call arguments (`url`, `token_file`, `dashboard_token_file`, `home`, `provider_bin`) override the server defaults when supplied.
+
+## Response and Error Contract
+
+Every `tools/call` response populates both:
+
+- `content`: a single `text` block containing formatted JSON.
+- `structuredContent`: the parsed JSON object (`schema_version: 1`).
+
+All paths and diagnostic strings in tool responses and errors have the user's home directory folded to `~`.
+
+Operational, provider, authentication, and validation failures return a normal JSON-RPC result with `isError: true` and a structured `ErrorEnvelope`:
+
+```json
+{
+  "schema_version": 1,
+  "error": {
+    "code": "provider_failed",
+    "reason": "unreachable",
+    "message": "codex failed: ...",
+    "retryable": true,
+    "hint": "..."
+  }
+}
+```
+
+Unknown JSON-RPC methods (`-32601`), malformed JSON (`-32700`), invalid request envelopes (`-32600`), and unknown tool names (`-32602`) return standard JSON-RPC error objects.
+
+## Tool Catalog
+
+### Local Providers
+
+| Tool | Kind | Required Params | Optional Params | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `provider_list` | read-only | — | — | Lists all supported providers, aliases, binaries, PATH availability, methods, `supports_usage`, and `supports_logout`. |
+| `provider_status` | read-only | — | `provider`, `timeout_secs` (15), `home`, `provider_bin` | Checks sign-in status for one provider or all installed providers when `provider` is omitted. |
+| `provider_usage` | read-only | — | `provider`, `timeout_secs` (15), `home`, `provider_bin` | Fetches normalized quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`, `plan`, `extra_usage`) for one or all installed providers. |
+| `provider_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`), `ttl_secs` (900), `start_timeout_secs` (20), `home`, `provider_bin`, `console`, `sso`, `email` | Starts a detached non-blocking sign-in worker without opening a browser; returns `SessionSnapshot` (`session_id`, `auth_url`, optional `user_code`, `expected_input`, `expires_at`). |
+| `provider_logout` | destructive | `provider` | `timeout_secs` (15), `home`, `provider_bin` | Signs out using the provider's native logout command. |
+
+### Local Sessions and Dashboard
+
+| Tool | Kind | Required Params | Optional Params | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `session_list` | read-only | — | — | Lists active local sign-in sessions and reaps stale sockets. |
+| `session_status` | read-only | `session_id` | — | Non-blocking poll of an active session's current `SessionSnapshot`. |
+| `session_wait` | read-only | `session_id` | `timeout_secs` (30, max 300) | Bounded wait for completion; returns the current `SessionSnapshot` cleanly if still pending when the timeout elapses, or `isError: true` on `failed`/`expired`. |
+| `session_submit` | write | `session_id` | `input`, `timeout_secs` (30, max 300) | Submits a user-supplied authorization code or callback URL to the session worker and waits for completion. |
+| `session_cancel` | destructive | `session_id` | — | Cancels an active session, terminates its worker process group, and removes its socket and metadata. |
+| `dashboard_status` | read-only | — | — | Reports whether a local dashboard is running for the runtime directory (never returns access tokens). |
+
+### CLI Token Administration
+
+Requires dashboard or hub administrator access (`url` + `dashboard_token_file`). Delegated CLI tokens cannot administer other tokens.
+
+| Tool | Kind | Required Params | Optional Params | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `token_list` | read-only | — | `url`, `dashboard_token_file` | Lists active CLI token metadata (never secrets) and available Codex fleet groups. |
+| `token_create` | write | `name`, `output` | `days` (30, 1–365), `group`, `upgrades` (`false`), `url`, `dashboard_token_file` | Issues a scoped CLI token and writes it atomically to a new `0600` file (`output`, never overwritten); returns metadata only, never the secret. |
+| `token_revoke` | destructive | `id` | `url`, `dashboard_token_file` | Revokes a CLI token by ID. |
+
+### Remote Control, Codex Handoff, and Fleet Upgrades
+
+Requires a scoped CLI bearer token (`url` + `token_file`).
+
+| Tool | Kind | Required Params | Optional Params | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `remote_status` | read-only | — | `provider`, `machine`, `url`, `token_file` | Returns the active remote session or latest status report for `provider`, a single hub `machine` view, or the full hub/dashboard overview when `provider` is omitted. |
+| `remote_login` | write | `provider` | `machine`, `url`, `token_file` | Starts a non-blocking sign-in on a remote dashboard or enrolled hub machine. |
+| `remote_submit` | write | `session_id`, `input` | `machine`, `url`, `token_file` | Submits a code or callback URL to a remote sign-in session. |
+| `remote_cancel` | destructive | `session_id` | `machine`, `url`, `token_file` | Cancels a remote sign-in session. |
+| `remote_receive` | write (idempotent) | — | `url`, `token_file`, `home`, `provider_bin` | Installs and verifies a hub-managed Codex grant locally using a group-scoped Receive Codex token; preserves independent local logins and never returns the raw grant. |
+| `remote_upgrade_status` | read-only | — | `url`, `token_file` | Shows fleet versions, policies, and rollout progress (requires an upgrade-only hub token). |
+| `remote_upgrade_apply` | write | — | `machine`, `url`, `token_file` | Queues upgrading the hub and automatic machines, or includes a manual `machine`. |
+| `remote_upgrade_policy` | write (idempotent) | `machine`, `policy` | `url`, `token_file` | Sets a machine's upgrade policy (`auto`, `manual`, or `MAJOR.MINOR.PATCH`). |
+
+### Fleet Approvals and Credential Sync / Leasing
+
+Requires hub administrator access (`url` + `dashboard_token_file`).
+
+| Tool | Kind | Required Params | Optional Params | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `fleet_codex_start` | write | `machines` | `url`, `dashboard_token_file` | Starts a Codex fleet device-code approval on the hub for eligible signed-out machines. |
+| `fleet_codex_status` | read-only | `id` | `url`, `dashboard_token_file` | Polls a Codex fleet approval job's status, challenge, and per-machine delivery results. |
+| `fleet_codex_cancel` | destructive | `id` | `url`, `dashboard_token_file` | Cancels a pending Codex fleet approval job. |
+| `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`amp`, `docker`, `fly`, `gh`, `npm`, `vercel`) or leases rotating short-lived credentials (`aws`, `claude`) from `source` to `targets` in memory over the hub WebSocket. |
+
+## Security and Redaction Guarantees
+
+- **No automatic browser opening**: All local provider invocations run inside the browser-blocked `Sandbox` using headless native protocols.
+- **Zero secret echo**: `session_submit` and `remote_submit` never log or persist submitted codes/URLs; `token_create` writes secrets directly to a new `0600` file and returns metadata only; `remote_receive` installs grants via `lease::install` and returns only the verified status report; `dashboard_status` never returns the dashboard token.
+- **Strict remote URL validation**: `url` must be `https://` off loopback (`http://` is permitted only on `127.0.0.1`, `::1`, or `localhost`), with no embedded credentials, query string, or fragment, and HTTP redirects disabled.
+- **Home folding**: All JSON outputs and error details fold home directory paths to `~`.
+
+## Client Registration
+
+### Standard Stdio MCP Clients (`mcpServers`)
+
+```json
+{
+  "mcpServers": {
+    "agent-auth": {
+      "command": "agent-auth",
+      "args": ["mcp", "serve"],
+      "env": {
+        "AGENT_AUTH_URL": "https://hub.example.com",
+        "AGENT_AUTH_TOKEN_FILE": "/path/to/cli-token",
+        "AGENT_AUTH_DASHBOARD_TOKEN_FILE": "/path/to/dashboard-token"
+      }
+    }
+  }
+}
+```
+
+Omit `env` when using local provider and session tools only.
+
+### Claude Code
+
+```sh
+claude mcp add --transport stdio agent-auth -- agent-auth mcp serve
+```
+
+### Executor (`mcpRouter` over Streamable HTTP)
+
+Run `agent-auth mcp serve --listen 0.0.0.0:7882 --mcp-token-file /data/private/mcp-token` on the private container network shared with Executor, and mount `http://agent-auth-mcp:7882/mcp` with `mcpRouter` and `Authorization: Bearer <token>` (using `mcpHealth` against the same URL). Classify read-only tools (`provider_list`, `provider_status`, `provider_usage`, `session_list`, `session_status`, `session_wait`, `dashboard_status`, `token_list`, `remote_status`, `remote_upgrade_status`, `fleet_codex_status`) as `"query"` and state-changing tools as `"mutation"`.

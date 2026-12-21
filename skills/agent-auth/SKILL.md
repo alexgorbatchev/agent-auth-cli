@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-20 12:45
+  last_modified: 2026-12-20 18:50
   status: current
 ---
 
@@ -102,7 +102,7 @@ Use a separate hub token created with `--upgrades` for `agent-auth remote upgrad
 
 ## MCP server
 
-Run `agent-auth mcp serve` to expose all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over MCP stdio (JSON-RPC 2.0) without shelling out to CLI commands. Pass optional `--url` (`AGENT_AUTH_URL`), `--token-file` (`AGENT_AUTH_TOKEN_FILE`), `--dashboard-token-file` (`AGENT_AUTH_DASHBOARD_TOKEN_FILE`), `--home`, and repeatable `--provider-bin <name=path>` flags to set defaults for tool calls. Submitted codes, callback URLs, cookies, and token secrets are never logged or returned in MCP responses.
+Run `agent-auth mcp serve` to expose all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over MCP stdio (default) or Streamable HTTP (`--listen <addr:port>` on `POST /mcp` and `GET /health` with `--auth token` / `--mcp-token-file` / `AGENT_AUTH_MCP_TOKEN_FILE`) without shelling out to CLI commands. Pass optional `--url` (`AGENT_AUTH_URL`), `--token-file` (`AGENT_AUTH_TOKEN_FILE`), `--dashboard-token-file` (`AGENT_AUTH_DASHBOARD_TOKEN_FILE`), `--home`, and repeatable `--provider-bin <name=path>` flags to set defaults for tool calls. Submitted codes, callback URLs, cookies, and token secrets are never logged or returned in MCP responses.
 
 ## Exit codes
 

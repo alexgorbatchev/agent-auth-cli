@@ -1,5 +1,6 @@
 //! Model Context Protocol (MCP) JSON-RPC 2.0 stdio server for `agent-auth`.
 
+pub mod http;
 pub mod protocol;
 pub mod remote_client;
 pub mod tools;

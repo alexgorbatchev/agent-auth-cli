@@ -288,39 +288,20 @@ The hub API and the machine connection protocol are documented in [the skill's c
 
 # MCP Server
 
-`agent-auth mcp serve` runs a Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio so AI agents and MCP hubs (including Executor) can inspect provider status and normalized usage quotas, drive non-blocking sign-in and re-authentication flows, manage CLI tokens and sessions, and coordinate fleet approvals and remote handoffs without shelling out to CLI commands.
+`agent-auth mcp serve` exposes all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over the Model Context Protocol (MCP, JSON-RPC 2.0) — using **stdio** by default for local MCP clients, or **Streamable HTTP** (`--listen <addr:port>` on `POST /mcp` and `GET /health`) for remote clients and Executor.
 
-## Tool Groups
-
-- **Local providers:** `provider_list`, `provider_status`, `provider_usage`, `provider_login`, `provider_logout`
-- **Local sessions & dashboard:** `session_list`, `session_status`, `session_wait`, `session_submit`, `session_cancel`, `dashboard_status`
-- **CLI token administration (dashboard/hub admin token file):** `token_list`, `token_create` (writes the secret atomically to a new `0600` file and returns metadata only), `token_revoke`
-- **Remote control, Codex receive handoff, and fleet upgrades (scoped CLI token file):** `remote_status`, `remote_login`, `remote_submit`, `remote_cancel`, `remote_receive`, `remote_upgrade_status`, `remote_upgrade_apply`, `remote_upgrade_policy`
-- **Fleet approvals & credential sync/leasing (hub admin token file):** `fleet_codex_start`, `fleet_codex_status`, `fleet_codex_cancel`, `fleet_sync`
-
-Every tool enforces the same security invariants as the CLI: no automatic browser launch, home-folded paths in responses and errors, strict HTTPS/loopback URL validation with redirects disabled, and zero logging or echo of submitted codes, callback URLs, cookies, or token secrets.
-
-## Registering with MCP Clients and Executor
-
-Standard MCP client configuration (`mcpServers`):
+See [docs/mcp.md](docs/mcp.md) for the complete 26-tool catalog, parameter schemas, error contract, security and redaction guarantees, and registration examples for Claude Code, `mcpServers`, and Executor.
 
 ```json
 {
   "mcpServers": {
     "agent-auth": {
       "command": "agent-auth",
-      "args": ["mcp", "serve"],
-      "env": {
-        "AGENT_AUTH_URL": "https://hub.example.com",
-        "AGENT_AUTH_TOKEN_FILE": "/path/to/cli-token",
-        "AGENT_AUTH_DASHBOARD_TOKEN_FILE": "/path/to/dashboard-token"
-      }
+      "args": ["mcp", "serve"]
     }
   }
 }
 ```
-
-Omit `env` when using local provider and session tools only. For Executor or any stdio MCP aggregator, register `agent-auth mcp serve` as a stdio MCP source (optionally passing `--url`, `--token-file`, `--dashboard-token-file`, `--home`, or `--provider-bin <name=path>`).
 
 # Options & Flags
 
@@ -429,6 +410,9 @@ Omit `env` when using local provider and session tools only. For Executor or any
 
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `--listen <addr:port>` | | unset (stdio) | Serve Streamable HTTP MCP on `POST /mcp` and `GET /health` instead of stdio |
+| `--auth <mode>` | | `token` | Access control for `--listen` (`token` or `none`; `none` requires loopback) |
+| `--mcp-token-file <path>` | | `$AGENT_AUTH_MCP_TOKEN_FILE` or random per start | Bearer token file for `--listen`, created (`0600`) when missing |
 | `--url <url>` | | `$AGENT_AUTH_URL` or unset | Default dashboard or hub base URL for remote, token, and fleet tools |
 | `--token-file <path>` | | `$AGENT_AUTH_TOKEN_FILE` or unset | Default scoped CLI token file for remote tools |
 | `--dashboard-token-file <path>` | | `$AGENT_AUTH_DASHBOARD_TOKEN_FILE` or unset | Default dashboard or hub administrator token file for token and fleet tools |

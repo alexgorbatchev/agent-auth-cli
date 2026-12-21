@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-18 07:57
+last_modified: 2026-12-20 18:50
 status: current
 ---
 
@@ -25,6 +25,7 @@ Development requires Rust 1.89+, `just`, `cargo-llvm-cov`, and the `llvm-tools-p
 
 ## Contracts
 
+- **MCP server documentation**: Read and update [docs/mcp.md](docs/mcp.md) in the same change as any MCP tool, parameter schema, transport, error contract, or security/redaction change.
 - **Skill synchronization**: Update `skills/agent-auth/SKILL.md` and `skills/agent-auth/references/` in the same change as any command, argument, option, default, environment variable, output format, or side-effect change. Keep `tests/skill.rs` passing against the live command tree and update `last_modified` metadata.
 - **No automatic browser opening**: Never invoke native login subcommands that launch `/usr/bin/open` directly (such as `codex login`). Always use headless native protocols (`codex app-server --stdio`, `agy acp --login`) and run every provider child inside `Sandbox` (`BROWSER`, `NO_BROWSER=1`, `PATH` shims for `open`/`xdg-open`/etc.). Prefer device-code authentication as the default method whenever a provider supports it.
 - **Testing and coverage**: Any change to executable behavior must include matching behavioral test updates and satisfy >=90% line and function coverage across non-test source files. Use offline fake provider executables (`--provider-bin`) and isolated system temporary directories for integration tests; never test against real user credentials or allow tests to leak background worker processes or sockets.

@@ -470,7 +470,30 @@ pub fn command(mode: Mode) -> Command {
                 .subcommand_required(true)
                 .subcommand(
                     Command::new("serve")
-                        .about("Serve agent-auth capabilities over MCP stdio (JSON-RPC 2.0)")
+                        .about("Serve agent-auth capabilities over MCP stdio or Streamable HTTP (JSON-RPC 2.0)")
+                        .arg(
+                            Arg::new("listen")
+                                .long("listen")
+                                .value_name("addr:port")
+                                .value_parser(clap::value_parser!(SocketAddr))
+                                .help("Serve Streamable HTTP MCP on POST /mcp and GET /health instead of stdio"),
+                        )
+                        .arg(
+                            Arg::new("auth")
+                                .long("auth")
+                                .value_name("mode")
+                                .default_value("token")
+                                .value_parser(["token", "none"])
+                                .help("Access control for --listen; none is allowed only on loopback"),
+                        )
+                        .arg(
+                            Arg::new("mcp-token-file")
+                                .long("mcp-token-file")
+                                .value_name("path")
+                                .env("AGENT_AUTH_MCP_TOKEN_FILE")
+                                .value_parser(clap::value_parser!(PathBuf))
+                                .help("Bearer token file for --listen, created (0600) when missing"),
+                        )
                         .arg(
                             Arg::new("url")
                                 .long("url")

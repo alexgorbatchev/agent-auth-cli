@@ -208,8 +208,46 @@ async fn execute_inner(
                     token_file: leaf.get_one::<PathBuf>("token-file").cloned(),
                     dashboard_token_file: leaf.get_one::<PathBuf>("dashboard-token-file").cloned(),
                 };
-                crate::mcp::serve_io(stdin, output, config).await?;
-                Ok(0)
+                if let Some(&listen) = leaf.get_one::<SocketAddr>("listen") {
+                    let auth = AuthMode::from_str(leaf.get_one::<String>("auth").unwrap())
+                        .map_err(AuthError::Usage)?;
+                    runtime::validate_auth_mode(auth, &listen)?;
+                    let token = match (auth, leaf.get_one::<PathBuf>("mcp-token-file")) {
+                        (AuthMode::Token, Some(path)) => Some(runtime::load_or_create_token(path)?),
+                        _ => None,
+                    };
+                    let mut sigterm = tokio::signal::unix::signal(SignalKind::terminate())?;
+                    let bound =
+                        crate::mcp::http::BoundHttpMcp::bind(crate::mcp::http::HttpMcpOptions {
+                            listen,
+                            auth,
+                            token,
+                            config,
+                        })
+                        .await?;
+                    let report = serde_json::json!({
+                        "schema_version": SCHEMA_VERSION,
+                        "status": "running",
+                        "transport": "streamable_http",
+                        "listen": bound.local_addr().to_string(),
+                        "auth": bound.auth_mode(),
+                        "endpoint": format!("http://{}/mcp", bound.local_addr()),
+                    });
+                    render::write_folded(output, &format!("{report}\n"), home_ref)?;
+                    output.flush()?;
+                    bound
+                        .run(async move {
+                            tokio::select! {
+                                _ = tokio::signal::ctrl_c() => {}
+                                _ = sigterm.recv() => {}
+                            }
+                        })
+                        .await?;
+                    Ok(0)
+                } else {
+                    crate::mcp::serve_io(stdin, output, config).await?;
+                    Ok(0)
+                }
             }
             _ => unreachable!(),
         },
