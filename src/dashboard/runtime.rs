@@ -10,10 +10,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
     net::SocketAddr,
-    os::unix::{
-        fs::{OpenOptionsExt, PermissionsExt},
-        io::AsRawFd,
-    },
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -151,8 +148,14 @@ impl Drop for StateFileGuard {
 
 /// Exclusive advisory lock that keeps one dashboard per runtime directory.
 #[derive(Debug)]
-pub struct InstanceLock {
-    _file: File,
+pub struct InstanceLock(File);
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        // A child between fork and exec can still hold a copy of our descriptor.
+        // Release the lock now so an immediate restart can acquire it.
+        let _ = self.0.unlock();
+    }
 }
 
 impl InstanceLock {
@@ -164,13 +167,14 @@ impl InstanceLock {
             .truncate(false)
             .mode(0o600)
             .open(runtime_dir.join(LOCK_FILE))?;
-        // Safety: `flock` only reads the descriptor owned by `file`, which outlives the call.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if rc != 0 {
-            let pid = read_live_state(runtime_dir).map_or(0, |s| s.pid);
-            return Err(AuthError::DashboardAlreadyRunning(pid));
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(fs::TryLockError::WouldBlock) => {
+                let pid = read_live_state(runtime_dir).map_or(0, |s| s.pid);
+                Err(AuthError::DashboardAlreadyRunning(pid))
+            }
+            Err(fs::TryLockError::Error(err)) => Err(err.into()),
         }
-        Ok(Self { _file: file })
     }
 }
 
@@ -311,17 +315,12 @@ mod tests {
         let err = InstanceLock::acquire(rt).unwrap_err();
         assert_eq!(err.code(), "dashboard_already_running");
         assert!(err.hint().is_some());
+        // A child between fork and exec holds the same open file description.
+        let inherited = lock.0.try_clone().unwrap();
         drop(lock);
-        // Another test in this process may be between fork and exec, briefly holding a copy of
-        // the lock descriptor until exec closes it, so allow a short retry window.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let _relock = loop {
-            match InstanceLock::acquire(rt) {
-                Ok(relock) => break relock,
-                Err(err) if std::time::Instant::now() >= deadline => panic!("relock failed: {err}"),
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
-            }
-        };
+        let _relock = InstanceLock::acquire(rt).unwrap();
+        drop(inherited);
+        assert!(InstanceLock::acquire(rt).is_err());
 
         {
             let _guard = StateFileGuard::new(rt);
