@@ -189,6 +189,8 @@ fn test_config(tmp: &Path) -> McpConfig {
         url: None,
         token_file: None,
         dashboard_token_file: None,
+        trusted_user: None,
+        allow_insecure_http: false,
     }
 }
 
@@ -250,9 +252,10 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
     assert_eq!(lines[3]["result"], json!({}));
 
     let tools = lines[4]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 26);
+    assert_eq!(tools.len(), 27);
     let names: HashSet<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 26);
+    assert_eq!(names.len(), 27);
+    assert!(names.contains("read_skill_doc"));
     assert!(names.contains("provider_status"));
     assert!(names.contains("provider_usage"));
     assert!(names.contains("provider_login"));
@@ -369,10 +372,28 @@ async fn mcp_local_provider_and_session_lifecycle() {
     assert_ne!(cancelled["isError"], json!(true));
     assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
 
-    // 8. dashboard_status (stopped)
+    // 8. dashboard_status (stopped) and read_skill_doc
     let dash = call_tool(&cfg, "dashboard_status", json!({})).await;
     assert_ne!(dash["isError"], json!(true));
     assert_eq!(dash["structuredContent"]["status"], "stopped");
+
+    for doc_path in [
+        "SKILL.md",
+        "references/commands.md",
+        "references/providers.md",
+        "references/help.md",
+    ] {
+        let doc = call_tool(&cfg, "read_skill_doc", json!({"path": doc_path})).await;
+        assert_ne!(doc["isError"], json!(true));
+        assert!(
+            !doc["structuredContent"]["content"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let bad_doc = call_tool(&cfg, "read_skill_doc", json!({"path": "nope.md"})).await;
+    assert_eq!(bad_doc["isError"], json!(true));
 
     // 8b. All-providers status and usage scans (omitting `provider`)
     let all_status = call_tool(&cfg, "provider_status", json!({})).await;
@@ -987,4 +1008,53 @@ async fn streamable_http_mcp_auth_health_and_jsonrpc() {
 
     let _ = stop_tx.send(());
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn mcp_trusted_user_header_auth_against_auth_none_hub() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bound_hub = BoundHub::bind(HubOptions {
+        runtime_dir: tmp.path().join("hub-rt"),
+        codex_bin: None,
+        listen: "127.0.0.1:0".parse().unwrap(),
+        connect_listen: "127.0.0.1:0".parse().unwrap(),
+        public_url: None,
+        auth: AuthMode::None,
+        token: None,
+        user_header: Some(axum::http::HeaderName::from_static("x-forwarded-user")),
+        machines: vec![MachineEntry {
+            name: "workstation".into(),
+            token_sha256: machines::hash_token(&"m".repeat(32)),
+        }],
+    })
+    .await
+    .unwrap();
+    let hub_url = format!("http://{}", bound_hub.report().listen);
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let hub_task = tokio::spawn(async move {
+        let _ = bound_hub
+            .run(async move {
+                let _ = stop_rx.await;
+            })
+            .await;
+    });
+
+    let mut cfg = test_config(tmp.path());
+    cfg.url = Some(hub_url);
+    cfg.trusted_user = Some(("X-Forwarded-User".into(), "executor".into()));
+    cfg.allow_insecure_http = true;
+
+    let overview = call_tool(&cfg, "remote_status", json!({})).await;
+    assert_ne!(overview["isError"], json!(true), "overview: {overview}");
+    assert_eq!(
+        overview["structuredContent"]["machines"][0]["name"],
+        "workstation"
+    );
+
+    let tokens = call_tool(&cfg, "token_list", json!({})).await;
+    assert_ne!(tokens["isError"], json!(true), "tokens: {tokens}");
+    assert!(tokens["structuredContent"]["tokens"].is_array());
+
+    let _ = stop_tx.send(());
+    let _ = hub_task.await;
 }

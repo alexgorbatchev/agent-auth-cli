@@ -49,6 +49,13 @@ fn cannot_reach(_: reqwest::Error) -> AuthError {
 }
 
 pub fn build_endpoint(raw_url: &str) -> Result<(Client, String)> {
+    build_endpoint_with_opts(raw_url, false)
+}
+
+pub fn build_endpoint_with_opts(
+    raw_url: &str,
+    allow_insecure_http: bool,
+) -> Result<(Client, String)> {
     let url = url::Url::parse(raw_url).map_err(|_| invalid("Invalid dashboard URL"))?;
     let loopback = match url.host() {
         Some(url::Host::Ipv4(v)) => v.is_loopback(),
@@ -56,7 +63,9 @@ pub fn build_endpoint(raw_url: &str) -> Result<(Client, String)> {
         Some(url::Host::Domain("localhost")) => true,
         _ => false,
     };
-    if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+    let scheme_ok =
+        url.scheme() == "https" || (url.scheme() == "http" && (loopback || allow_insecure_http));
+    if !scheme_ok
         || url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -75,11 +84,16 @@ pub fn build_endpoint(raw_url: &str) -> Result<(Client, String)> {
     Ok((client, url.as_str().trim_end_matches('/').to_owned()))
 }
 
-/// Client authenticated with the dashboard/hub administrator access token file.
+enum AdminAuth {
+    Cookie(header::HeaderValue),
+    TrustedUser(header::HeaderName, header::HeaderValue),
+}
+
+/// Client authenticated with the dashboard/hub administrator access token file or trusted proxy header.
 pub struct AdminClient {
     client: Client,
     base: String,
-    cookie: header::HeaderValue,
+    auth: AdminAuth,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -112,8 +126,8 @@ struct IssuedToken {
 }
 
 impl AdminClient {
-    pub fn open(url: &str, dashboard_token_file: &Path) -> Result<Self> {
-        let (client, base) = build_endpoint(url)?;
+    pub fn open(url: &str, dashboard_token_file: &Path, allow_insecure_http: bool) -> Result<Self> {
+        let (client, base) = build_endpoint_with_opts(url, allow_insecure_http)?;
         let key = fs::read_to_string(dashboard_token_file)?;
         let key = key.trim();
         if key.is_empty() || key.starts_with("aa_") || key.contains(';') {
@@ -127,16 +141,34 @@ impl AdminClient {
         Ok(Self {
             client,
             base,
-            cookie,
+            auth: AdminAuth::Cookie(cookie),
+        })
+    }
+
+    pub fn open_trusted_user(
+        url: &str,
+        header_name: &str,
+        header_value: &str,
+        allow_insecure_http: bool,
+    ) -> Result<Self> {
+        let (client, base) = build_endpoint_with_opts(url, allow_insecure_http)?;
+        let name = header::HeaderName::from_bytes(header_name.trim().as_bytes())
+            .map_err(|_| invalid("Invalid trusted user header name"))?;
+        let val = header::HeaderValue::from_str(header_value.trim())
+            .map_err(|_| invalid("Invalid trusted user header value"))?;
+        Ok(Self {
+            client,
+            base,
+            auth: AdminAuth::TrustedUser(name, val),
         })
     }
 
     async fn send(&self, req: RequestBuilder, err_409: &str, err_404: &str) -> Result<Response> {
-        let res = req
-            .header(header::COOKIE, &self.cookie)
-            .send()
-            .await
-            .map_err(cannot_reach)?;
+        let req = match &self.auth {
+            AdminAuth::Cookie(cookie) => req.header(header::COOKIE, cookie),
+            AdminAuth::TrustedUser(name, val) => req.header(name, val),
+        };
+        let res = req.send().await.map_err(cannot_reach)?;
         if res.status().is_success() {
             return Ok(res);
         }
@@ -333,16 +365,21 @@ impl AdminClient {
     }
 }
 
-/// Client authenticated with a scoped dashboard-issued CLI bearer token file.
+enum CliAuth {
+    Bearer(String),
+    TrustedUser(header::HeaderName, header::HeaderValue),
+}
+
+/// Client authenticated with a scoped dashboard-issued CLI bearer token file or trusted proxy header.
 pub struct CliTokenClient {
     client: Client,
     base: String,
-    key: String,
+    auth: CliAuth,
 }
 
 impl CliTokenClient {
-    pub fn open(url: &str, token_file: &Path) -> Result<Self> {
-        let (client, base) = build_endpoint(url)?;
+    pub fn open(url: &str, token_file: &Path, allow_insecure_http: bool) -> Result<Self> {
+        let (client, base) = build_endpoint_with_opts(url, allow_insecure_http)?;
         let key = fs::read_to_string(token_file)?.trim().to_owned();
         if !key.starts_with("aa_") || key.len() != 67 {
             return Err(invalid("Use a CLI token created in the dashboard"));
@@ -350,7 +387,25 @@ impl CliTokenClient {
         Ok(Self {
             client,
             base: format!("{base}/api/cli"),
-            key,
+            auth: CliAuth::Bearer(key),
+        })
+    }
+
+    pub fn open_trusted_user(
+        url: &str,
+        header_name: &str,
+        header_value: &str,
+        allow_insecure_http: bool,
+    ) -> Result<Self> {
+        let (client, base) = build_endpoint_with_opts(url, allow_insecure_http)?;
+        let name = header::HeaderName::from_bytes(header_name.trim().as_bytes())
+            .map_err(|_| invalid("Invalid trusted user header name"))?;
+        let val = header::HeaderValue::from_str(header_value.trim())
+            .map_err(|_| invalid("Invalid trusted user header value"))?;
+        Ok(Self {
+            client,
+            base: format!("{base}/api"),
+            auth: CliAuth::TrustedUser(name, val),
         })
     }
 
@@ -360,11 +415,11 @@ impl CliTokenClient {
             Some(data) => self.client.post(url).json(&data),
             None => self.client.get(url),
         };
-        let response = req
-            .bearer_auth(&self.key)
-            .send()
-            .await
-            .map_err(cannot_reach)?;
+        let req = match &self.auth {
+            CliAuth::Bearer(key) => req.bearer_auth(key),
+            CliAuth::TrustedUser(name, val) => req.header(name, val),
+        };
+        let response = req.send().await.map_err(cannot_reach)?;
         if response.status().is_server_error() {
             return Err(AuthError::Timeout(
                 "Dashboard or fleet login unavailable".into(),

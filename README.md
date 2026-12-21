@@ -290,7 +290,7 @@ The hub API and the machine connection protocol are documented in [the skill's c
 
 `agent-auth mcp serve` exposes all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over the Model Context Protocol (MCP, JSON-RPC 2.0) — using **stdio** by default for local MCP clients, or **Streamable HTTP** (`--listen <addr:port>` on `POST /mcp` and `GET /health`) for remote clients and Executor.
 
-See [docs/mcp.md](docs/mcp.md) for the complete 26-tool catalog, parameter schemas, error contract, security and redaction guarantees, and registration examples for Claude Code, `mcpServers`, and Executor.
+See [docs/mcp.md](docs/mcp.md) for the complete 27-tool catalog, parameter schemas, error contract, security and redaction guarantees, and registration examples for Claude Code, `mcpServers`, and Executor.
 
 ```json
 {
@@ -416,6 +416,8 @@ See [docs/mcp.md](docs/mcp.md) for the complete 26-tool catalog, parameter schem
 | `--url <url>` | | `$AGENT_AUTH_URL` or unset | Default dashboard or hub base URL for remote, token, and fleet tools |
 | `--token-file <path>` | | `$AGENT_AUTH_TOKEN_FILE` or unset | Default scoped CLI token file for remote tools |
 | `--dashboard-token-file <path>` | | `$AGENT_AUTH_DASHBOARD_TOKEN_FILE` or unset | Default dashboard or hub administrator token file for token and fleet tools |
+| `--trusted-user <header=value>` | | `$AGENT_AUTH_TRUSTED_USER` or unset | Trusted proxy user header (`HEADER=VALUE`) for `--auth none` hubs on a private network |
+| `--allow-insecure-http` | | `false` | Allow plain `http://` `--url` for private internal networks |
 | `--home <dir>` | | native home | Default provider home directory override for local provider tools |
 | `--provider-bin <name=path>` | | lookup on `PATH` | Default provider executable override for local provider tools (repeatable) |
 

@@ -368,6 +368,17 @@ pub fn definitions() -> Vec<ToolDefinition> {
             ),
             annotations: act,
         },
+        ToolDefinition {
+            name: "read_skill_doc",
+            description: "Read the embedded agent-auth skill documentation (SKILL.md or one of its references) matching this binary's exact command and MCP surface.",
+            input_schema: schema(
+                json!({
+                    "path": { "type": "string", "enum": ["SKILL.md", "references/commands.md", "references/providers.md", "references/help.md"], "description": "Skill document path to read" }
+                }),
+                &["path"],
+            ),
+            annotations: ro,
+        },
     ]
 }
 
@@ -413,6 +424,7 @@ pub async fn dispatch(config: &McpConfig, name: &str, args: Map<String, Value>) 
         "fleet_codex_status" => handle_fleet_codex_status(config, &args).await,
         "fleet_codex_cancel" => handle_fleet_codex_cancel(config, &args).await,
         "fleet_sync" => handle_fleet_sync(config, &args).await,
+        "read_skill_doc" => handle_read_skill_doc(&args),
         _ => return DispatchOutcome::UnknownTool(name.to_owned()),
     };
 
@@ -511,28 +523,44 @@ fn resolve_url<'a>(config: &'a McpConfig, args: &'a Map<String, Value>) -> Resul
 
 fn resolve_admin_client(config: &McpConfig, args: &Map<String, Value>) -> Result<AdminClient> {
     let url = resolve_url(config, args)?;
-    let token_file = opt_str(args, "dashboard_token_file")?
+    if let Some(token_file) = opt_str(args, "dashboard_token_file")?
         .map(PathBuf::from)
         .or_else(|| config.dashboard_token_file.clone())
-        .ok_or_else(|| {
-            AuthError::InvalidInput(
-                "dashboard_token_file is required (pass dashboard_token_file or start with --dashboard-token-file / AGENT_AUTH_DASHBOARD_TOKEN_FILE)".into(),
-            )
-        })?;
-    AdminClient::open(url, &token_file)
+    {
+        return AdminClient::open(url, &token_file, config.allow_insecure_http);
+    }
+    if let Some((header_name, header_val)) = &config.trusted_user {
+        return AdminClient::open_trusted_user(
+            url,
+            header_name,
+            header_val,
+            config.allow_insecure_http,
+        );
+    }
+    Err(AuthError::InvalidInput(
+        "dashboard_token_file is required (pass dashboard_token_file or start with --dashboard-token-file / AGENT_AUTH_DASHBOARD_TOKEN_FILE or --trusted-user)".into(),
+    ))
 }
 
 fn resolve_cli_client(config: &McpConfig, args: &Map<String, Value>) -> Result<CliTokenClient> {
     let url = resolve_url(config, args)?;
-    let token_file = opt_str(args, "token_file")?
+    if let Some(token_file) = opt_str(args, "token_file")?
         .map(PathBuf::from)
         .or_else(|| config.token_file.clone())
-        .ok_or_else(|| {
-            AuthError::InvalidInput(
-                "token_file is required (pass token_file or start with --token-file / AGENT_AUTH_TOKEN_FILE)".into(),
-            )
-        })?;
-    CliTokenClient::open(url, &token_file)
+    {
+        return CliTokenClient::open(url, &token_file, config.allow_insecure_http);
+    }
+    if let Some((header_name, header_val)) = &config.trusted_user {
+        return CliTokenClient::open_trusted_user(
+            url,
+            header_name,
+            header_val,
+            config.allow_insecure_http,
+        );
+    }
+    Err(AuthError::InvalidInput(
+        "token_file is required (pass token_file or start with --token-file / AGENT_AUTH_TOKEN_FILE or --trusted-user)".into(),
+    ))
 }
 
 fn finalize_session_snapshot(snapshot: SessionSnapshot) -> Result<Value> {
@@ -920,4 +948,26 @@ async fn handle_fleet_sync(config: &McpConfig, args: &Map<String, Value>) -> Res
     let source = req_str(args, "source")?;
     let targets = req_string_list(args, "targets")?;
     admin.fleet_sync(provider, source, &targets).await
+}
+
+fn handle_read_skill_doc(args: &Map<String, Value>) -> Result<Value> {
+    let path = req_str(args, "path")?;
+    let content = match path {
+        "SKILL.md" => include_str!("../../skills/agent-auth/SKILL.md"),
+        "references/commands.md" => include_str!("../../skills/agent-auth/references/commands.md"),
+        "references/providers.md" => {
+            include_str!("../../skills/agent-auth/references/providers.md")
+        }
+        "references/help.md" => include_str!("../../skills/agent-auth/references/help.md"),
+        _ => {
+            return Err(AuthError::InvalidInput(format!(
+                "unknown skill doc: {path}"
+            )));
+        }
+    };
+    Ok(json!({
+        "schema_version": SCHEMA_VERSION,
+        "path": path,
+        "content": content,
+    }))
 }

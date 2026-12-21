@@ -33,6 +33,8 @@ pub struct McpConfig {
     pub url: Option<String>,
     pub token_file: Option<PathBuf>,
     pub dashboard_token_file: Option<PathBuf>,
+    pub trusted_user: Option<(String, String)>,
+    pub allow_insecure_http: bool,
 }
 
 pub async fn serve_io(

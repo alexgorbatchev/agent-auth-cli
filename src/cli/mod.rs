@@ -207,6 +207,8 @@ async fn execute_inner(
                     url: leaf.get_one::<url::Url>("url").map(|u| u.to_string()),
                     token_file: leaf.get_one::<PathBuf>("token-file").cloned(),
                     dashboard_token_file: leaf.get_one::<PathBuf>("dashboard-token-file").cloned(),
+                    trusted_user: leaf.get_one::<(String, String)>("trusted-user").cloned(),
+                    allow_insecure_http: leaf.get_flag("allow-insecure-http"),
                 };
                 if let Some(&listen) = leaf.get_one::<SocketAddr>("listen") {
                     let auth = AuthMode::from_str(leaf.get_one::<String>("auth").unwrap())
@@ -214,6 +216,10 @@ async fn execute_inner(
                     runtime::validate_auth_mode(auth, &listen)?;
                     let token = match (auth, leaf.get_one::<PathBuf>("mcp-token-file")) {
                         (AuthMode::Token, Some(path)) => Some(runtime::load_or_create_token(path)?),
+                        (AuthMode::Token, None) => std::env::var("AGENT_AUTH_MCP_TOKEN")
+                            .ok()
+                            .map(|s| s.trim().to_owned())
+                            .filter(|s| !s.is_empty()),
                         _ => None,
                     };
                     let mut sigterm = tokio::signal::unix::signal(SignalKind::terminate())?;

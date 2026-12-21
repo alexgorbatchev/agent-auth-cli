@@ -10,6 +10,22 @@ fn parse_public_url(value: &str) -> Result<url::Url, String> {
     Ok(url)
 }
 
+fn parse_trusted_user(value: &str) -> Result<(String, String), String> {
+    let Some((name, val)) = value.split_once('=') else {
+        return Err(format!(
+            "expected HEADER=VALUE for --trusted-user, got {value:?}"
+        ));
+    };
+    let name = name.trim();
+    let val = val.trim();
+    axum::http::HeaderName::from_bytes(name.as_bytes())
+        .map_err(|_| format!("invalid header name {name:?}"))?;
+    if val.is_empty() || axum::http::HeaderValue::from_str(val).is_err() {
+        return Err(format!("invalid header value {val:?}"));
+    }
+    Ok((name.to_owned(), val.to_owned()))
+}
+
 fn parse_header_name(value: &str) -> Result<axum::http::HeaderName, String> {
     axum::http::HeaderName::from_bytes(value.trim().as_bytes())
         .map_err(|_| format!("invalid header name {value:?}"))
@@ -517,6 +533,20 @@ pub fn command(mode: Mode) -> Command {
                                 .env("AGENT_AUTH_DASHBOARD_TOKEN_FILE")
                                 .value_parser(clap::value_parser!(PathBuf))
                                 .help("Default dashboard or hub administrator token file for token and fleet tools"),
+                        )
+                        .arg(
+                            Arg::new("trusted-user")
+                                .long("trusted-user")
+                                .value_name("header=value")
+                                .env("AGENT_AUTH_TRUSTED_USER")
+                                .value_parser(parse_trusted_user)
+                                .help("Trusted proxy user header (HEADER=VALUE) for --auth none hubs on a private network"),
+                        )
+                        .arg(
+                            Arg::new("allow-insecure-http")
+                                .long("allow-insecure-http")
+                                .action(ArgAction::SetTrue)
+                                .help("Allow plain http:// --url for private internal networks (e.g. Docker Compose sidecars)"),
                         )
                         .arg(home_arg())
                         .arg(

@@ -50,10 +50,12 @@ Global flag `--runtime-dir <dir>` (`AGENT_AUTH_RUNTIME_DIR`) applies to all loca
 | :--- | :--- | :--- | :--- |
 | `--listen <addr:port>` | | unset (stdio) | Serve Streamable HTTP MCP on `POST /mcp` and `GET /health` instead of stdio |
 | `--auth <mode>` | | `token` | Access control for `--listen` (`token` or `none`; `none` requires loopback) |
-| `--mcp-token-file <path>` | `AGENT_AUTH_MCP_TOKEN_FILE` | fresh random token per start | Bearer token file for `--listen`, created (`0600`) when missing |
+| `--mcp-token-file <path>` | `AGENT_AUTH_MCP_TOKEN_FILE` (or `AGENT_AUTH_MCP_TOKEN`) | fresh random token per start | Bearer token file for `--listen`, created (`0600`) when missing; falls back to `AGENT_AUTH_MCP_TOKEN` when unset |
 | `--url <url>` | `AGENT_AUTH_URL` | unset | Default dashboard or hub base URL for `token_*`, `remote_*`, and `fleet_*` tools |
 | `--token-file <path>` | `AGENT_AUTH_TOKEN_FILE` | unset | Default scoped CLI bearer token file for `remote_*` tools |
 | `--dashboard-token-file <path>` | `AGENT_AUTH_DASHBOARD_TOKEN_FILE` | unset | Default dashboard/hub administrator token file for `token_*` and `fleet_*` tools |
+| `--trusted-user <header=value>` | `AGENT_AUTH_TRUSTED_USER` | unset | Trusted proxy user header (`HEADER=VALUE`) for `--auth none --trusted-user-header` hubs on a private network |
+| `--allow-insecure-http` | | `false` | Allow plain `http://` `--url` for private internal networks (such as Docker Compose sidecars) |
 | `--home <dir>` | | native home | Default provider home directory override for local provider tools |
 | `--provider-bin <name=path>` | | lookup on `PATH` | Default provider CLI executable override (repeatable) |
 
@@ -143,6 +145,12 @@ Requires hub administrator access (`url` + `dashboard_token_file`).
 | `fleet_codex_status` | read-only | `id` | `url`, `dashboard_token_file` | Polls a Codex fleet approval job's status, challenge, and per-machine delivery results. |
 | `fleet_codex_cancel` | destructive | `id` | `url`, `dashboard_token_file` | Cancels a pending Codex fleet approval job. |
 | `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`amp`, `docker`, `fly`, `gh`, `npm`, `vercel`) or leases rotating short-lived credentials (`aws`, `claude`) from `source` to `targets` in memory over the hub WebSocket. |
+
+### Embedded Skill Documentation
+
+| Tool | Kind | Required Params | Optional Params | Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| `read_skill_doc` | read-only | `path` | — | Reads `SKILL.md` or one of `references/commands.md`, `references/providers.md`, or `references/help.md` embedded in the running `agent-auth` binary (used by Executor `dynamicSkills`). |
 
 ## Security and Redaction Guarantees
 
