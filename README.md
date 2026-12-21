@@ -1,4 +1,4 @@
-`agent-auth` lets agents and developers start a CLI sign-in, hand the approval link to a user and finish later. It returns consistent results across 13 providers and keeps the local browser closed.
+`agent-auth` lets agents and developers start a CLI sign-in, hand the approval link to a user and finish later. It returns consistent results across 14 providers and keeps the local browser closed.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Hosted dashboards require a [per-machine provider list](#web-dashboard).
 
@@ -6,7 +6,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
-- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 13 providers.
+- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 14 providers.
 - **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `twg`, `docker`, `vercel` and `amp`), while also supporting interactive OAuth code or callback-URL submission.
 - **Live status, usage, and cleanup:** Reports provider login status and normalized rate-limit quotas where supported, auto-expires abandoned sessions after their TTL, and terminates child process groups cleanly on completion or cancellation.
 
@@ -117,7 +117,7 @@ The native CLI accepts the code only as a process argument, briefly visible to l
 
 ## Cloud and developer tools
 
-Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. These seven providers support status and sign-in only. Use the native CLI for sign-out.
+Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. The first seven providers support status and sign-in only (use their native CLI for sign-out); AWS also supports sign-out.
 
 | Provider | How to finish | What status checks |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ Choose names from `agent-auth provider list`. Use `["*"]` to enable all register
 
 Each installed, enabled provider has a row with status and actions. Select a signed-in provider’s name to [expand account details](docs/screenshots/dashboard-details-dark.png). Sign-ins use the same workers as the local CLI. The dashboard and hub can see and control CLI-started sessions only for enabled providers.
 
-![Dashboard showing all 13 CLI providers](docs/screenshots/providers-dark.png)
+![Dashboard showing all 14 CLI providers](docs/screenshots/providers-dark.png)
 
 See [all providers on a phone](docs/screenshots/providers-phone.png) and [Vercel and Fly.io sign-in](docs/screenshots/providers-sign-in.png).
 
@@ -182,9 +182,9 @@ The HTTP API is documented in [the skill's command reference](skills/agent-auth/
 
 Upgrade the hub before its machines. Older hubs cannot decode the new `pairing` method in machine announcements.
 
-`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. Compact cards put hosts needing attention above healthy hosts, alphabetized by display name. Healthy hosts show one check beside their name; online hosts show badges only for tools needing attention. Each machine enforces its own selection, including for requests forwarded by the hub. Expand a host for explanations, provider details, and sign-in controls. An unreachable host shows unknown current provider states; its details retain the last reported status.
+`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. The fleet status matrix lists enrolled hosts alphabetically across provider columns, with status cells for signed-in, signed-out, error, active, and offline states. Each machine enforces its own selection, including for requests forwarded by the hub. Select any cell to inspect provider details, explanations, and sign-in or sign-out controls below the matrix. An unreachable host shows offline cells; its inspector retains the last reported status.
 
-![Compact hub showing ten hosts grouped by health](docs/screenshots/hub-dark.png)
+![Fleet status matrix hub showing ten hosts and selected provider inspector](docs/screenshots/hub-dark.png)
 
 ```sh
 # On each machine: create its token and print its line for the hub's machines file
