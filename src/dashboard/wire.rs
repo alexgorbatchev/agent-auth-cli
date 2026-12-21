@@ -27,6 +27,8 @@ pub enum MachineMessage {
     /// First message after connecting: the machine's version and every provider card.
     Hello {
         protocol: u32,
+        #[serde(default)]
+        ssh_enabled: bool,
         version: String,
         #[serde(default)]
         display_name: Option<String>,

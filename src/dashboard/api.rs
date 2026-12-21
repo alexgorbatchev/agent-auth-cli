@@ -59,6 +59,8 @@ pub struct ProviderCard {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DashboardInfo {
+    #[serde(default)]
+    pub ssh_enabled: bool,
     pub version: String,
     pub auth: AuthMode,
     pub started_at: String,
@@ -138,6 +140,8 @@ pub enum MachineState {
 /// One machine on the hub page: its connection state and its last known provider cards.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MachineView {
+    #[serde(default)]
+    pub ssh_enabled: bool,
     pub name: String,
     pub display_name: Option<String>,
     pub state: MachineState,

@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io and AWS. Includes CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io and AWS. Includes SSH agent identity management, CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-20 18:50
+  last_modified: 2026-12-21 08:52
   status: current
 ---
 
@@ -47,6 +47,10 @@ Provider rules:
   environment; never request a user token.
 - `remarkable`: get explicit consent before replacing credentials. Use a fresh code per machine,
   submit it through stdin, and never copy device tokens.
+
+## SSH keys
+
+Use `ssh list` or `remote ssh list` to compare fingerprints. With MCP or Executor, call `remote_ssh_list` without arguments to group the fleet. For each selected machine call `remote_ssh_request` with its name and the full fingerprint, or use `remote ssh request <key> --machine <machine>`. Have the user unlock in **SSH keys** and recheck loaded state on that machine within ten minutes. Never ask for or relay a passphrase through chat or MCP. Unloading affects other applications sharing that agent.
 
 ## Dashboard and hub
 

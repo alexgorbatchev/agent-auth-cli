@@ -174,6 +174,7 @@ async fn session(
     // Subscribe before taking the snapshot so no change falls between the two.
     let mut events = dashboard.subscribe();
     let hello = MachineMessage::Hello {
+        ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
         protocol: LINK_PROTOCOL,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         display_name: link.display_name.clone(),
@@ -262,6 +263,7 @@ async fn session(
                 Ok(card) => Some(MachineMessage::Card { card: Box::new(card) }),
                 // Missed events: send every card again so the hub catches up.
                 Err(RecvError::Lagged(_)) => Some(MachineMessage::Hello {
+                    ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
                     protocol: LINK_PROTOCOL,
                     version: env!("CARGO_PKG_VERSION").to_owned(),
                     display_name: link.display_name.clone(),

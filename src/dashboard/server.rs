@@ -4,7 +4,9 @@
 
 use crate::{
     dashboard::{
-        api::{DashboardInfo, DashboardReport, LoginRequest, ProviderCardList, SubmitRequest},
+        api::{
+            ApiError, DashboardInfo, DashboardReport, LoginRequest, ProviderCardList, SubmitRequest,
+        },
         http::{self, Gate, PageMode},
         link::{self, HubLink},
         runtime::{self, AuthMode, DashboardStateFile, InstanceLock, StateFileGuard},
@@ -157,6 +159,7 @@ impl BoundDashboard {
 fn action_routes() -> Router<AppState> {
     Router::new()
         .route("/api/check", post(check_all))
+        .route("/api/ssh", post(ssh))
         .route("/api/providers/{id}/check", post(check))
         .route("/api/providers/{id}/login", post(login))
         .route("/api/providers/{id}/logout", post(logout))
@@ -169,6 +172,7 @@ fn router(app: AppState) -> Router {
     http::page_routes()
         .route("/api/dashboard", get(dashboard_report))
         .route("/api/cli/dashboard", get(dashboard_report))
+        .route("/api/cli/ssh", post(ssh))
         .route("/api/cli/providers/{id}/login", post(login))
         .route("/api/cli/sessions/{id}/submit", post(submit))
         .route("/api/cli/sessions/{id}/cancel", post(cancel))
@@ -192,6 +196,7 @@ async fn dashboard_report(State(app): State<AppState>) -> Json<DashboardReport> 
     Json(DashboardReport {
         schema_version: SCHEMA_VERSION,
         dashboard: DashboardInfo {
+            ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             auth: dashboard.auth(),
             started_at: dashboard.started_at().to_owned(),
@@ -283,5 +288,20 @@ async fn dismiss(State(app): State<AppState>, Path(id): Path<String>) -> Respons
     match app.dashboard.dismiss(&id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => err.into_response(),
+    }
+}
+
+async fn ssh(State(app): State<AppState>, body: Bytes) -> Response {
+    let Ok(action) = serde_json::from_slice::<crate::ssh::Action>(&body) else {
+        return ApiError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Invalid SSH request",
+        )
+        .into_response();
+    };
+    match crate::ssh::dispatch(action, app.dashboard.provider_home()).await {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => ApiError::from_auth(&err, dirs::home_dir().as_deref()).into_response(),
     }
 }

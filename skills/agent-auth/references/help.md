@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-20 12:45
+last_modified: 2026-12-21 08:52
 status: current
 ---
 
@@ -97,3 +97,17 @@ Use `agent-auth help [COMMAND...]` to query any documented command path. The gen
 - `agent-auth remote upgrade help policy`
 - `agent-auth remote upgrade help status`
 - `agent-auth remote upgrade help help`
+
+- `agent-auth help ssh`
+- `agent-auth help ssh list`
+- `agent-auth help ssh add`
+- `agent-auth help ssh remove`
+- `agent-auth help ssh name`
+- `agent-auth help ssh identity`
+- `agent-auth help remote ssh`
+- `agent-auth help remote ssh list`
+- `agent-auth help remote ssh add`
+- `agent-auth help remote ssh remove`
+- `agent-auth help remote ssh name`
+- `agent-auth help remote ssh trust`
+- `agent-auth help remote ssh request`

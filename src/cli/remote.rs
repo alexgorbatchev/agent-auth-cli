@@ -31,7 +31,8 @@ pub fn command() -> Command {
     };
     let session = || Arg::new("id").required(true).help("Remote session ID");
     Command::new("remote")
-        .about("Use a scoped token for remote sign-ins, Codex access or fleet upgrades")
+        .subcommand(super::ssh::command(true))
+        .about("Use a scoped token for remote sign-ins, SSH keys, Codex access or fleet upgrades")
         .subcommand_required(true)
         .arg(
             Arg::new("url")
@@ -122,9 +123,9 @@ pub fn command() -> Command {
         )
 }
 
-struct Remote {
+pub(super) struct Remote {
     client: Client,
-    base: String,
+    pub(super) base: String,
     key: String,
 }
 fn error(msg: &str) -> AuthError {
@@ -174,7 +175,11 @@ impl Remote {
             key,
         })
     }
-    async fn request<T: DeserializeOwned>(&self, path: &str, body: Option<Value>) -> Result<T> {
+    pub(super) async fn request<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<T> {
         let url = format!("{}{path}", self.base);
         let req = match body {
             Some(data) => self.client.post(url).json(&data),
@@ -216,6 +221,9 @@ pub async fn execute(
     let machine = args.get_one::<String>("machine");
     if let Some(name) = machine {
         machines::validate_name(name).map_err(AuthError::Usage)?;
+    }
+    if action == "ssh" {
+        return super::ssh::execute(leaf, Some((&remote, machine)), format, stdin, out).await;
     }
     if action == "upgrade" {
         let body = match leaf.subcommand() {

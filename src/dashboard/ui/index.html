@@ -23,7 +23,7 @@
   --border: #dde1e7;
   --text: #16191d;
   --muted: #5d6673;
-  --faint: #6b7480;
+  --faint: #626c78;
   --bad-solid: #b4302b;
   --accent: #2357d9;
   --accent-text: #ffffff;
@@ -47,7 +47,7 @@
     --border: #2b3038;
     --text: #e7eaee;
     --muted: #9aa3af;
-    --faint: #848d99;
+    --faint: #909aa8;
     --accent: #6d97ff;
     --accent-text: #0b1020;
     --accent-soft: #1c2740;
@@ -63,6 +63,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; }
+html { scroll-padding-top: 66px; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -214,8 +215,8 @@ select.btn.menu:disabled { opacity: 1; }
 .btn-ext-icon { width: 13px; height: 13px; flex: none; display: block; }
 .panel .actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding-left: 30px; }
 .panel .actions .waiting { margin-right: auto; }
-.countdown { color: var(--faint); font-variant-numeric: tabular-nums; margin-left: 4px; }
-.btn.primary .countdown { color: color-mix(in srgb, var(--accent-text) 72%, transparent); }
+.countdown { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 4px; }
+.btn.primary .countdown { color: var(--accent-text); }
 .panel code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 .code {
   font-family: var(--mono); font-size: 22px; font-weight: 600; letter-spacing: 0.08em;
@@ -226,7 +227,7 @@ select.btn.menu:disabled { opacity: 1; }
 .paste-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .paste input {
   flex: 1 1 220px; min-width: 0; height: 32px; padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, var(--muted)); border-radius: 8px; background: var(--surface);
+  border: 1px solid var(--faint); border-radius: 8px; background: var(--surface);
   font-family: var(--mono); font-size: 13px;
 }
 .paste input[aria-invalid="true"] { border-color: var(--bad); }
@@ -247,7 +248,7 @@ select.btn.menu:disabled { opacity: 1; }
 .gate p { color: var(--muted); margin: 0 0 14px; }
 .gate code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 .gate form { display: flex; gap: 8px; }
-.gate input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.gate input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--faint); border-radius: 8px; background: var(--surface); }
 
 /* Hub page: Fleet Status Matrix on top + full-width inspector / sign-in panel underneath. */
 .hub-shell { display: flex; flex-direction: column; gap: 16px; }
@@ -341,7 +342,7 @@ table.matrix tbody tr:hover td.host-col { background: color-mix(in srgb, var(--a
 table.matrix th.col-hover, table.matrix td.col-hover { background: color-mix(in srgb, var(--accent-soft) 38%, var(--surface)); }
 table.matrix tbody tr:hover td.col-hover { background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface)); }
 table.matrix tbody tr.row-selected td.host-col { background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface)); }
-table.matrix tbody tr.row-offline td.host-col { opacity: 0.85; }
+table.matrix tbody tr.row-offline .host-sub { color: var(--muted); }
 td.host-col {
   position: sticky; left: 0; z-index: 1; background: var(--surface);
   padding: 6px 8px 6px 10px; border-right: 1px solid var(--border);
@@ -446,6 +447,7 @@ td.m-cell.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px
   .title { flex: 1 1 120px; }
   .status { margin-left: auto; }
 }
+input::placeholder { color: var(--muted); opacity: 1; }
 dialog { color: var(--text); background: var(--surface); width: min(450px, 94vw); padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); }
 dialog.upgrades { width: min(560px, 94vw); }
 dialog.upgrades > .stack:not([hidden]) { gap: 6px; }
@@ -477,7 +479,7 @@ dialog p code, .tokens-page p code { padding: 1px 5px; font-size: 11px; border-r
 .tokens-card code { display: block; background: var(--surface-2); padding: 10px 12px; border-radius: 6px; overflow-wrap: anywhere; font-size: 12px; }
 .tokens-card .token-fields { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 12px; }
 .tokens-card label { display: block; font-size: 12px; color: var(--muted); }
-.tokens-card select, .tokens-card input { display: block; width: 100%; height: 36px; padding: 0 8px; margin-top: 5px; font: inherit; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; }
+.tokens-card select, .tokens-card input { display: block; width: 100%; height: 36px; padding: 0 8px; margin-top: 5px; font: inherit; background: var(--surface-2); color: var(--text); border: 1px solid var(--faint); border-radius: 5px; }
 .tokens-card .token { border-top: 1px solid var(--border); padding-top: 12px; }
 .tokens-card .token:first-child { border-top: 0; padding-top: 0; }
 .tokens-card .token-empty { color: var(--faint); }
@@ -495,7 +497,7 @@ dialog .choice { cursor: pointer; min-height: 32px; }
 dialog .choice small { margin-left: auto; overflow-wrap: anywhere; }
 dialog input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: none; }
 dialog .token-fields { display: grid; grid-template-columns: minmax(0,1fr) 108px; gap: 12px; }
-dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; height: 36px; padding: 0 8px; margin-top: 5px; font: inherit; background: var(--surface-2); color: inherit; border: 1px solid var(--border); border-radius: 5px; }
+dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; height: 36px; padding: 0 8px; margin-top: 5px; font: inherit; background: var(--surface-2); color: inherit; border: 1px solid var(--faint); border-radius: 5px; }
 dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 @media (max-width: 560px) {
   header.top .wrap { gap: 6px; }
@@ -507,6 +509,38 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   header.top .wrap:has(#upgrades:not([hidden])) .brand { grid-column: span 2; flex-direction: row; gap: 8px; }
   header.top .wrap:has(#upgrades:not([hidden])) .conn { justify-self: end; font-size: 12px; gap: 6px; }
 }
+
+#ssh-page .stack { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.ssh-card h3 { margin-right:auto; }
+.ssh-summary { margin-top:14px; min-width:0; overflow-wrap:anywhere; }
+.inspector .ssh-summary { border:0; border-top:1px solid var(--border); border-radius:0; margin:0; padding:12px 0 0; }
+.ssh-summary .ssh-host { margin:0; padding:0; border:0; }
+.ssh-summary .ssh-host strong { font-size:13px; }
+.ssh-summary .ssh-host p { font-size:11px; }
+.ssh-summary .row { gap:8px; }
+.ssh-summary h3 { margin-right:auto; }
+.ssh-card .fingerprint { display:inline; }
+dialog.ssh-unlock { width:min(540px,94vw); overflow-wrap:anywhere; }
+dialog.ssh-unlock code { font-size:12px; }
+.matrix-hint { color:var(--muted); text-align:center; font-size:11px; margin:6px; }
+#ssh-page .tokens-head button:last-child { margin-left:auto; margin-right:0; }
+#ssh-page { overflow-wrap:anywhere; grid-template-columns:minmax(0,1fr); }
+#ssh-page summary { cursor:pointer; color:var(--accent); }
+.ssh-host { border-top:1px solid var(--border); margin-top:12px; padding-top:12px; }
+.ssh-host > div { flex:1; min-width:100px; }
+.ssh-ok, .ssh-wait { font-size:12px; color:var(--ok); }
+.ssh-wait { color:var(--warn); }
+@media (max-width:760px) {
+  html { scroll-padding-top: 90px; }
+  .ssh-card .fingerprint { display:block; }
+  header.top .wrap:has(#ssh:not([hidden])) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+  header.top .wrap:has(#ssh:not([hidden])) .brand {grid-column:span 2}
+  header.top .wrap:has(#ssh:not([hidden])) .conn {justify-self:end}
+  header.top .wrap:has(#upgrades:not([hidden])):has(#ssh:not([hidden])) {grid-template-columns:repeat(4,minmax(0,1fr))}
+  header.top .wrap:has(#upgrades:not([hidden])):has(#ssh:not([hidden])) .brand {grid-column:span 3}
+  header.top .btn {padding:0 3px;font-size:11px}
+  .ssh-card {padding:14px}
+}
 </style>
 </head>
 <body>
@@ -514,6 +548,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
   <div class="wrap">
     <div class="brand"><h1>agent-auth</h1><span class="sub" id="sub"></span></div>
     <span class="conn" id="conn" role="status" aria-live="polite"><span class="dot"></span><span id="conn-text">Connecting</span></span>
+    <button class="btn" id="ssh" type="button" hidden>SSH keys</button>
     <button class="btn" id="upgrades" type="button" hidden>Upgrades</button>
     <button class="btn" id="tokens" type="button" hidden>CLI tokens</button>
     <button class="btn" id="check-all" type="button" disabled>Check all</button>
@@ -522,6 +557,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 <main>
   <div class="wrap">
     <div id="root" class="cards" aria-live="polite"><div class="loading"><span class="spin"></span>Loading…</div></div>
+    <section id="ssh-page" class="tokens-page" hidden aria-label="SSH keys"></section>
     <section id="tokens-page" class="tokens-page" hidden aria-label="CLI tokens"></section>
   </div>
 </main>
@@ -732,6 +768,248 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     modal.addEventListener("close", () => clearInterval(timer));
   }
 
+  // SSH material stays on the selected host. Only public pins are stored in the browser.
+  const sshPage = $("ssh-page");
+  const sshPost = (name, body) => api("POST", (HUB ? "/api/machines/" + encodeURIComponent(name) : "/api") + "/ssh", body);
+  const sshButton = (text, onclick, primary = false) => h("button", { type: "button", class: primary ? "btn primary" : "btn", onclick }, text);
+  const sshPin = name => "agent-auth/ssh/" + (HUB ? "hub/" : "local/") + name;
+  const b64 = data => btoa(String.fromCharCode(...new Uint8Array(data)));
+  const un64 = data => Uint8Array.from(atob(data), c => c.charCodeAt(0));
+  const utf8 = text => new TextEncoder().encode(text);
+
+  async function sshSeal(machine, fingerprint, seconds, pin, password) {
+    const { id, recipient, signature } = await sshPost(machine, { action: "challenge", machine, fingerprint, seconds });
+    const info = utf8(["agent-auth/ssh/v1", machine, fingerprint, seconds, id, recipient].join("\n"));
+    const subtle = crypto.subtle;
+    const signer = await subtle.importKey("raw", un64(pin), "Ed25519", false, ["verify"]);
+    if (!await subtle.verify("Ed25519", signer, un64(signature), info)) throw new Error("Machine identity mismatch");
+    const algorithm = { name: "ECDH", namedCurve: "P-256" };
+    const peer = await subtle.importKey("raw", un64(recipient), algorithm, false, []);
+    const pair = await subtle.generateKey(algorithm, false, ["deriveBits"]);
+    const shared = await subtle.deriveBits({ name: "ECDH", public: peer }, pair.privateKey, 256);
+    const base = await subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    new Uint8Array(shared).fill(0);
+    const key = await subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: utf8("agent-auth/ssh/v1"), info },
+      base, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    const ciphertext = await subtle.encrypt({ name: "AES-GCM", iv: new Uint8Array(12), additionalData: info }, key, password);
+    return { id, sender: b64(await subtle.exportKey("raw", pair.publicKey)), ciphertext: b64(ciphertext) };
+  }
+
+  function sshUnlock(rows, title, refresh) {
+    const { modal, content, fail } = dialog("Unlock " + title);
+    modal.className = "ssh-unlock";
+    const fingerprint = rows[0].fingerprint;
+    const secret = h("input", { type: "password", autocomplete: "off", id: "ssh-password" });
+    const lifetime = h("select", {}, ...[[0,"Agent default"],[3600,"1 hour"],[28800,"8 hours"],[86400,"1 day"]]
+      .map(([value,label]) => h("option", { value }, label)));
+    const confirm = sshButton("Unlock", submit, true);
+    const choices = rows.map(r => {
+      const box = h("input", { type: "checkbox", checked: rows.length === 1, onchange: update });
+      const stored = localStorage.getItem(sshPin(r.machine));
+      const pin = h("input", { type: "text", autocomplete: "off", placeholder: "From agent-auth ssh identity", "aria-label": "Pin for " + r.machine });
+      const status = h("small", { role: "status" });
+      const retry = sshButton("Retry only this machine", () => {
+        for (const c of choices) c.box.checked = c.machine === r.machine;
+        update();
+        secret.focus();
+      });
+      retry.hidden = true;
+      const node = h("div", {},
+        h("label", { class: "choice" }, box, r.label === r.machine ? r.machine : r.label + " (" + r.machine + ")", h("small", {}, r.file)),
+        !stored && h("label", {}, h("small", {}, "Public pin"), pin), status, retry);
+      return { box, node, status, pin, stored, retry, machine: r.machine };
+    });
+    function update() {
+      const n = choices.filter(c => c.box.checked).length;
+      confirm.textContent = n ? "Unlock " + n + (n === 1 ? " machine" : " machines") : "Select machines";
+      confirm.disabled = !n;
+    }
+    async function submit() {
+      if (!crypto.subtle) return fail(new Error("Use HTTPS or loopback for SSH unlock."));
+      const selected = choices.filter(c => c.box.checked);
+      if (selected.some(c => !c.stored && !c.pin.value.trim())) return fail(new Error("Enter the public pin from each selected machine."));
+      const password = utf8(secret.value);
+      secret.value = "";
+      if (password.length > 1023 || password.includes(0)) {
+        password.fill(0);
+        return fail(new Error("Enter a passphrase up to 1023 bytes."));
+      }
+      modal.querySelector(".field-error").hidden = true;
+      const seconds = Number(lifetime.value);
+      confirm.disabled = true;
+      choices.forEach(c => { c.box.disabled = c.pin.disabled = c.retry.disabled = true; });
+      secret.disabled = lifetime.disabled = true;
+      try {
+        await Promise.all(selected.map(async c => {
+          const machine = c.machine;
+          c.retry.hidden = true;
+          c.status.style.color = "";
+          c.status.textContent = "Verifying…";
+          try {
+            const pin = c.stored || c.pin.value.trim();
+            const sealed = await sshSeal(machine, fingerprint, seconds, pin, password);
+            if (!modal.open) return;
+            localStorage.setItem(sshPin(machine), pin);
+            c.status.textContent = "Loading…";
+            await sshPost(machine, { action: "add", fingerprint, machine, seconds, sealed });
+            c.status.style.color = "var(--ok)";
+            c.status.textContent = "Loaded";
+            c.box.checked = false;
+            c.done = true;
+          } catch (e) {
+            c.status.textContent = e.message;
+            c.status.style.color = "var(--bad)";
+            c.retry.hidden = choices.length < 2;
+            c.failed = true;
+          }
+        }));
+      } finally {
+        password.fill(0);
+        choices.forEach(c => { c.box.disabled = c.pin.disabled = c.retry.disabled = !!c.done; });
+        secret.disabled = lifetime.disabled = false;
+        update();
+        refresh();
+        if (!choices.some(c => c.failed && !c.done)) modal.close();
+        else secret.focus();
+      }
+    }
+    modal.addEventListener("close", () => { secret.value = ""; });
+    secret.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !confirm.disabled) confirm.click();
+    });
+    content.append(h("code", {}, fingerprint), h("p", {}, "Each selected machine receives the passphrase. Verify new pins directly on the machine with agent-auth ssh identity."),
+      h("div", { class: "targets" }, choices.map(c => c.node)),
+      h("label", {}, "Passphrase", secret), h("label", {}, "Keep loaded for", lifetime), confirm);
+    update();
+  }
+
+  function sshEdit(rows, name, refresh, remove = false) {
+    const { modal, content, fail } = dialog(remove ? "Unload from " + rows[0].machine + "?" : "Name SSH key");
+    const field = h("input", { maxlength: 64, value: name });
+    const save = sshButton(remove ? "Unload" : "Save name", async () => {
+      save.disabled = true;
+      const errors = [];
+      await Promise.all(rows.map(async ({ machine, fingerprint }) => {
+        try { await sshPost(machine, remove ? { action: "remove", fingerprint } : { action: "name", fingerprint, name: field.value }); }
+        catch (e) { errors.push(machine + ": " + e.message); }
+      }));
+      save.disabled = false;
+      refresh();
+      if (errors.length) fail(new Error(errors.join(" · ")));
+      else modal.close();
+    }, true);
+    content.append(h("code", {}, rows[0].fingerprint), remove ? h("p", {}, "The file stays on disk. New SSH connections may need to unlock it again.") :
+      h("label", {}, HUB ? "Name for this fingerprint across the hub" : "Name on this machine", field), save);
+  }
+
+  function sshRow(r, title, label, refresh) {
+    const status = !r.available ? "Unavailable" : r.loaded ? "Loaded" : r.requested ? "Unlock requested" : "Not loaded";
+    return h("div", {class:"row ssh-host"},
+      h("div", {}, h("strong", {title:r.fingerprint}, label), h("p", {}, r.file ? "~/.ssh/" + r.file : "Agent only")),
+      h("span", {class:r.loaded ? "ssh-ok" : "ssh-wait"}, status),
+      r.available && (r.loaded ? sshButton("Unload", () => sshEdit([r], title, refresh, true)) :
+        r.file && sshButton("Unlock", () => sshUnlock([r], title, refresh))));
+  }
+
+  function machineSsh(parent, m, force = false) {
+    const current = $("ssh-summary");
+    if (!m?.ssh_enabled || m.state !== "online") { current?.remove(); return; }
+    if (!force && current?.dataset.target === m.name) return;
+    current?.remove();
+    const card = h("section", {class:"tokens-card ssh-summary", id:"ssh-summary", "aria-label":"SSH identities"});
+    card.dataset.target = m.name;
+    parent.append(card);
+    const refresh = () => { if (card.isConnected) machineSsh(parent, m, true); };
+    const head = h("div", {class:"row"}, h("h3", {}, "SSH keys"), sshButton("Refresh", refresh));
+    card.append(head);
+    sshPost(m.name, {action:"list"}).then(inv => {
+      if (!card.isConnected) return;
+      const loaded = inv.keys.filter(k => k.loaded).length;
+      const status = inv.available ? loaded + "/" + inv.keys.length + " loaded" : "Agent unavailable";
+      head.replaceChildren(h("h3", {}, "SSH keys"), h("p", {}, status),
+        sshButton("Refresh", refresh), ...(HUB ? [sshButton("Manage", () => sshKeys(m.name))] : []));
+      card.append(h("p", {}, inv.socket));
+      for (const key of inv.keys) {
+        const title = key.name || key.file || key.fingerprint;
+        const row = { ...key, machine:m.name, label:hostLabel(m), available:inv.available };
+        card.append(sshRow(row, title, title, refresh));
+      }
+    }).catch(() => card.append(h("p", {}, "Could not read the SSH agent.")));
+  }
+
+  function refreshMachineSsh() {
+    const m = HUB ? state.machines.get(state.selectedMachine) :
+      {name:"local", state:"online", ssh_enabled:state.dashboard?.ssh_enabled};
+    const parent = HUB ? $("inspector-pane") : root;
+    if (parent && !state.gated && !state.selectedProvider) machineSsh(parent, m, true);
+  }
+
+  function closeSsh() {
+    if (sshPage.hidden) return;
+    sshPage.hidden = true;
+    sshPage.replaceChildren();
+    root.hidden = false;
+    $("ssh").removeAttribute("aria-current");
+    refreshMachineSsh();
+  }
+
+  async function sshKeys(filter) {
+    closeTokensPage();
+    root.hidden = true;
+    sshPage.hidden = false;
+    $("ssh").setAttribute("aria-current", "page");
+    const refresh = () => { if (!sshPage.hidden) sshKeys(filter); };
+    const view = h("div", { class: "stack" }, "Reading agents…");
+    const head = h("div", { class: "tokens-head" }, sshButton("← Back", closeSsh), h("h2", {}, "SSH keys"),
+      filter && sshButton("All machines", () => sshKeys()), sshButton("Refresh", refresh));
+    sshPage.replaceChildren(head, view);
+    const hosts = HUB ? [...state.machines.values()].filter(m => !filter || filter === m.name) : [{name:"local",state:"online",ssh_enabled:state.dashboard.ssh_enabled}];
+    const groups = new Map(), notices = [], agents = [];
+    await Promise.all(hosts.map(async m => {
+      if (m.state !== "online") { notices.push(m.name + " offline"); return; }
+      if (!m.ssh_enabled) { notices.push(m.name + " SSH disabled"); return; }
+      try {
+        const inv = await sshPost(m.name, { action: "list" });
+        agents.push([m.name, inv.socket]);
+        if (!inv.available) notices.push(m.name + " agent unavailable");
+        for (const key of inv.keys) {
+          if (!groups.has(key.fingerprint)) groups.set(key.fingerprint, []);
+          groups.get(key.fingerprint).push({ ...key, machine:m.name, label:hostLabel(m), available:inv.available });
+        }
+      } catch { notices.push(m.name + " SSH unavailable"); }
+    }));
+    if (!view.isConnected) return;
+    view.replaceChildren(h("p", { class:"tokens-intro" }, (filter ? filter + " · " : "") + groups.size + (groups.size === 1 ? " key across " : " keys across ") + agents.length + (agents.length === 1 ? " machine" : " machines")));
+    if (!agents.length) view.append(h("p", {}, "Set AGENT_AUTH_SSH_SOCKET to the local agent socket on each machine and restart its dashboard."));
+    else if (!groups.size) view.append(h("p", {}, "No public key pairs or loaded identities found."));
+    const needsUnlock = rows => rows.some(r => r.available && !r.loaded);
+    const entries = [...groups.entries()].sort(([a,x],[b,y]) => Number(needsUnlock(y)) - Number(needsUnlock(x)) || a.localeCompare(b));
+    for (const [fp, rows] of entries) {
+      rows.sort((a,b) => sortAlpha(a.label,b.label));
+      const name = rows.find(r => r.name)?.name || rows.find(r => r.file)?.file || rows[0].algorithm;
+      const ready = rows.filter(r => r.loaded).length;
+      const eligible = rows.filter(r => r.available && r.file && !r.loaded);
+      const card = h("article", {class:"tokens-card ssh-card"});
+      const details = h("details", {open: !!eligible.length || !!filter || !HUB});
+      details.append(h("summary", {}, ready + "/" + rows.length + " loaded"));
+      for (const r of rows) {
+        details.append(sshRow(r, name, r.label, refresh));
+      }
+      card.append(h("div", {class:"row"}, h("h3", {}, name), sshButton("Rename", () => sshEdit(rows,name,refresh)),
+        eligible.length > 1 && sshButton("Unlock " + eligible.length, () => sshUnlock(eligible,name,refresh), true)),
+        h("p", {}, rows[0].algorithm, " ", h("span", {class:"fingerprint"}, fp.slice(0, 25), h("wbr"), fp.slice(25))), details);
+      view.append(card);
+    }
+    if (notices.length) view.append(h("p", {class:"tokens-intro"}, notices.sort().join(" · ")));
+    const sockets = h("details", {class:"tokens-card"}, h("summary", {}, "Agent sockets and trust"));
+    for (const [machine,socket] of agents.sort()) {
+      const pin = localStorage.getItem(sshPin(machine));
+      sockets.append(h("div", {class:"row ssh-host"}, h("div", {}, machine, h("p", {}, socket), pin && h("p", {}, pin)),
+        pin && sshButton("Forget pin", () => { localStorage.removeItem(sshPin(machine)); refresh(); })));
+    }
+    if (agents.length) view.append(sockets);
+  }
+
   function closeTokensPage() {
     const page = $("tokens-page");
     if (!page || page.hidden) return;
@@ -813,7 +1091,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
         exampleCode);
       const describe = () => {
         note.textContent = access.value === "control"
-          ? "Read status and start, complete or cancel sign-ins on " + (HUB ? "all enrolled machines." : "this machine.")
+          ? "Read status, manage sign-ins and manage SSH keys where enabled on " + (HUB ? "all enrolled machines." : "this machine.")
           : access.value === "upgrades" ? "View versions, request upgrades and set machine policies. No sign-in access."
           : "Anyone with this token can use the selected Codex account. Revocation stops renewal. Current access lasts until expiry.";
         exampleCode.textContent = tokenCommand(access.value);
@@ -1162,6 +1440,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     closeStream();
     setConn("off", "Locked");
     $("check-all").hidden = true;
+    closeSsh(); $("ssh").hidden = true;
     $("upgrades").hidden = true;
     $("tokens").hidden = true;
     $("conn").hidden = true;
@@ -1285,6 +1564,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 
   function showControls() {
     $("check-all").hidden = false;
+    $("ssh").hidden = false;
     $("upgrades").hidden = !HUB;
     $("tokens").hidden = false;
     $("conn").hidden = false;
@@ -1308,6 +1588,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     root.replaceChildren();
     for (const card of sorted) putCard(card);
     syncEmptyState(null);
+    refreshMachineSsh();
     showScope(data.dashboard.version, "this machine");
     showControls();
     document.title = "agent-auth dashboard";
@@ -2073,10 +2354,18 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 
     const matrixCard = h("div", { class: "matrix-card" },
       matrixTable
-        ? h("div", { class: "matrix-scroll" }, matrixTable)
+        ? h("div", { class: "matrix-scroll", tabindex: 0, "aria-label":"Machine providers" }, matrixTable)
         : h("p", { class: "machine-note", text: "No machines enrolled yet." }));
 
     matrixPane.replaceChildren(bar, matrixCard);
+    const scroller = matrixCard.querySelector(".matrix-scroll");
+    if (scroller) {
+      const hint = h("p", {class:"matrix-hint"}, "↔ Scroll for more providers");
+      matrixCard.prepend(hint);
+      const updateHint = () => { hint.hidden = scroller.scrollWidth <= scroller.clientWidth; };
+      updateHint();
+      new ResizeObserver(updateHint).observe(scroller);
+    }
 
     // 3. Inspector / sign-in panel below the matrix (preserve focus if active inside #inspector-card-slot)
     renderInspector(inspectorPane, attentionCells, machines);
@@ -2180,6 +2469,7 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
       inspectorPane.replaceChildren(hostBar, slot);
     }
 
+    machineSsh(inspectorPane, state.selectedProvider ? null : selMachine);
     if (state.selectedProvider) {
       hostBar.hidden = true;
       renderProviderInspector(slot, state.selectedProvider, machines);
@@ -2344,6 +2634,8 @@ dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
     openStream();
   }
 
+  $("ssh").addEventListener("click", () => sshPage.hidden ? sshKeys() : closeSsh());
+  for (const id of ["upgrades","tokens","check-all"]) $(id).addEventListener("click",closeSsh);
   $("upgrades").addEventListener("click", () => { closeTokensPage(); upgrades(); });
   $("tokens").addEventListener("click", tokens);
   $("check-all").addEventListener("click", () => { closeTokensPage(); actions.checkAll(); });

@@ -161,6 +161,10 @@ impl Dashboard {
         self.shutdown.subscribe()
     }
 
+    pub(super) fn provider_home(&self) -> Option<&Path> {
+        self.settings.provider_home.as_deref()
+    }
+
     fn home(&self) -> Option<&Path> {
         self.settings.fold_home.as_deref()
     }

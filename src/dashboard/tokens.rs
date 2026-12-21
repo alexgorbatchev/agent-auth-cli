@@ -121,7 +121,7 @@ impl Tokens {
             .all(|part| store::validate_session_id(part).is_ok())
             && matches!(
                 action,
-                ["dashboard" | "hub"]
+                ["dashboard" | "hub" | "ssh"]
                     | ["providers", _, "login"]
                     | ["sessions", _, "submit" | "cancel"]
             )

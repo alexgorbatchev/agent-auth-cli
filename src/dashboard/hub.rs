@@ -83,6 +83,7 @@ struct Conn {
 }
 
 struct Slot {
+    ssh_enabled: bool,
     state: MachineState,
     since: Option<String>,
     version: Option<String>,
@@ -132,6 +133,7 @@ impl Hub {
                 (
                     m.name.clone(),
                     Slot {
+                        ssh_enabled: false,
                         state: MachineState::Waiting,
                         since: None,
                         version: None,
@@ -157,6 +159,7 @@ impl Hub {
 
     fn view_of(name: &str, slot: &Slot) -> MachineView {
         MachineView {
+            ssh_enabled: slot.ssh_enabled,
             name: name.to_owned(),
             state: slot.state,
             since: slot.since.clone(),
@@ -190,6 +193,7 @@ impl Hub {
         &self,
         name: &str,
         version: String,
+        ssh_enabled: bool,
         display_name: Option<String>,
         providers: Vec<ProviderCard>,
         tx: mpsc::Sender<HubMessage>,
@@ -197,6 +201,7 @@ impl Hub {
         let generation = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.update(name, |slot| {
             slot.state = MachineState::Online;
+            slot.ssh_enabled = ssh_enabled;
             slot.since = Some(now_rfc3339());
             slot.version = Some(version);
             slot.display_name =
@@ -236,6 +241,7 @@ impl Hub {
         match msg {
             MachineMessage::Hello {
                 version,
+                ssh_enabled,
                 display_name,
                 providers,
                 ..
@@ -243,6 +249,7 @@ impl Hub {
                 self.update(name, |slot| {
                     if is_current(slot) {
                         slot.version = Some(version);
+                        slot.ssh_enabled = ssh_enabled;
                         slot.display_name =
                             display_name.and_then(|n| super::machines::parse_display_name(&n).ok());
                         slot.providers = sanitize(providers);
@@ -356,6 +363,7 @@ fn sanitize(providers: Vec<ProviderCard>) -> Vec<ProviderCard> {
 
 #[derive(Clone)]
 struct HubState {
+    ssh_labels: crate::ssh::Labels,
     upgrades: Arc<upgrades::Upgrades>,
     fleet: Arc<fleet::Fleet>,
     sync: Arc<sync::SyncBroker>,
@@ -444,12 +452,14 @@ impl BoundHub {
         gate.tokens = Arc::new(super::tokens::Tokens::open(dir.join("cli-tokens.json"))?);
         let upgrades = Arc::new(upgrades::Upgrades::open(dir.join("upgrades.json"))?);
         let sync = Arc::new(sync::SyncBroker::new(dir.join("leases")));
+        let ssh_labels = crate::ssh::Labels(dir.join("ssh-labels"));
         let fleet = Arc::new(fleet::Fleet::new(dir, opts.codex_bin));
         Ok(Self {
             _lock,
             browser,
             connector,
             state: HubState {
+                ssh_labels,
                 upgrades,
                 fleet,
                 sync,
@@ -613,10 +623,42 @@ async fn machine_request(
         Err(err) => return err.into_response(),
     };
     let path = format!("/api/{rest}");
+    let ssh = if rest == "ssh" {
+        let Ok(action) = serde_json::from_value::<crate::ssh::Action>(body.clone()) else {
+            return ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_input",
+                "Invalid SSH request",
+            )
+            .into_response();
+        };
+        if let crate::ssh::Action::Challenge { machine, .. }
+        | crate::ssh::Action::Add { machine, .. } = &action
+            && machine != &name
+        {
+            return ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_input",
+                "SSH target mismatch",
+            )
+            .into_response();
+        }
+        Some(action)
+    } else {
+        None
+    };
     log_action(&state, &headers, &name, &path);
     match state.hub.forward(&name, &path, body).await {
         Ok((status, body)) => {
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            if status.is_success()
+                && let Some(action) = ssh
+            {
+                return match state.ssh_labels.hub_reply(action, body) {
+                    Ok(reply) => Json(reply).into_response(),
+                    Err(e) => ApiError::from_auth(&e, dirs::home_dir().as_deref()).into_response(),
+                };
+            }
             if body.is_null() {
                 status.into_response()
             } else {
@@ -673,6 +715,7 @@ async fn machine_session(hub: Arc<Hub>, name: String, socket: WebSocket) {
     };
     let Some(MachineMessage::Hello {
         protocol,
+        ssh_enabled,
         version,
         display_name,
         providers,
@@ -694,7 +737,7 @@ async fn machine_session(hub: Arc<Hub>, name: String, socket: WebSocket) {
 
     let (tx, mut outgoing) = mpsc::channel::<HubMessage>(64);
     eprintln!("[hub] {name} connected (agent-auth {version})");
-    let generation = hub.attach(&name, version, display_name, providers, tx);
+    let generation = hub.attach(&name, version, ssh_enabled, display_name, providers, tx);
     let welcome = HubMessage::Welcome { name: name.clone() };
     let mut shutdown = hub.shutdown.subscribe();
     let mut next = Some(welcome);

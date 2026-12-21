@@ -440,6 +440,58 @@ impl CliTokenClient {
         serde_json::from_value(value).map_err(invalid_dashboard_response)
     }
 
+    pub async fn ssh(&self, machine: Option<&str>, body: Value) -> Result<Value> {
+        if machine.is_none()
+            && body["action"] == "list"
+            && let Ok(report) = self.request::<HubReport>("/hub", None).await
+        {
+            use futures_util::{StreamExt, stream};
+            let mut agents = serde_json::Map::new();
+            let mut disabled = Vec::new();
+            let mut errors = serde_json::Map::new();
+            let mut groups = crate::ssh::Groups::new();
+            let mut replies = stream::iter(report.machines)
+                .map(|m| async move {
+                    let prefix = machine_prefix(Some(&m.name))?;
+                    let inventory = if m.state != MachineState::Online {
+                        Err("Offline")
+                    } else if !m.ssh_enabled {
+                        Err("Disabled")
+                    } else {
+                        self.request::<crate::ssh::Inventory>(
+                            &format!("{prefix}/ssh"),
+                            Some(json!({"action":"list"})),
+                        )
+                        .await
+                        .map_err(|_| "SSH unavailable")
+                    };
+                    Ok::<_, AuthError>((m.name, inventory))
+                })
+                .buffered(8);
+            while let Some(reply) = replies.next().await {
+                let (machine, inventory) = reply?;
+                match inventory {
+                    Ok(inv) => {
+                        inv.group(&machine, &mut groups);
+                        agents.insert(
+                            machine,
+                            json!({"available":inv.available,"socket":inv.socket}),
+                        );
+                    }
+                    Err("Disabled") => disabled.push(machine),
+                    Err(msg) => {
+                        errors.insert(machine, json!(msg));
+                    }
+                }
+            }
+            return Ok(
+                json!({"schema_version":SCHEMA_VERSION,"agents":agents,"disabled":disabled,"groups":groups,"errors":errors}),
+            );
+        }
+        self.request_value(&format!("{}/ssh", machine_prefix(machine)?), Some(body))
+            .await
+    }
+
     pub async fn status(&self, provider: Option<&str>, machine: Option<&str>) -> Result<Value> {
         if let Some(name) = machine {
             machines::validate_name(name).map_err(AuthError::InvalidInput)?;

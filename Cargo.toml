@@ -1,6 +1,6 @@
 [package]
 name = "agent-auth-cli"
-version = "2.7.0"
+version = "2.8.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -33,6 +33,11 @@ url = "2"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 base64 = "0.22"
+ring = "0.17"
+rustix = { version = "1", features = ["process"] }
+zeroize = "1"
+console = "0.16"
+ssh-key = { version = "=0.7.0-rc.12", default-features = false, features = ["std", "ecdsa"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 tempfile = "3"
 

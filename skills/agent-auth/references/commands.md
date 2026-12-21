@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-20 18:50
+last_modified: 2026-12-21 08:52
 status: current
 ---
 
@@ -214,3 +214,13 @@ MCP tools exposed by `agent-auth mcp serve`:
 - `AGENT_AUTH_TRUSTED_USER`: trusted proxy user header (`HEADER=VALUE`) for `agent-auth mcp serve` against `--auth none --trusted-user-header` hubs.
 
 Display names are optional in hello messages; invalid remote labels are ignored.
+
+## SSH identities
+
+- `agent-auth ssh` manages local identities. `agent-auth ssh list` groups by SHA256. `agent-auth ssh identity` prints the public machine pin and creates the private signing identity on first use.
+- `agent-auth ssh add <key>` loads a name or unique fingerprint prefix. `--lifetime` (string) takes seconds or a duration such as 30m, 8h or 1d (default 0, agent policy). `--passphrase-stdin` (bool) reads one line up to 1023 bytes (default false, hidden terminal prompt).
+- `agent-auth ssh name <key> <name>` persists a label. `agent-auth ssh remove <key>` unloads only that identity.
+- `agent-auth remote ssh` uses the configured remote URL and control token. `agent-auth remote ssh trust <target> <pin>` saves a verified public pin for the hub URL and enrolled machine. Use target local for a standalone dashboard. A changed pin requires independent verification and `--replace` (bool, default false).
+- `agent-auth remote ssh list` queries the fleet. `agent-auth remote ssh name <key> <name>` saves a hub label and names the selected reachable copies. The hub applies the label to matching keys after reconnect. `agent-auth remote ssh add <key>` accepts the local lifetime and input options. `agent-auth remote ssh remove <key>` unloads the selected identity. Repeat `--machine <name>`, select `--all-machines` (bool, default false) or use `--standalone` (bool, default false). `agent-auth remote ssh request <key>` marks it awaiting_user for 10 minutes on selected dashboards. Add, request and remove require explicit targets.
+- The local CLI defaults to SSH_AUTH_SOCK outside SSH sessions. Set AGENT_AUTH_SSH_SOCKET to an absolute local socket for service access. Agent output uses ssh:JSON. JSON reports include schema_version, agents, disabled, groups, results and errors. Partial failure exits 1.
+- POST /api/ssh or /api/machines/{name}/ssh with action list, request, name, remove, challenge or add. CLI tokens use /api/cli/ssh or /api/cli/machines/{name}/ssh. Actions other than list require an exact fingerprint. Use the browser or CLI for signed, one-use encrypted unlocks.

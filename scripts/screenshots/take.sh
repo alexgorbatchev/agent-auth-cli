@@ -4,10 +4,11 @@
 # Runs `agent-auth dashboard serve` (and `dashboard hub`) against the offline stand-in providers in
 # this directory, in isolated temporary homes and runtime directories, and captures pages with
 # agent-browser.
-# Requires: cargo, python3, curl, agent-browser.
+# Requires: cargo, python3, curl, agent-browser, ssh-agent, ssh-keygen, ssh-add.
 #
 # Usage: scripts/screenshots/take.sh [output-dir]   (default: docs/screenshots)
 set -euo pipefail
+unset SSH_AUTH_SOCK SSH_CONNECTION SSH_CLIENT AGENT_AUTH_SSH_SOCKET
 export GH_HOST=github.com
 unset TWG_PROFILE TWG_TOKEN TWG_OAUTH_ACCESS_TOKEN TWG_AGENT_DEFAULTS
 unset GOOGLE_WORKSPACE_CLI_TOKEN GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE CLOUDSDK_AUTH_ACCESS_TOKEN CLOUDSDK_AUTH_ACCESS_TOKEN_FILE CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE
@@ -20,12 +21,12 @@ out="${1:-$repo/docs/screenshots}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
-for tool in cargo python3 curl agent-browser; do
+for tool in cargo python3 curl agent-browser ssh-agent ssh-keygen ssh-add; do
   command -v "$tool" >/dev/null || { echo "missing required tool: $tool" >&2; exit 1; }
 done
 
 cargo build --locked --quiet --manifest-path "$repo/Cargo.toml" --bin agent-auth
-bin="$repo/target/debug/agent-auth"
+bin="${CARGO_TARGET_DIR:-$repo/target}/debug/agent-auth"
 
 # A short path keeps the runtime directory's and Chromium's Unix socket paths under the platform limit.
 work="$(mktemp -d /tmp/agent-auth-shots-XXXXXX)"
@@ -38,6 +39,7 @@ fi
 session="$(agent-browser session id --scope worktree --prefix screenshots)"
 # "pid runtime-dir" per running server; the runtime directory is empty for the hub.
 servers=()
+agents=()
 
 stop_one() {
   local pid="$1" rt="$2"
@@ -60,6 +62,10 @@ stop_servers() {
 cleanup() {
   agent-browser --session "$session" close >/dev/null 2>&1 || true
   stop_servers
+  for pid in ${agents[@]+"${agents[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -97,7 +103,32 @@ start_machine() {
   fi
   local port
   port="$(free_port)"
-  AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --config "$dir/config.toml" --listen "127.0.0.1:$port" --home "$dir/home" \
+  local socket="" file="work"
+  if [ -f "$work/shared.pub" ]; then
+    socket="$dir/home/agent.sock"
+    ssh-agent -D -a "$socket" >/dev/null &
+    agents+=("$!")
+    for _ in {1..80}; do [ ! -S "$socket" ] || break; sleep 0.05; done
+    [ -S "$socket" ]
+    mkdir -m 700 "$dir/home/.ssh"
+    case "$name" in
+      workstation|build-server|dev-sandbox)
+        if [ "$name" = dev-sandbox ]; then file="id_ed25519"; fi
+        cp "$work/shared" "$dir/home/.ssh/$file"
+        cp "$work/shared.pub" "$dir/home/.ssh/$file.pub"
+        HOME="$dir/home" AGENT_AUTH_SSH_SOCKET="$socket" "$bin" ssh name "$shared_fp" "Engineering" >/dev/null
+        HOME="$dir/home" AGENT_AUTH_SSH_SOCKET="$socket" "$bin" --json ssh identity | python3 -Ic 'import sys,json;print(json.load(sys.stdin)["pin"])' >"$dir/pin"
+        if [ "$name" = workstation ]; then
+          echo fixture | HOME="$dir/home" AGENT_AUTH_SSH_SOCKET="$socket" "$bin" ssh add Engineering --passphrase-stdin >/dev/null
+        fi
+        ;;
+      mac-mini)
+        ssh-keygen -q -t ed25519 -N '' -C demo -f "$dir/home/.ssh/personal"
+        SSH_AUTH_SOCK="$socket" ssh-add "$dir/home/.ssh/personal" 2>/dev/null
+        ;;
+    esac
+  fi
+  HOME="$dir/home" AGENT_AUTH_SSH_SOCKET="$socket" AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --config "$dir/config.toml" --listen "127.0.0.1:$port" --home "$dir/home" \
     --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
     --provider-bin "remarkable=$here/fake-remarkable" \
     --provider-bin "gh=$here/fake-gh" \
@@ -244,6 +275,8 @@ shot sign-in-dark
 stop_servers
 
 # Ten hosts: one with signed-out providers, one offline, and eight healthy.
+ssh-keygen -q -t ed25519 -N fixture -C demo -f "$work/shared"
+shared_fp="$(ssh-keygen -lf "$work/shared.pub" | cut -d' ' -f2)"
 start_hub workstation build-server laptop dev-sandbox home-server mac-mini preview-runner qa-runner work-laptop gpu-worker
 start_machine workstation all_signed_in --display-name "Desktop" --hub "$connect_url" --hub-token-file "$work/workstation.token"
 start_machine build-server codex_only --display-name "Build runner" --hub "$connect_url" --hub-token-file "$work/build-server.token"
@@ -259,6 +292,34 @@ stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn 'document.querySelector("#machine-laptop")?.textContent.includes("Offline")'
 ab wait 300
 shot hub-dark
+ab click '#ssh'
+ab wait --fn 'document.querySelectorAll("#ssh-page .ssh-host strong").length === 4'
+shot_viewport ssh-dark
+ab set viewport 390 844
+ab eval 'if (document.documentElement.scrollWidth > innerWidth) throw new Error("SSH page horizontal overflow")'
+shot_viewport ssh-phone
+ab set viewport 1280 820
+ab click '.ssh-card .primary'
+ab eval 'document.querySelectorAll("dialog input[type=checkbox]").forEach(box=>box.click())'
+shot_viewport ssh-unlock
+for name in build-server dev-sandbox; do
+  ab fill "dialog input[aria-label='Pin for $name']" "$(cat "$work/$name/pin")"
+done
+ab fill '#ssh-password' 'incorrect'
+ab click 'dialog .primary'
+ab wait --fn 'document.querySelectorAll("dialog .targets small[role=status]").length === 2 && [...document.querySelectorAll("dialog .targets small[role=status]")].every(s=>s.textContent.includes("failed"))'
+ab eval 'document.querySelector("dialog .targets button").click(); if (document.querySelectorAll("dialog input:checked").length !== 1) throw new Error("Retry selects wrong machines")'
+ab fill '#ssh-password' 'fixture'
+ab click 'dialog .primary'
+ab wait --fn 'document.querySelectorAll("dialog input[type=checkbox]:disabled").length === 1'
+ab eval 'document.querySelector("dialog .targets button:not([hidden])").click()'
+ab fill '#ssh-password' 'fixture'
+ab press Enter
+ab wait --fn '!document.querySelector("dialog") && document.querySelector("#ssh-page").textContent.includes("3/3 loaded")'
+for name in build-server dev-sandbox; do
+  SSH_AUTH_SOCK="$work/$name/home/agent.sock" ssh-add -l | grep -Fq "$shared_fp"
+done
+ab click '#ssh'
 ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"9.9.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
 ab click '#upgrades'
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Latest release")'
@@ -268,12 +329,14 @@ ab wait --fn '[...document.querySelectorAll("dialog button")].some(b=>b.textCont
 ab click 'dialog .primary'
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
 ab press Escape
+ab eval 'document.querySelector("#cell-build-server--codex").scrollIntoView({block:"center",inline:"nearest"})'
 ab click '#cell-build-server--codex'
-ab wait --fn '!!document.querySelector("#card-build-server--codex")'
+ab wait --fn '!!document.querySelector("#card-build-server--codex") && document.querySelector("#ssh-summary")?.textContent.includes("1/1 loaded")'
 shot hub-details-dark
 ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length !== 8 || document.querySelectorAll("#fleet-matrix tbody tr.needs-attention").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop .host-dot.ok")) throw new Error("offline host shows green state");'
 open_page "$hub_url" light 390 844 'document.querySelector("#machine-laptop")?.textContent.includes("Offline") && !document.querySelector(".badge.busy")'
 shot hub-phone
+ab eval 'const scroll = document.querySelector(".matrix-scroll"); if (document.querySelector(".matrix-hint").hidden) throw new Error("Missing scroll cue"); scroll.scrollLeft = scroll.scrollWidth; if (!scroll.scrollLeft) throw new Error("Expected horizontal scrolling"); scroll.scrollLeft = 0;'
 ab click "#upgrades"
 ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
 ab screenshot "$out/upgrades-phone.png"
@@ -293,6 +356,7 @@ ab wait --fn 'document.querySelector("#machine-workstation.needs-attention") && 
 ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length !== 7) throw new Error("healthy count not updated"); if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
 
 # Select two different targets, including individual and fleet-wide opt-out.
+ab eval 'document.querySelector("#cell-build-server--codex").scrollIntoView({block:"center",inline:"nearest"})'
 ab click '#cell-build-server--codex'
 ab click '#card-build-server--codex button[data-focus="logout"]'
 ab click '#card-build-server--codex .danger.solid'

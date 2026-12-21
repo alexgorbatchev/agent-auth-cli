@@ -286,6 +286,7 @@ pub fn command(mode: Mode) -> Command {
             super::token::command(),
         )
         .subcommand(
+            super::ssh::command(false)).subcommand(
             super::remote::command(),
         )
         .subcommand(

@@ -37,6 +37,45 @@ pub fn definitions() -> Vec<ToolDefinition> {
 
     vec![
         ToolDefinition {
+            name: "remote_ssh_name",
+            description: "Save a friendly label on the machine and on its hub for every matching fingerprint.",
+            input_schema: schema(
+                json!({"fingerprint":{"type":"string"},"name":{"type":"string"},"machine":{"type":"string"}}),
+                &["fingerprint", "name"],
+            ),
+            annotations: act_idem.clone(),
+        },
+        ToolDefinition {
+            name: "remote_ssh_remove",
+            description: "Unload one fingerprint from the selected agent without deleting the key file.",
+            input_schema: schema(
+                json!({"fingerprint":{"type":"string"},"machine":{"type":"string"}}),
+                &["fingerprint"],
+            ),
+            annotations: dest.clone(),
+        },
+        ToolDefinition {
+            name: "remote_ssh_request",
+            description: "Request a human unlock in SSH keys for ten minutes. Never supply passphrases.",
+            input_schema: schema(
+                json!({"fingerprint":{"type":"string"},"machine":{"type":"string"}}),
+                &["fingerprint"],
+            ),
+            annotations: act.clone(),
+        },
+        ToolDefinition {
+            name: "remote_ssh_list",
+            description: "List public SSH identities on one machine or group the whole fleet by fingerprint when machine is omitted.",
+            input_schema: schema(json!({"machine":{"type":"string"}}), &[]),
+            annotations: ro.clone(),
+        },
+        ToolDefinition {
+            name: "ssh_list",
+            description: "Inspect the explicitly configured local SSH agent.",
+            input_schema: schema(json!({}), &[]),
+            annotations: ro.clone(),
+        },
+        ToolDefinition {
             name: "provider_list",
             description: "List all supported authentication providers, aliases, binaries, PATH availability, default/supported methods, and usage/logout capabilities.",
             input_schema: schema(json!({}), &[]),
@@ -398,6 +437,11 @@ pub enum DispatchOutcome {
 
 pub async fn dispatch(config: &McpConfig, name: &str, args: Map<String, Value>) -> DispatchOutcome {
     let outcome = match name {
+        "ssh_list" => handle_ssh(config, &args, "ssh_list").await,
+        "remote_ssh_list" => handle_ssh(config, &args, "remote_ssh_list").await,
+        "remote_ssh_request" => handle_ssh(config, &args, "remote_ssh_request").await,
+        "remote_ssh_remove" => handle_ssh(config, &args, "remote_ssh_remove").await,
+        "remote_ssh_name" => handle_ssh(config, &args, "remote_ssh_name").await,
         "provider_list" => handle_provider_list(config).await,
         "provider_status" => handle_provider_status(config, &args).await,
         "provider_usage" => handle_provider_usage(config, &args).await,
@@ -970,4 +1014,29 @@ fn handle_read_skill_doc(args: &Map<String, Value>) -> Result<Value> {
         "path": path,
         "content": content,
     }))
+}
+
+async fn handle_ssh(config: &McpConfig, args: &Map<String, Value>, tool: &str) -> Result<Value> {
+    let allowed = definitions()
+        .into_iter()
+        .find(|d| d.name == tool)
+        .unwrap()
+        .input_schema;
+    if args.keys().any(|k| allowed["properties"].get(k).is_none()) {
+        return Err(crate::ssh::invalid("Unexpected SSH argument"));
+    }
+    if tool == "ssh_list" {
+        return crate::ssh::dispatch(crate::ssh::Action::List {}, None).await;
+    }
+    let machine = opt_str(args, "machine")?;
+    let mut body = json!({"action":tool.trim_start_matches("remote_ssh_")});
+    if tool != "remote_ssh_list" {
+        body["fingerprint"] = json!(req_str(args, "fingerprint")?);
+    }
+    if tool == "remote_ssh_name" {
+        body["name"] = json!(req_str(args, "name")?);
+    }
+    resolve_cli_client(config, &Map::new())?
+        .ssh(machine, body)
+        .await
 }

@@ -1,6 +1,7 @@
 pub mod command;
 mod remote;
 pub mod render;
+mod ssh;
 mod token;
 
 pub use command::{command, help_options};
@@ -63,6 +64,9 @@ impl Environment {
 }
 
 pub async fn run_from_env() -> i32 {
+    if let Some(code) = crate::ssh::askpass() {
+        return code;
+    }
     let args: Vec<OsString> = std::env::args_os().collect();
     let wants_json = args.iter().any(|a| a == "--json");
     let environment = match Environment::read() {
@@ -161,6 +165,7 @@ async fn execute_inner(
         Some(("token", args)) => token::execute(args, environment, format, stdin, output)
             .await
             .map(|_| 0),
+        Some(("ssh", args)) => ssh::execute(args, None, format, stdin, output).await,
         Some(("remote", args)) => remote::execute(args, environment, format, stdin, output).await,
         Some(("__noop-opener", sub)) => {
             let extra: Vec<OsString> = sub

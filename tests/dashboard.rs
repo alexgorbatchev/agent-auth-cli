@@ -2581,6 +2581,7 @@ function makeDom(mode) {
       }
     }
     focus() {}
+    prepend(node) { this.insertBefore(node, this.childNodes[0]); }
     append(...nodes) {
       for (const n of nodes) {
         const node = n instanceof Node ? n : new TextNode(n);
@@ -2653,6 +2654,8 @@ function makeDom(mode) {
   const connText = new Element("span"); connText.id = "conn-text";
   const tokens = new Element("button"); tokens.id = "tokens"; body.append(tokens);
   const upgrades = new Element("button"); upgrades.id = "upgrades"; body.append(upgrades);
+  const ssh = new Element("button"); ssh.id = "ssh"; body.append(ssh);
+  const sshPage = new Element("section"); sshPage.id = "ssh-page"; sshPage.hidden = true; body.append(sshPage);
   const checkAll = new Element("button"); checkAll.id = "check-all";
   const root = new Element("div"); root.id = "root";
   const tokensPage = new Element("section"); tokensPage.id = "tokens-page"; tokensPage.hidden = true;
@@ -2689,6 +2692,7 @@ async function runPage(html, mode, payload) {
     location: { hash: "", pathname: "/", search: "" },
     history: { replaceState() {} },
     EventSource: FakeEventSource,
+    ResizeObserver: class { observe() {} },
     navigator: { clipboard: { writeText: async () => {} } },
     setInterval: () => 0,
     setTimeout: () => 0,
@@ -2889,6 +2893,7 @@ const timeoutErr = {
   hubDoc.getElementById("machine-mixed-host").querySelector(".host-pick").click();
   assert.ok(hubDoc.getElementById("inspector-card-slot").textContent.includes("dashboard.providers"));
 
+  assert.equal(hubDoc.getElementById("ssh").hidden, false);
   const { doc: unconfigured } = await runPage(machineHtml, "machine", {
     dashboard: { version: "1.4.2" }, providers: [],
   });

@@ -252,9 +252,9 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
     assert_eq!(lines[3]["result"], json!({}));
 
     let tools = lines[4]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 27);
+    assert_eq!(tools.len(), 32);
     let names: HashSet<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 27);
+    assert_eq!(names.len(), 32);
     assert!(names.contains("read_skill_doc"));
     assert!(names.contains("provider_status"));
     assert!(names.contains("provider_usage"));
@@ -1050,6 +1050,26 @@ async fn mcp_trusted_user_header_auth_against_auth_none_hub() {
         overview["structuredContent"]["machines"][0]["name"],
         "workstation"
     );
+
+    let inventory = call_tool(&cfg, "remote_ssh_list", json!({})).await;
+    assert_eq!(
+        inventory["structuredContent"]["errors"]["workstation"],
+        "Offline"
+    );
+    assert_eq!(inventory["structuredContent"]["groups"], json!({}));
+    for (tool, args) in [
+        ("remote_ssh_list", json!({"machine":"workstation"})),
+        ("remote_ssh_request", json!({"machine":"workstation"})),
+        ("remote_ssh_name", json!({"fingerprint":"SHA256:missing"})),
+        (
+            "remote_ssh_remove",
+            json!({"machine":"../invalid","fingerprint":"SHA256:missing"}),
+        ),
+        ("remote_ssh_list", json!({"url":"http://example.invalid"})),
+    ] {
+        let rejected = call_tool(&cfg, tool, args).await;
+        assert_eq!(rejected["isError"], true, "{tool} should fail");
+    }
 
     let tokens = call_tool(&cfg, "token_list", json!({})).await;
     assert_ne!(tokens["isError"], json!(true), "tokens: {tokens}");

@@ -1,6 +1,6 @@
 ---
 created_on: 2026-12-20 18:50
-last_modified: 2026-12-20 18:50
+last_modified: 2026-12-21 08:52
 status: current
 ---
 
@@ -135,6 +135,22 @@ Requires a scoped CLI bearer token (`url` + `token_file`).
 | `remote_upgrade_apply` | write | — | `machine`, `url`, `token_file` | Queues upgrading the hub and automatic machines, or includes a manual `machine`. |
 | `remote_upgrade_policy` | write (idempotent) | `machine`, `policy` | `url`, `token_file` | Sets a machine's upgrade policy (`auto`, `manual`, or `MAJOR.MINOR.PATCH`). |
 
+### SSH identities
+
+| Tool | Access | Required | Optional | Result |
+| --- | --- | --- | --- | --- |
+| `ssh_list` | read-only | — | — | Public inventory of the MCP process's configured agent |
+| `remote_ssh_list` | read-only | — | `machine` | Public inventory for one machine or grouped inventory for the hub |
+| `remote_ssh_request` | mutation | `fingerprint` | `machine` | Marks the key **Unlock requested** for ten minutes |
+| `remote_ssh_name` | mutation | `fingerprint`, `name` | `machine` | Saves a name on that machine and for the fingerprint on its hub |
+| `remote_ssh_remove` | destructive | `fingerprint` | `machine` | Unloads that identity and verifies removal |
+
+Call `remote_ssh_list` with no arguments on a hub to get `schema_version`, `agents` (socket and availability by machine), `disabled`, `groups` and `errors`. Each group is keyed by the full SHA256 fingerprint and contains rows with `machine`, `status` and `key`. Offline machines appear under `errors`. Pass `machine` to inspect a single agent.
+
+All arguments are strings. For changes, supply the complete fingerprint and an enrolled machine name on the hub. Omit `machine` for a standalone dashboard. SSH tools use the server's configured URL and authentication. They reject extra fields, including passphrases, alternate endpoints, paths and sockets. Both transports expose the same tools. Executor exposes the four remote tools and omits the container-local query.
+
+Set `AGENT_AUTH_SSH_SOCKET` to a trusted absolute local socket on each participating dashboard or local MCP process. Single-agent inventory returns `available`, `socket` and `keys` with fingerprint, algorithm, filename, name, loaded and requested flags. If unavailable, loaded state is unknown. An unlock request returns `status: awaiting_user`, `expires_in: 600` and the fingerprint. Ask the user to open or refresh **SSH keys** and unlock there. Check `remote_ssh_list` with the same machine for `loaded: true`. The equivalent CLI action is `agent-auth remote ssh request <key> --machine <machine>`. The request is in memory and expires on restart. Name and remove return `status: ok` and the fingerprint. Invalid inputs, missing configuration and rejected operations use the normal tool error contract. No SSH tool accepts an unlock secret or returns private key data.
+
 ### Fleet Approvals and Credential Sync / Leasing
 
 Requires hub administrator access (`url` + `dashboard_token_file`).
@@ -189,4 +205,4 @@ claude mcp add --transport stdio agent-auth -- agent-auth mcp serve
 
 ### Executor (`mcpRouter` over Streamable HTTP)
 
-Run `agent-auth mcp serve --listen 0.0.0.0:7882 --mcp-token-file /data/private/mcp-token` on the private container network shared with Executor, and mount `http://agent-auth-mcp:7882/mcp` with `mcpRouter` and `Authorization: Bearer <token>` (using `mcpHealth` against the same URL). Classify read-only tools (`provider_list`, `provider_status`, `provider_usage`, `session_list`, `session_status`, `session_wait`, `dashboard_status`, `token_list`, `remote_status`, `remote_upgrade_status`, `fleet_codex_status`) as `"query"` and state-changing tools as `"mutation"`.
+Run `agent-auth mcp serve --listen 0.0.0.0:7882 --mcp-token-file /data/private/mcp-token` on the private container network shared with Executor, and mount `http://agent-auth-mcp:7882/mcp` with `mcpRouter` and `Authorization: Bearer <token>` (using `mcpHealth` against the same URL). Classify read-only tools (`ssh_list`, `remote_ssh_list`, `provider_list`, `provider_status`, `provider_usage`, `session_list`, `session_status`, `session_wait`, `dashboard_status`, `token_list`, `remote_status`, `remote_upgrade_status`, `fleet_codex_status`) as `"query"` and state-changing tools as `"mutation"`.

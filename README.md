@@ -4,6 +4,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 # What It Does
 
+- **[SSH keys](#ssh-keys)** groups matching identities across machines. Enter a passphrase once to unlock the selected agents and retry individual failures.
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
 - **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 14 providers.
@@ -286,11 +287,65 @@ Use the page URL without the access fragment. HTTPS is required off loopback. If
 
 The hub API and the machine connection protocol are documented in [the skill's command reference](skills/agent-auth/references/commands.md#hub-api).
 
+## SSH keys
+
+Open **SSH keys** to see which agents have each identity loaded. The hub groups keys by the full SHA-256 public fingerprint, even when filenames differ. Select a host in the matrix to see its SSH keys and choose **Manage** to narrow the view.
+
+![SSH keys grouped across machines](docs/screenshots/ssh-dark.png)
+
+### Set up each machine
+
+Install OpenSSH with `ssh-add` on each target. Run a local agent and use the same socket as your terminal. The CLI uses `SSH_AUTH_SOCK` outside SSH sessions. Set `AGENT_AUTH_SSH_SOCKET` in the dashboard service environment to its absolute local path and restart the service. This is an independent opt-in for the dashboard, enrolled hub and its remote sign-in tokens. Leave it unset on machines that should not expose SSH actions. No inbound SSH connection is needed.
+
+```sh
+# In a local terminal on the target, with the intended agent already running
+export AGENT_AUTH_SSH_SOCKET="$SSH_AUTH_SOCK"
+agent-auth ssh identity
+agent-auth ssh list
+agent-auth ssh name SHA256:YOUR_FINGERPRINT engineering
+agent-auth ssh add engineering --lifetime 8h
+agent-auth ssh remove engineering
+```
+
+Use OpenSSH-format private keys owned by the service user with owner-only permissions and matching `.pub` files directly under `~/.ssh`. The dashboard uses its configured provider home if set. The scan skips symlinks and selects the first matching filename alphabetically. Loaded identities without files appear as **Agent only**. Unload removes just the selected identity from the agent. It leaves the files and existing connections alone. Loading skips already loaded keys and doesn't reset their constraints. The lifetime defaults to the agent's policy.
+
+### Unlock across machines
+
+From a trusted terminal on each target, get the **public pin** with `agent-auth ssh identity`. Run this as the service user with the same home as the dashboard, including any `--home` override. The command works without a running agent. Each browser and CLI client verifies the target against that pin independently. In the dashboard choose **Unlock**, select machines, enter new pins, and enter the passphrase once. For different passphrases retry only the failed machines. **Agent sockets and trust** shows saved browser pins and lets you forget one after a verified identity change.
+
+![Selecting SSH recipients](docs/screenshots/ssh-unlock.png)
+
+[Phone view](docs/screenshots/ssh-phone.png)
+
+For CLI access configure the hub URL and a **Manage remote sign-ins** token as described in [Hand off to a terminal](#hand-off-to-a-terminal). Substitute the two public pins below.
+
+```sh
+agent-auth remote ssh trust dev DEV_PUBLIC_PIN
+agent-auth remote ssh trust build BUILD_PUBLIC_PIN
+agent-auth remote ssh list
+agent-auth remote ssh name SHA256:YOUR_FINGERPRINT engineering
+agent-auth remote ssh request engineering --machine dev
+agent-auth remote ssh add engineering --machine dev --machine build --lifetime 8h
+agent-auth remote ssh remove engineering --machine build
+
+# Pipe one line directly from a password manager
+op read 'op://Private/Engineering SSH/password' |
+  agent-auth remote ssh add engineering --all-machines --passphrase-stdin
+```
+
+Use `--standalone` and trust the target `local` for a single dashboard. The CLI reports per-machine results and exits nonzero on partial failure. Use the full fingerprint when a name or prefix is ambiguous. A rename saves the label on the selected reachable machines and at the hub. The hub also displays it for matching copies as machines reconnect. After verifying a changed public pin, use `remote ssh trust <machine> <pin> --replace`.
+
+Use `request` to ask a person to unlock the key in the dashboard. It marks the key for ten minutes. The `add` command prompts privately unless you use `--passphrase-stdin`. Pass an empty line for an unencrypted key.
+
+**Trust boundary.** Use a trusted HTTPS page or loopback and a browser supporting Web Crypto Ed25519. A browser trusts the hub to serve its JavaScript. The CLI uses its own installed code. The client encrypts a separate, short-lived message for each selected machine. The hub relays ciphertext. Each recipient can read the passphrase, so select only machines you trust with it. Use a local socket, never an SSH-forwarded one. Agent Auth refuses the inherited agent in SSH sessions. A service without SSH session metadata cannot reliably detect forwarding.
+
+Private SSH keys stay on the target. The service stores its own signing identity and labels under `~/.local/state/agent-auth/ssh`. Keep that directory private and persistent. SSH identities never participate in credential sync. MCP and Executor can [request an unlock](docs/mcp.md#ssh-identities) without receiving a passphrase.
+
 # MCP Server
 
-`agent-auth mcp serve` exposes all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over the Model Context Protocol (MCP, JSON-RPC 2.0) — using **stdio** by default for local MCP clients, or **Streamable HTTP** (`--listen <addr:port>` on `POST /mcp` and `GET /health`) for remote clients and Executor.
+`agent-auth mcp serve` exposes SSH inventory and human unlock requests, local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over the Model Context Protocol (MCP, JSON-RPC 2.0) — using **stdio** by default for local MCP clients, or **Streamable HTTP** (`--listen <addr:port>` on `POST /mcp` and `GET /health`) for remote clients and Executor.
 
-See [docs/mcp.md](docs/mcp.md) for the complete 27-tool catalog, parameter schemas, error contract, security and redaction guarantees, and registration examples for Claude Code, `mcpServers`, and Executor.
+See [docs/mcp.md](docs/mcp.md) for the complete 32-tool catalog, parameter schemas, error contract, security and redaction guarantees, and registration examples for Claude Code, `mcpServers`, and Executor.
 
 ```json
 {
