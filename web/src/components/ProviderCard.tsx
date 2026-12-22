@@ -190,7 +190,7 @@ export function ProviderCard({
             ) : null}
           </div>
 
-          <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <div className="flex shrink-0 flex-col items-end gap-0.5 md:w-[132px] md:items-start">
             <span className={`badge ${summary.kind === "busy" ? "busy" : ""}`}>
               <Badge variant={badgeVariant}>
                 {summary.kind === "busy" ? <Spinner /> : null}
