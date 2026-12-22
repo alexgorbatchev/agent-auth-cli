@@ -295,7 +295,7 @@ export function ProviderCard({
                     }
                   >
                     <LogInIcon size={14} />
-                    <span>{isSignedIn ? "Sign in again" : "Sign in"}</span>
+                    <span>Sign in</span>
                     <ChevronDownIcon size={12} />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -316,7 +316,7 @@ export function ProviderCard({
                   onClick={() => onLogin(key, card.descriptor.default_method)}
                 >
                   <LogInIcon size={14} />
-                  {isSignedIn ? "Sign in again" : "Sign in"}
+                  Sign in
                 </Button>
               )}
             </div>
