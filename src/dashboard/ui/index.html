@@ -35,6 +35,7 @@
   --bad: #c2312c;
   --bad-soft: #fbe7e6;
   --focus: #2357d9;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%235d6673' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
   --radius: 10px;
   --mono: "Maple Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: var(--mono);
@@ -58,6 +59,7 @@
     --bad: #f0716b;
     --bad-soft: #321a1a;
     --focus: #8aacff;
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%239aa3af' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
   }
 }
 * { box-sizing: border-box; }
@@ -299,10 +301,10 @@ table.matrix thead th.col-selected { background: var(--accent-soft); box-shadow:
 .sync-source-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
 .sync-source-row strong { color: var(--text); font-weight: 600; }
 .sync-source-row select {
-  flex: 1; height: 32px; margin: 0; padding: 0 28px 0 10px; border-radius: 6px;
+  flex: 1; height: 32px; margin: 0; padding: 0 32px 0 10px; border-radius: 6px;
   border: 1px solid var(--border); background-color: var(--surface-2); color: var(--text); font: inherit; line-height: 1;
   appearance: none; -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%239aa0ad' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-image: var(--select-chevron);
   background-repeat: no-repeat;
   background-position: right 10px center;
   background-size: 12px 12px;
@@ -465,7 +467,7 @@ dialog.upgrades .token { padding-top: 5px; }
 @media (min-width: 600px) {
   dialog.upgrades .token > div:first-child { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 }
-dialog.upgrades select { width: 126px; margin: 0; }
+dialog.upgrades select { width: 136px; margin: 0; }
 dialog.upgrades .row { flex-wrap: wrap; }
 dialog::backdrop { background: #070910a8; }
 dialog .row, dialog .choice { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
@@ -507,7 +509,16 @@ dialog .choice { cursor: pointer; min-height: 32px; }
 dialog .choice small { margin-left: auto; overflow-wrap: anywhere; }
 dialog input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: none; }
 dialog .token-fields { display: grid; grid-template-columns: minmax(0,1fr) 108px; gap: 12px; }
-dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; height: 36px; padding: 0 8px; margin-top: 5px; font: inherit; background: var(--surface-2); color: inherit; border: 1px solid var(--faint); border-radius: 5px; }
+dialog select, dialog input:not([type=checkbox]) { display: block; width: 100%; height: 36px; padding: 0 10px; margin-top: 5px; font: inherit; background: var(--surface-2); color: inherit; border: 1px solid var(--faint); border-radius: 5px; }
+dialog select, .tokens-card select {
+  padding: 0 32px 0 10px;
+  appearance: none; -webkit-appearance: none;
+  background-color: var(--surface-2);
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
 dialog .token { border-top: 1px solid var(--border); padding-top: 12px; }
 @media (max-width: 560px) {
   header.top .wrap { gap: 6px; }
