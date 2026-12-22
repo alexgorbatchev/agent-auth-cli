@@ -26,6 +26,7 @@ import {
   SelectValue,
   Spinner,
 } from "@alexgorbatchev/shadcn";
+import { ArrowLeftIcon, CheckIcon, CopyIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactElement } from "react";
 import { TOKEN_DAY_OPTIONS } from "../constants";
 import { fetchTokens, postCreateToken, postRevokeToken } from "../lib/api";
@@ -188,7 +189,8 @@ export function TokensPage({
     >
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" size="sm" onClick={onBack}>
-          ← Back
+          <ArrowLeftIcon size={14} />
+          Back
         </Button>
         <h2 className="m-0 text-lg font-semibold">CLI tokens</h2>
       </div>
@@ -295,6 +297,7 @@ export function TokensPage({
                   size="sm"
                   onClick={() => void handleCopy("example", exampleCommand)}
                 >
+                  {copiedId === "example" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                   {copiedId === "example" ? "Copied" : "Copy"}
                 </Button>
               </div>
@@ -311,7 +314,7 @@ export function TokensPage({
 
             <div>
               <Button type="submit" variant="default" disabled={isCreating}>
-                {isCreating ? <Spinner /> : null}
+                {isCreating ? <Spinner /> : <PlusIcon size={14} />}
                 Create token
               </Button>
             </div>
@@ -327,6 +330,7 @@ export function TokensPage({
                     size="sm"
                     onClick={() => void handleCopy("secret", createdSecret)}
                   >
+                    {copiedId === "secret" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                     {copiedId === "secret" ? "Copied" : "Copy token"}
                   </Button>
                   {createdCommand ? (
@@ -336,6 +340,7 @@ export function TokensPage({
                       size="sm"
                       onClick={() => void handleCopy("created-cmd", createdCommand)}
                     >
+                      {copiedId === "created-cmd" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                       {copiedId === "created-cmd" ? "Copied" : "Copy command"}
                     </Button>
                   ) : null}
@@ -385,6 +390,7 @@ export function TokensPage({
                       </div>
                     </div>
                     <Button type="button" variant="destructive" size="sm" onClick={() => setDeleteTarget(token)}>
+                      <Trash2Icon size={14} />
                       Delete
                     </Button>
                   </div>

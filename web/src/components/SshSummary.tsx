@@ -9,6 +9,7 @@ import {
   CardTitle,
   Spinner,
 } from "@alexgorbatchev/shadcn";
+import { LockIcon, LockOpenIcon, RefreshCwIcon, SlidersHorizontalIcon } from "lucide-react";
 import type { ReactElement } from "react";
 import type { ISshInventory, ISshKeyEntry, VoidCallback } from "../types";
 
@@ -57,11 +58,12 @@ export function SshSummary({
           <CardAction>
             <div className="flex items-center gap-2">
               <Button type="button" variant="outline" size="sm" disabled={isLoading} onClick={onRefresh}>
-                {isLoading ? <Spinner /> : null}
+                {isLoading ? <Spinner /> : <RefreshCwIcon size={14} />}
                 Refresh
               </Button>
               {isHub ? (
                 <Button type="button" variant="outline" size="sm" onClick={onManage}>
+                  <SlidersHorizontalIcon size={14} />
                   Manage
                 </Button>
               ) : null}
@@ -90,6 +92,7 @@ export function SshSummary({
                     </Badge>
                     {entry.loaded ? (
                       <Button type="button" variant="outline" size="sm" onClick={() => onUnloadKey(entry)}>
+                        <LockIcon size={14} />
                         Unload
                       </Button>
                     ) : (
@@ -100,6 +103,7 @@ export function SshSummary({
                         disabled={!inventory?.available}
                         onClick={() => onUnlockKey(entry)}
                       >
+                        <LockOpenIcon size={14} />
                         Unlock
                       </Button>
                     )}

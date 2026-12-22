@@ -30,6 +30,18 @@ import {
   Input,
   Spinner,
 } from "@alexgorbatchev/shadcn";
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  LockIcon,
+  LockOpenIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  ServerIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { postSshList, postSshName, postSshRemove } from "../lib/api";
 import { compareAlpha } from "../lib/format";
@@ -95,6 +107,8 @@ export function SshPage({
   const [unloadTarget, setUnloadTarget] = useState<IUnloadTarget | null>(null);
   const [isUnloading, setIsUnloading] = useState(false);
   const [pinRevision, setPinRevision] = useState(0);
+  const [openOverrides, setOpenOverrides] = useState<Record<string, boolean>>({});
+  const [isSocketsOpen, setIsSocketsOpen] = useState(false);
 
   const requestId = useRef(0);
   const scopedMachines = useMemo(
@@ -234,16 +248,18 @@ export function SshPage({
     >
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" onClick={onBack}>
-          ← Back
+          <ArrowLeftIcon size={14} />
+          Back
         </Button>
         <h2 className="m-0 mr-auto text-lg font-semibold">SSH keys</h2>
         {filterMachine ? (
           <Button type="button" variant="outline" size="sm" onClick={onClearFilter}>
+            <ServerIcon size={14} />
             All machines
           </Button>
         ) : null}
         <Button type="button" variant="outline" size="sm" disabled={isLoading} onClick={() => void handleRefresh()}>
-          {isLoading ? <Spinner /> : null}
+          {isLoading ? <Spinner /> : <RefreshCwIcon size={14} />}
           Refresh
         </Button>
       </div>
@@ -265,6 +281,7 @@ export function SshPage({
         const eligibleRows = group.rows.filter((row) => row.available && !row.loaded);
         const readyCount = group.rows.filter((row) => row.loaded).length;
         const isDefaultOpen = eligibleRows.length > 0 || Boolean(filterMachine) || !isHub;
+        const isGroupOpen = openOverrides[group.fingerprint] ?? isDefaultOpen;
 
         return (
           <article key={group.fingerprint} className="ssh-card">
@@ -290,6 +307,7 @@ export function SshPage({
                         setRenameValue(group.displayName);
                       }}
                     >
+                      <PencilIcon size={14} />
                       Rename
                     </Button>
                     {eligibleRows.length > 1 ? (
@@ -305,6 +323,7 @@ export function SshPage({
                           })
                         }
                       >
+                        <LockOpenIcon size={14} />
                         Unlock {eligibleRows.length}
                       </Button>
                     ) : null}
@@ -312,11 +331,26 @@ export function SshPage({
                 </CardAction>
               </CardHeader>
               <CardContent>
-                <Collapsible defaultOpen={isDefaultOpen}>
+                <Collapsible
+                  open={isGroupOpen}
+                  onOpenChange={(nextOpen) =>
+                    setOpenOverrides((current) => ({ ...current, [group.fingerprint]: nextOpen }))
+                  }
+                >
                   <CollapsibleTrigger
-                    render={<button type="button" className="mb-2 text-xs font-medium text-primary hover:underline" />}
+                    render={
+                      <button
+                        type="button"
+                        className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                      />
+                    }
                   >
-                    {readyCount}/{group.rows.length} loaded
+                    <span className={`inline-flex transition-transform ${isGroupOpen ? "rotate-90" : ""}`}>
+                      <ChevronRightIcon size={14} />
+                    </span>
+                    <span className="tabular-nums">
+                      {readyCount}/{group.rows.length} loaded
+                    </span>
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted>
                     <div className="flex flex-col divide-y divide-border">
@@ -354,6 +388,7 @@ export function SshPage({
                                   })
                                 }
                               >
+                                <LockIcon size={14} />
                                 Unload
                               </Button>
                             ) : (
@@ -370,6 +405,7 @@ export function SshPage({
                                   })
                                 }
                               >
+                                <LockOpenIcon size={14} />
                                 Unlock
                               </Button>
                             )}
@@ -388,11 +424,21 @@ export function SshPage({
       {sockets.length > 0 ? (
         <Card>
           <CardContent>
-            <Collapsible>
+            <Collapsible open={isSocketsOpen} onOpenChange={setIsSocketsOpen}>
               <CollapsibleTrigger
-                render={<button type="button" className="text-xs font-semibold text-foreground hover:text-primary" />}
+                render={
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground hover:text-primary"
+                  />
+                }
               >
-                Agent sockets and trust
+                <span
+                  className={`inline-flex text-muted-foreground transition-transform ${isSocketsOpen ? "rotate-90" : ""}`}
+                >
+                  <ChevronRightIcon size={14} />
+                </span>
+                <span>Agent sockets and trust</span>
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <div className="mt-3 flex flex-col divide-y divide-border" data-pin-rev={pinRevision}>
@@ -417,6 +463,7 @@ export function SshPage({
                               setPinRevision((value) => value + 1);
                             }}
                           >
+                            <Trash2Icon size={14} />
                             Forget pin
                           </Button>
                         ) : null}
@@ -467,10 +514,16 @@ export function SshPage({
               <FieldLabel htmlFor="ssh-rename-input">Key name</FieldLabel>
               <Input id="ssh-rename-input" maxLength={64} value={renameValue} onValueChange={setRenameValue} />
             </Field>
-            <Button type="submit" disabled={isSavingRename}>
-              {isSavingRename ? <Spinner /> : null}
-              Save name
-            </Button>
+            <div className="flex items-center justify-end gap-2">
+              <Button type="button" variant="outline" disabled={isSavingRename} onClick={() => setRenameTarget(null)}>
+                <XIcon size={14} />
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isSavingRename}>
+                {isSavingRename ? <Spinner /> : <CheckIcon size={14} />}
+                Save name
+              </Button>
+            </div>
           </form>
         </DialogContent>
       </Dialog>

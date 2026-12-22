@@ -16,7 +16,7 @@ import {
   SelectValue,
   Spinner,
 } from "@alexgorbatchev/shadcn";
-import { ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon, LogInIcon } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
 import { METHOD_LABELS } from "../constants";
 import { fetchFleetCodexJob, postFleetCodexCancel, postFleetCodexStart } from "../lib/api";
@@ -228,7 +228,7 @@ export function FleetCodexDialog({
                 disabled={isStarting || (isAcrossFleet && selectedMachines.length === 0)}
                 onClick={() => void handleStart()}
               >
-                {isStarting ? <Spinner /> : null}
+                {isStarting ? <Spinner /> : <LogInIcon size={14} />}
                 Continue to sign in
               </Button>
             </div>

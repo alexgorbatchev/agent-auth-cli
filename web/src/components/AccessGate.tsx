@@ -10,6 +10,7 @@ import {
   Input,
   Stack,
 } from "@alexgorbatchev/shadcn";
+import { LogInIcon } from "lucide-react";
 import { useState, type FormEvent, type ReactElement } from "react";
 import { DashboardApiError, exchangeAccessToken } from "../lib/api";
 import { extractAccessToken } from "../lib/format";
@@ -78,6 +79,7 @@ export function AccessGate({ isHub, initialError, onAuthenticated }: IAccessGate
                   disabled={isSubmitting}
                 />
                 <Button type="submit" disabled={isSubmitting}>
+                  <LogInIcon size={14} />
                   Open
                 </Button>
               </div>

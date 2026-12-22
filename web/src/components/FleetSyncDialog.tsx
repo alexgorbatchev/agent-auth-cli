@@ -18,6 +18,7 @@ import {
   SelectValue,
   Spinner,
 } from "@alexgorbatchev/shadcn";
+import { ChevronRightIcon, Share2Icon } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import { postFleetSync } from "../lib/api";
 import { compareAlpha, displayNameFor, hostLabelFor } from "../lib/format";
@@ -76,6 +77,7 @@ export function FleetSyncDialog({
   const [isSyncing, setIsSyncing] = useState(false);
   const [result, setResult] = useState<IFleetSyncResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
+  const [isRenewalOpen, setIsRenewalOpen] = useState(false);
 
   const targetCandidates = onlineWithProvider.filter((machine) => machine.name !== sourceName);
   const hostByName = new Map(sortedMachines.map((machine) => [machine.name, hostLabelFor(machine)]));
@@ -152,6 +154,7 @@ export function FleetSyncDialog({
                   <div className="flex-1">
                     <Select
                       value={sourceName}
+                      items={Object.fromEntries(sources.map((machine) => [machine.name, hostLabelFor(machine)]))}
                       onValueChange={(value) => {
                         if (typeof value === "string") {
                           setSourceName(value);
@@ -202,16 +205,19 @@ export function FleetSyncDialog({
               </div>
 
               {isLease ? (
-                <Collapsible>
+                <Collapsible open={isRenewalOpen} onOpenChange={setIsRenewalOpen}>
                   <CollapsibleTrigger
                     render={
                       <button
                         type="button"
-                        className="text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+                        className="inline-flex items-center gap-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
                       />
                     }
                   >
-                    How automatic renewal works
+                    <span className={`inline-flex transition-transform ${isRenewalOpen ? "rotate-90" : ""}`}>
+                      <ChevronRightIcon size={14} />
+                    </span>
+                    <span>How automatic renewal works</span>
                   </CollapsibleTrigger>
                   <CollapsibleContent>
                     <p className="mt-1 mb-0 text-xs text-muted-foreground">
@@ -227,7 +233,7 @@ export function FleetSyncDialog({
                 disabled={isSyncing || !sourceName || selectedTargets.length === 0}
                 onClick={() => void handleRun()}
               >
-                {isSyncing ? <Spinner /> : null}
+                {isSyncing ? <Spinner /> : <Share2Icon size={14} />}
                 {isSyncing
                   ? isLease
                     ? "Leasing…"

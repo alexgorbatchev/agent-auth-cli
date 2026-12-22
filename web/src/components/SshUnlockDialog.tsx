@@ -18,6 +18,7 @@ import {
   SelectValue,
   Spinner,
 } from "@alexgorbatchev/shadcn";
+import { LockOpenIcon, RotateCwIcon } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactElement } from "react";
 import { SSH_LIFETIME_OPTIONS } from "../constants";
 import { postSshAdd, postSshChallenge } from "../lib/api";
@@ -206,6 +207,7 @@ export function SshUnlockDialog({
                     {hasRowFailed && rows.length >= 2 ? (
                       <div>
                         <Button type="button" variant="outline" size="sm" onClick={() => handleRetryOnly(row.machine)}>
+                          <RotateCwIcon size={14} />
                           Retry only this machine
                         </Button>
                       </div>
@@ -266,7 +268,7 @@ export function SshUnlockDialog({
             ) : null}
 
             <Button type="submit" fullWidth disabled={isSubmitDisabled}>
-              {isUnlocking ? <Spinner /> : null}
+              {isUnlocking ? <Spinner /> : <LockOpenIcon size={14} />}
               {selectedMachines.length === 0
                 ? "Select machines"
                 : `Unlock ${selectedMachines.length} ${selectedMachines.length === 1 ? "machine" : "machines"}`}

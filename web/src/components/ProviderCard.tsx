@@ -15,7 +15,18 @@ import {
   Input,
   Spinner,
 } from "@alexgorbatchev/shadcn";
-import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  LogInIcon,
+  LogOutIcon,
+  RefreshCwIcon,
+  Share2Icon,
+  XIcon,
+} from "lucide-react";
 import { useState, type FormEvent, type ReactElement } from "react";
 import { INPUT_LABELS, METHOD_LABELS } from "../constants";
 import {
@@ -154,7 +165,7 @@ export function ProviderCard({
       id={`card-${key}`}
       data-testid="ProviderCard"
       aria-labelledby={`title-${key}`}
-      className={`card flex flex-col gap-3 border-b border-border bg-card px-4 py-3 last:border-b-0 ${isStale ? "stale border-dashed" : ""}`}
+      className={`card flex flex-col gap-3 border-b border-border bg-card last:border-b-0 ${isHub ? "px-0 py-1" : "px-4 py-3"} ${isStale ? "stale border-dashed" : ""}`}
     >
       <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
         <div className="flex min-h-10 items-start gap-3">
@@ -203,7 +214,7 @@ export function ProviderCard({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 md:w-[336px]">
+        <div className="flex flex-wrap items-center justify-end gap-2 md:w-[388px]">
           {isSignedIn && card.descriptor.supports_logout && !uiState.isConfirmingLogout && !isActive ? (
             <Button
               type="button"
@@ -213,6 +224,7 @@ export function ProviderCard({
               disabled={isControlsDisabled}
               onClick={() => onRequestLogout(key)}
             >
+              <LogOutIcon size={14} />
               Sign out
             </Button>
           ) : null}
@@ -230,11 +242,12 @@ export function ProviderCard({
               disabled={isControlsDisabled}
               onClick={() => onOpenFleetSync(pid, machine)}
             >
+              <Share2Icon size={14} />
               {card.sync_mode === "lease" ? "Lease to fleet…" : "Sync to fleet…"}
             </Button>
           ) : null}
 
-          <div className="slot-check md:w-[76px]">
+          <div className="slot-check md:w-[92px]">
             <Button
               type="button"
               variant="outline"
@@ -243,13 +256,17 @@ export function ProviderCard({
               disabled={isControlsDisabled}
               onClick={() => onCheck(key)}
             >
-              {card.check.state === "checking" || uiState.busyAction === "check" ? <Spinner /> : null}
+              {card.check.state === "checking" || uiState.busyAction === "check" ? (
+                <Spinner />
+              ) : (
+                <RefreshCwIcon size={14} />
+              )}
               Check
             </Button>
           </div>
 
           {!isActive ? (
-            <div className="slot-signin md:w-[144px]">
+            <div className="slot-signin md:w-[164px]">
               {isFleetCodexButton ? (
                 <Button
                   type="button"
@@ -259,6 +276,7 @@ export function ProviderCard({
                   disabled={isControlsDisabled}
                   onClick={() => onOpenFleetLogin(pid)}
                 >
+                  <LogInIcon size={14} />
                   Sign in (fleet)…
                 </Button>
               ) : card.descriptor.supported_methods.length > 1 ? (
@@ -275,6 +293,7 @@ export function ProviderCard({
                       />
                     }
                   >
+                    <LogInIcon size={14} />
                     <span>{isSignedIn ? "Sign in again" : "Sign in"}</span>
                     <ChevronDownIcon size={12} />
                   </DropdownMenuTrigger>
@@ -295,6 +314,7 @@ export function ProviderCard({
                   disabled={isControlsDisabled}
                   onClick={() => onLogin(key, card.descriptor.default_method)}
                 >
+                  <LogInIcon size={14} />
                   {isSignedIn ? "Sign in again" : "Sign in"}
                 </Button>
               )}
@@ -350,6 +370,7 @@ export function ProviderCard({
                 data-focus="confirm"
                 onClick={() => onCancelLogout(key)}
               >
+                <XIcon size={14} />
                 Keep signed in
               </Button>
               <Button
@@ -359,6 +380,7 @@ export function ProviderCard({
                 disabled={isControlsDisabled}
                 onClick={() => onConfirmLogout(key)}
               >
+                <LogOutIcon size={14} />
                 Sign out
               </Button>
             </div>
@@ -400,6 +422,7 @@ export function ProviderCard({
                 disabled={isControlsDisabled}
                 onClick={() => onCancelSession(key)}
               >
+                <XIcon size={14} />
                 Cancel {formatCountdown(session.expires_at, nowMs)}
               </Button>
             </div>
@@ -421,6 +444,7 @@ export function ProviderCard({
                 disabled={isControlsDisabled}
                 onClick={() => onCancelSession(key)}
               >
+                <XIcon size={14} />
                 Cancel
               </Button>
             </div>
@@ -466,6 +490,7 @@ export function ProviderCard({
                         size="sm"
                         onClick={() => handleCopy("link", session.auth_url ?? "")}
                       >
+                        {copiedTarget === "link" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                         {copiedTarget === "link" ? "Copied" : "Copy link"}
                       </Button>
                     </div>
@@ -490,6 +515,7 @@ export function ProviderCard({
                         size="sm"
                         onClick={() => handleCopy("code", session.user_code ?? "")}
                       >
+                        {copiedTarget === "code" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                         {copiedTarget === "code" ? "Copied" : "Copy code"}
                       </Button>
                     </div>
@@ -524,6 +550,7 @@ export function ProviderCard({
                           size="sm"
                           disabled={isControlsDisabled || uiState.inputValue.trim().length === 0}
                         >
+                          <CheckIcon size={14} />
                           Submit{isInputRequired ? ` ${formatCountdown(session.expires_at, nowMs)}` : ""}
                         </Button>
                         {isInputRequired ? (
@@ -534,6 +561,7 @@ export function ProviderCard({
                             disabled={isControlsDisabled}
                             onClick={() => onCancelSession(key)}
                           >
+                            <XIcon size={14} />
                             Cancel
                           </Button>
                         ) : null}
@@ -562,6 +590,7 @@ export function ProviderCard({
                     disabled={isControlsDisabled}
                     onClick={() => onCancelSession(key)}
                   >
+                    <XIcon size={14} />
                     Cancel {formatCountdown(session.expires_at, nowMs)}
                   </Button>
                 </div>
@@ -577,6 +606,7 @@ export function ProviderCard({
                   : "Signed in"}
               </div>
               <Button type="button" variant="outline" size="sm" onClick={() => onDismissSession(key)}>
+                <XIcon size={14} />
                 Dismiss
               </Button>
             </div>
@@ -600,6 +630,7 @@ export function ProviderCard({
                 ) : null}
               </div>
               <Button type="button" variant="outline" size="sm" onClick={() => onDismissSession(key)}>
+                <XIcon size={14} />
                 Dismiss
               </Button>
             </div>

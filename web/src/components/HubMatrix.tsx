@@ -7,8 +7,21 @@ import {
   CardHeader,
   CardTitle,
   Spinner,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@alexgorbatchev/shadcn";
-import { AlertTriangleIcon, CheckIcon, MinusIcon, XIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  EyeIcon,
+  LogInIcon,
+  MinusIcon,
+  Share2Icon,
+  SkipForwardIcon,
+  SquareIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import {
   cardKeyFor,
@@ -99,10 +112,10 @@ function cellButtonStyleClass(kind: CellStatusKind): string {
     return "bg-emerald-600 text-white";
   }
   if (kind === "warn") {
-    return "bg-red-600 text-white";
+    return "bg-amber-600 text-white";
   }
   if (kind === "bad") {
-    return "bg-red-800 text-white";
+    return "bg-red-600 text-white";
   }
   if (kind === "busy") {
     return "bg-primary text-primary-foreground";
@@ -238,13 +251,13 @@ export function HubMatrix({
             Signed in
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-grid size-[18px] place-items-center rounded bg-red-600 text-white">
+            <span className="inline-grid size-[18px] place-items-center rounded bg-amber-600 text-white">
               <AlertTriangleIcon size={10} />
             </span>
             Signed out
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-grid size-[18px] place-items-center rounded bg-red-800 text-white">
+            <span className="inline-grid size-[18px] place-items-center rounded bg-red-600 text-white">
               <XIcon size={10} />
             </span>
             Error
@@ -300,6 +313,14 @@ export function HubMatrix({
                               : syncMode === "lease"
                                 ? "lease"
                                 : null;
+                        const fleetTagDescription =
+                          fleetTag === "fleet"
+                            ? "Shared Codex approval renewed automatically by the hub."
+                            : fleetTag === "sync"
+                              ? "Copies static credentials in memory from a signed-in host to selected hosts."
+                              : fleetTag === "lease"
+                                ? "Pushes short-lived access from an owner host with automatic renewal."
+                                : null;
                         return (
                           <th
                             key={pid}
@@ -309,20 +330,39 @@ export function HubMatrix({
                               isColumnSelected ? "col-selected bg-primary/10 text-foreground" : ""
                             }`}
                           >
-                            <button
-                              id={`col-${pid}`}
-                              type="button"
-                              aria-pressed={isColumnSelected}
-                              aria-label={`${displayNameFor(pid)} across fleet`}
-                              onClick={() => onSelectProvider(pid)}
-                              className="flex w-full flex-col items-center gap-1 rounded px-0.5 py-1 hover:bg-primary/10"
-                            >
-                              {fleetTag ? (
-                                <Badge variant={fleetTag === "sync" ? "success" : "secondary"}>{fleetTag}</Badge>
-                              ) : null}
-                              <ProviderMark providerId={pid} size="sm" />
-                              <span className="th-id max-w-[74px] truncate">{pid}</span>
-                            </button>
+                            {fleetTag && fleetTagDescription ? (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <button
+                                      id={`col-${pid}`}
+                                      type="button"
+                                      aria-pressed={isColumnSelected}
+                                      aria-label={`${displayNameFor(pid)} across fleet (${fleetTag}: ${fleetTagDescription})`}
+                                      onClick={() => onSelectProvider(pid)}
+                                      className="flex w-full flex-col items-center gap-1 rounded px-0.5 py-1 hover:bg-primary/10"
+                                    />
+                                  }
+                                >
+                                  <Badge variant={fleetTag === "sync" ? "success" : "secondary"}>{fleetTag}</Badge>
+                                  <ProviderMark providerId={pid} size="sm" />
+                                  <span className="th-id max-w-[74px] truncate">{pid}</span>
+                                </TooltipTrigger>
+                                <TooltipContent>{fleetTagDescription}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <button
+                                id={`col-${pid}`}
+                                type="button"
+                                aria-pressed={isColumnSelected}
+                                aria-label={`${displayNameFor(pid)} across fleet`}
+                                onClick={() => onSelectProvider(pid)}
+                                className="flex w-full flex-col items-center gap-1 rounded px-0.5 py-1 hover:bg-primary/10"
+                              >
+                                <ProviderMark providerId={pid} size="sm" />
+                                <span className="th-id max-w-[74px] truncate">{pid}</span>
+                              </button>
+                            )}
                           </th>
                         );
                       })}
@@ -381,7 +421,7 @@ export function HubMatrix({
                                 />
                                 <span className="host-name-text truncate">{hostLabelFor(machine)}</span>
                               </span>
-                              <span className="pl-3.5 text-[10.5px] text-muted-foreground">
+                              <span className="pl-3.5 text-[10.5px] tabular-nums text-muted-foreground">
                                 {machine.version ? `v${machine.version} · ` : ""}
                                 {statusLine}
                               </span>
@@ -491,6 +531,7 @@ export function HubMatrix({
                             disabled={signedOutOnline.length === 0}
                             onClick={() => onOpenFleetLogin(selectedProvider)}
                           >
+                            <LogInIcon size={14} />
                             {signedOutOnline.length === 0
                               ? "All eligible hosts signed in"
                               : `Sign in across fleet (${signedOutOnline.length})`}
@@ -503,6 +544,7 @@ export function HubMatrix({
                               size="sm"
                               onClick={() => onOpenFleetSync(selectedProvider, syncSources[0]?.machine.name ?? null)}
                             >
+                              <Share2Icon size={14} />
                               {syncMode === "lease" ? "Lease to fleet…" : "Sync to fleet…"} ({signedOutOnline.length}{" "}
                               signed out)
                             </Button>
@@ -513,6 +555,7 @@ export function HubMatrix({
                               size="sm"
                               onClick={() => onSelectCell(firstSignedOut.machine.name, selectedProvider)}
                             >
+                              <LogInIcon size={14} />
                               Sign in on {hostLabelFor(firstSignedOut.machine)} first
                             </Button>
                           ) : null
@@ -528,6 +571,7 @@ export function HubMatrix({
                               )
                             }
                           >
+                            <LogInIcon size={14} />
                             Sign in remaining ({signedOutOnline.length})
                           </Button>
                         ) : null}
@@ -563,6 +607,7 @@ export function HubMatrix({
                                   size="sm"
                                   onClick={() => onSelectCell(entry.machine.name, selectedProvider)}
                                 >
+                                  <EyeIcon size={14} />
                                   Inspect
                                 </Button>
                               </div>
@@ -595,9 +640,11 @@ export function HubMatrix({
                     </span>
                     <div className="flex items-center gap-2">
                       <Button type="button" variant="outline" size="sm" onClick={onSkipQueue}>
+                        <SkipForwardIcon size={14} />
                         Skip
                       </Button>
                       <Button type="button" variant="outline" size="sm" onClick={onStopQueue}>
+                        <SquareIcon size={14} />
                         Stop queue
                       </Button>
                     </div>

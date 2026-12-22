@@ -15,6 +15,7 @@ import {
   SelectValue,
   Spinner,
 } from "@alexgorbatchev/shadcn";
+import { ArrowUpCircleIcon, RotateCwIcon } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { UPGRADE_STATUS_LABELS } from "../constants";
 import { fetchUpgrades, postUpgradeApply, postUpgradePolicy } from "../lib/api";
@@ -156,6 +157,7 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
                     disabled={isHubUpgradeDisabled}
                     onClick={() => void handleApply(undefined)}
                   >
+                    {isRetryHub ? <RotateCwIcon size={14} /> : <ArrowUpCircleIcon size={14} />}
                     {isRetryHub ? "Retry upgrade" : "Upgrade fleet"}
                   </Button>
                 </div>
@@ -194,6 +196,7 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
                               disabled={!canApplyMachine}
                               onClick={() => void handleApply(machine.name)}
                             >
+                              <ArrowUpCircleIcon size={14} />
                               Upgrade
                             </Button>
                           ) : null}

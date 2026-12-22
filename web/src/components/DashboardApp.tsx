@@ -8,6 +8,8 @@ import {
   DensityProvider,
   Spinner,
   ThemeProvider,
+  TooltipProvider,
+  useTheme,
 } from "@alexgorbatchev/shadcn";
 import { Sonner, toast } from "@alexgorbatchev/shadcn/sonner";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
@@ -86,7 +88,44 @@ interface IActiveSshTarget {
   apiMachine: string | null;
 }
 
+interface IDashboardRoute {
+  page: ActivePage;
+  sshFilterMachine: string | null;
+}
+
 type CardUiUpdater = (prev: ICardUiState) => ICardUiState;
+
+function parseRouteFromHash(rawHash: string): IDashboardRoute {
+  const cleaned = rawHash.replace(/^#\/?/, "");
+  if (!cleaned || cleaned.startsWith("token=")) {
+    return { page: "main", sshFilterMachine: null };
+  }
+  if (cleaned === "tokens") {
+    return { page: "tokens", sshFilterMachine: null };
+  }
+  if (cleaned === "ssh") {
+    return { page: "ssh", sshFilterMachine: null };
+  }
+  if (cleaned.startsWith("ssh/")) {
+    const machine = decodeURIComponent(cleaned.slice(4));
+    return { page: "ssh", sshFilterMachine: machine || null };
+  }
+  return { page: "main", sshFilterMachine: null };
+}
+
+function hashForRoute(page: ActivePage, filterMachine: string | null): string {
+  if (page === "tokens") {
+    return "#tokens";
+  }
+  if (page === "ssh") {
+    return filterMachine ? `#ssh/${encodeURIComponent(filterMachine)}` : "#ssh";
+  }
+  return window.location.pathname + window.location.search;
+}
+
+function routeKeyFor(page: ActivePage, filterMachine: string | null): string {
+  return page === "ssh" && filterMachine ? `ssh:${filterMachine}` : page;
+}
 
 function parseCardKey(key: string, isHub: boolean): IParsedCardKey {
   if (!isHub) {
@@ -99,8 +138,10 @@ function parseCardKey(key: string, isHub: boolean): IParsedCardKey {
   return { machine: key.slice(0, separator), providerId: key.slice(separator + 2) };
 }
 
-export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement {
+function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement {
+  const { theme, setTheme } = useTheme();
   const isHub = initialIsHub ?? document.body.dataset.mode === "hub";
+  const initialRoute = parseRouteFromHash(window.location.hash);
   const [version, setVersion] = useState("");
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -108,8 +149,9 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
   const [gateError, setGateError] = useState("");
   const [connectionKind, setConnectionKind] = useState<ConnectionIndicatorKind>("retry");
   const [connectionLabel, setConnectionLabel] = useState("Connecting");
-  const [activePage, setActivePage] = useState<ActivePage>("main");
-  const [sshFilterMachine, setSshFilterMachine] = useState<string | null>(null);
+  const [activePage, setActivePage] = useState<ActivePage>(initialRoute.page);
+  const [sshFilterMachine, setSshFilterMachine] = useState<string | null>(initialRoute.sshFilterMachine);
+  const scrollPositionsRef = useRef<Record<string, number>>({});
 
   const [machineCards, setMachineCards] = useState<IProviderCard[]>([]);
   const [isLocalSshEnabled, setIsLocalSshEnabled] = useState(false);
@@ -150,6 +192,33 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
     const fastTimer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(fastTimer);
   }, []);
+
+  useEffect(() => {
+    function handlePopState(): void {
+      const next = parseRouteFromHash(window.location.hash);
+      setActivePage(next.page);
+      setSshFilterMachine(next.sshFilterMachine);
+      const savedY = scrollPositionsRef.current[routeKeyFor(next.page, next.sshFilterMachine)] ?? 0;
+      window.requestAnimationFrame(() => window.scrollTo(0, savedY));
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const navigateTo = useCallback(
+    (nextPage: ActivePage, nextFilter: string | null): void => {
+      scrollPositionsRef.current[routeKeyFor(activePage, sshFilterMachine)] = window.scrollY;
+      setActivePage(nextPage);
+      setSshFilterMachine(nextFilter);
+      const targetUrl = hashForRoute(nextPage, nextFilter);
+      const currentUrl = window.location.hash || window.location.pathname + window.location.search;
+      if (targetUrl !== currentUrl) {
+        window.history.pushState({ page: nextPage, sshFilterMachine: nextFilter }, "", targetUrl);
+      }
+      window.scrollTo(0, 0);
+    },
+    [activePage, sshFilterMachine],
+  );
 
   const closeStream = useCallback((): void => {
     if (retryTimerRef.current !== null) {
@@ -608,15 +677,7 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
   }
 
   function handleOpenTokens(): void {
-    setActivePage((current) => {
-      const next = current === "tokens" ? "main" : "tokens";
-      if (next === "tokens") {
-        window.history.replaceState(null, "", "#tokens");
-      } else {
-        window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      }
-      return next;
-    });
+    navigateTo(activePage === "tokens" ? "main" : "tokens", null);
   }
 
   const availableMachineCards = [...machineCards]
@@ -636,328 +697,329 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
   const maxWidthClass = isHub ? "max-w-[1380px]" : "max-w-[880px]";
 
   return (
-    <div data-testid="DashboardApp">
-      <ThemeProvider defaultTheme="system">
-        <DensityProvider density="comfortable" touchOnMobile>
-          <div className="min-h-screen bg-background text-foreground">
-            <DashboardHeader
-              isHub={isHub}
-              version={version}
-              machineCount={machines.length}
-              connectionKind={connectionKind}
-              connectionLabel={connectionLabel}
-              isGated={isGated}
-              activePage={activePage}
-              isCheckingAll={isCheckingAll || anyCardChecking}
-              isCheckAllDisabled={isCheckAllDisabled}
-              onOpenSsh={() => {
-                if (activePage !== "ssh" && connectionKind === "retry") {
-                  void loadSnapshot();
-                }
-                setSshFilterMachine(null);
-                setActivePage((current) => (current === "ssh" ? "main" : "ssh"));
-              }}
-              onOpenUpgrades={() => {
-                setActivePage("main");
-                setIsUpgradesOpen(true);
-              }}
-              onToggleTokens={handleOpenTokens}
-              onCheckAll={() => void handleCheckAll()}
-            />
+    <div className="min-h-screen bg-background text-foreground">
+      <DashboardHeader
+        isHub={isHub}
+        version={version}
+        machineCount={machines.length}
+        connectionKind={connectionKind}
+        connectionLabel={connectionLabel}
+        isGated={isGated}
+        activePage={activePage}
+        isCheckingAll={isCheckingAll || anyCardChecking}
+        isCheckAllDisabled={isCheckAllDisabled}
+        theme={theme}
+        onThemeChange={setTheme}
+        onOpenSsh={() => {
+          if (activePage !== "ssh" && connectionKind === "retry") {
+            void loadSnapshot();
+          }
+          navigateTo(activePage === "ssh" ? "main" : "ssh", null);
+        }}
+        onOpenUpgrades={() => {
+          navigateTo("main", null);
+          setIsUpgradesOpen(true);
+        }}
+        onToggleTokens={handleOpenTokens}
+        onCheckAll={() => void handleCheckAll()}
+      />
 
-            <main className={`mx-auto px-4 py-5 ${maxWidthClass}`}>
-              {isGated ? (
-                <AccessGate
-                  isHub={isHub}
-                  initialError={gateError}
-                  onAuthenticated={() => {
-                    setIsGated(false);
-                    setGateError("");
-                    void boot();
-                  }}
-                />
-              ) : !isLoaded ? (
-                <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-                  <Spinner />
-                  <span>Loading…</span>
-                </div>
-              ) : loadError ? (
-                <Alert variant="destructive">
-                  <AlertDescription>Couldn&apos;t load the dashboard: {loadError}</AlertDescription>
-                </Alert>
-              ) : activePage === "tokens" ? (
-                <TokensPage
-                  isHub={isHub}
-                  sampleMachine={sampleMachine}
-                  onBack={() => {
-                    setActivePage("main");
-                    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-                  }}
-                  onToastError={(message) => toast.error(message)}
-                  onUnauthorized={handleUnauthorized}
-                />
-              ) : activePage === "ssh" ? (
-                <SshPage
-                  isHub={isHub}
-                  machines={machines}
-                  isLocalSshEnabled={isLocalSshEnabled}
-                  filterMachine={sshFilterMachine}
-                  onRefreshMachines={loadSnapshot}
-                  onBack={() => setActivePage("main")}
-                  onClearFilter={() => setSshFilterMachine(null)}
-                  onUnauthorized={handleUnauthorized}
-                />
-              ) : isHub ? (
-                <HubMatrix
-                  machines={machines}
-                  hasCodexFleet={hasCodexFleet}
-                  selectedKey={effectiveSelectedKey}
-                  selectedMachine={effectiveSelectedMachine}
-                  selectedProvider={effectiveSelectedProvider}
-                  uiStates={uiStates}
-                  signInQueue={signInQueue}
-                  nowMs={nowMs}
-                  sshInventory={sshInventory}
-                  isSshLoading={isSshLoading}
-                  sshError={sshError}
-                  onSelectCell={(machine, pid) => {
-                    setSelectedProvider(null);
-                    setSelectedMachine(machine);
-                    setSelectedKey(cardKeyFor(machine, pid));
-                  }}
-                  onSelectMachine={(machine) => {
-                    setSelectedProvider(null);
-                    setSelectedMachine(machine);
-                    const host = machines.find((item) => item.name === machine);
-                    const firstAvail = host?.providers
-                      .filter((card) => card.descriptor.available)
-                      .sort((left, right) => compareAlpha(left.descriptor.id, right.descriptor.id))[0];
-                    setSelectedKey(firstAvail ? cardKeyFor(machine, firstAvail.descriptor.id) : null);
-                  }}
-                  onSelectProvider={(pid) => {
-                    setSelectedProvider(pid);
-                    setSelectedKey(null);
-                  }}
-                  onStartQueue={(pid, hosts) => {
-                    const first = hosts[0];
-                    if (!first) {
-                      return;
-                    }
-                    setSignInQueue({ providerId: pid, hosts, currentIndex: 0 });
-                    setSelectedProvider(null);
-                    setSelectedMachine(first);
-                    setSelectedKey(cardKeyFor(first, pid));
-                  }}
-                  onSkipQueue={() => {
-                    if (!signInQueue) {
-                      return;
-                    }
-                    const nextIndex = signInQueue.currentIndex + 1;
-                    const nextHost = signInQueue.hosts[nextIndex];
-                    if (nextHost) {
-                      setSignInQueue({ ...signInQueue, currentIndex: nextIndex });
-                      setSelectedProvider(null);
-                      setSelectedMachine(nextHost);
-                      setSelectedKey(cardKeyFor(nextHost, signInQueue.providerId));
-                    } else {
-                      setSignInQueue(null);
-                    }
-                  }}
-                  onStopQueue={() => setSignInQueue(null)}
-                  onToggleExpand={(key) => updateCardUi(key, (prev) => ({ ...prev, isExpanded: !prev.isExpanded }))}
-                  onCheck={(key) => void handleCardCheck(key)}
-                  onLogin={(key, method) => void handleCardLogin(key, method)}
-                  onOpenFleetLogin={() => setIsFleetCodexOpen(true)}
-                  onOpenFleetSync={(pid, preferredSource) =>
-                    setFleetSyncState({ isOpen: true, providerId: pid, preferredSource })
-                  }
-                  onInputChange={(key, value) => updateCardUi(key, (prev) => ({ ...prev, inputValue: value }))}
-                  onSubmitSession={(key) => void handleSubmitSession(key)}
-                  onCancelSession={(key) => void handleCancelSession(key)}
-                  onDismissSession={(key) => void handleDismissSession(key)}
-                  onRequestLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: true }))}
-                  onCancelLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false }))}
-                  onConfirmLogout={(key) => void handleConfirmLogout(key)}
-                  onToastError={(message) => toast.error(message)}
-                  onRefreshSsh={() => void refreshInlineSsh()}
-                  onManageSsh={() => {
-                    setSshFilterMachine(effectiveSelectedMachine);
-                    setActivePage("ssh");
-                  }}
-                  onUnlockSshKey={(entry) => setInlineUnlockKey(entry)}
-                  onUnloadSshKey={(entry) => {
-                    void postSshRemove(activeSshTarget.apiMachine, entry.fingerprint, handleUnauthorized)
-                      .then(() => refreshInlineSsh())
-                      .catch((error: unknown) => {
-                        toast.error(error instanceof Error ? error.message : "Unload failed");
-                      });
-                  }}
-                />
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {machineCards.length === 0 ? (
-                    <Card>
-                      <CardHeader>
-                        <CardTitle>No providers enabled</CardTitle>
-                      </CardHeader>
-                      <CardContent>
-                        <div className="machine-note flex flex-col gap-2 text-xs text-muted-foreground">
-                          <p className="m-0">
-                            Save a provider selection in{" "}
-                            <code className="rounded bg-muted px-1 py-0.5">~/.config/agent-auth/config.toml</code> (or{" "}
-                            <code className="rounded bg-muted px-1 py-0.5">
-                              $XDG_CONFIG_HOME/agent-auth/config.toml
-                            </code>
-                            ) or pass <code className="rounded bg-muted px-1 py-0.5">--config</code>:
-                          </p>
-                          <pre className="m-0 rounded-md bg-muted p-3 text-xs text-foreground">
-                            {`[dashboard]\nproviders = ["codex", "claude", "gh"]`}
-                          </pre>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  ) : availableMachineCards.length === 0 ? (
-                    <p className="machine-note rounded-lg border border-dashed border-border p-4 text-xs text-muted-foreground">
-                      None of the enabled CLIs are installed on this machine.
+      <main className={`mx-auto px-4 py-5 ${maxWidthClass}`}>
+        {isGated ? (
+          <AccessGate
+            isHub={isHub}
+            initialError={gateError}
+            onAuthenticated={() => {
+              setIsGated(false);
+              setGateError("");
+              void boot();
+            }}
+          />
+        ) : !isLoaded ? (
+          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
+            <Spinner />
+            <span>Loading…</span>
+          </div>
+        ) : loadError ? (
+          <Alert variant="destructive">
+            <AlertDescription>Couldn&apos;t load the dashboard: {loadError}</AlertDescription>
+          </Alert>
+        ) : activePage === "tokens" ? (
+          <TokensPage
+            isHub={isHub}
+            sampleMachine={sampleMachine}
+            onBack={() => navigateTo("main", null)}
+            onToastError={(message) => toast.error(message)}
+            onUnauthorized={handleUnauthorized}
+          />
+        ) : activePage === "ssh" ? (
+          <SshPage
+            isHub={isHub}
+            machines={machines}
+            isLocalSshEnabled={isLocalSshEnabled}
+            filterMachine={sshFilterMachine}
+            onRefreshMachines={loadSnapshot}
+            onBack={() => navigateTo("main", null)}
+            onClearFilter={() => navigateTo("ssh", null)}
+            onUnauthorized={handleUnauthorized}
+          />
+        ) : isHub ? (
+          <HubMatrix
+            machines={machines}
+            hasCodexFleet={hasCodexFleet}
+            selectedKey={effectiveSelectedKey}
+            selectedMachine={effectiveSelectedMachine}
+            selectedProvider={effectiveSelectedProvider}
+            uiStates={uiStates}
+            signInQueue={signInQueue}
+            nowMs={nowMs}
+            sshInventory={sshInventory}
+            isSshLoading={isSshLoading}
+            sshError={sshError}
+            onSelectCell={(machine, pid) => {
+              setSelectedProvider(null);
+              setSelectedMachine(machine);
+              setSelectedKey(cardKeyFor(machine, pid));
+            }}
+            onSelectMachine={(machine) => {
+              setSelectedProvider(null);
+              setSelectedMachine(machine);
+              const host = machines.find((item) => item.name === machine);
+              const firstAvail = host?.providers
+                .filter((card) => card.descriptor.available)
+                .sort((left, right) => compareAlpha(left.descriptor.id, right.descriptor.id))[0];
+              setSelectedKey(firstAvail ? cardKeyFor(machine, firstAvail.descriptor.id) : null);
+            }}
+            onSelectProvider={(pid) => {
+              setSelectedProvider(pid);
+              setSelectedKey(null);
+            }}
+            onStartQueue={(pid, hosts) => {
+              const first = hosts[0];
+              if (!first) {
+                return;
+              }
+              setSignInQueue({ providerId: pid, hosts, currentIndex: 0 });
+              setSelectedProvider(null);
+              setSelectedMachine(first);
+              setSelectedKey(cardKeyFor(first, pid));
+            }}
+            onSkipQueue={() => {
+              if (!signInQueue) {
+                return;
+              }
+              const nextIndex = signInQueue.currentIndex + 1;
+              const nextHost = signInQueue.hosts[nextIndex];
+              if (nextHost) {
+                setSignInQueue({ ...signInQueue, currentIndex: nextIndex });
+                setSelectedProvider(null);
+                setSelectedMachine(nextHost);
+                setSelectedKey(cardKeyFor(nextHost, signInQueue.providerId));
+              } else {
+                setSignInQueue(null);
+              }
+            }}
+            onStopQueue={() => setSignInQueue(null)}
+            onToggleExpand={(key) => updateCardUi(key, (prev) => ({ ...prev, isExpanded: !prev.isExpanded }))}
+            onCheck={(key) => void handleCardCheck(key)}
+            onLogin={(key, method) => void handleCardLogin(key, method)}
+            onOpenFleetLogin={() => setIsFleetCodexOpen(true)}
+            onOpenFleetSync={(pid, preferredSource) =>
+              setFleetSyncState({ isOpen: true, providerId: pid, preferredSource })
+            }
+            onInputChange={(key, value) => updateCardUi(key, (prev) => ({ ...prev, inputValue: value }))}
+            onSubmitSession={(key) => void handleSubmitSession(key)}
+            onCancelSession={(key) => void handleCancelSession(key)}
+            onDismissSession={(key) => void handleDismissSession(key)}
+            onRequestLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: true }))}
+            onCancelLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false }))}
+            onConfirmLogout={(key) => void handleConfirmLogout(key)}
+            onToastError={(message) => toast.error(message)}
+            onRefreshSsh={() => void refreshInlineSsh()}
+            onManageSsh={() => navigateTo("ssh", effectiveSelectedMachine)}
+            onUnlockSshKey={(entry) => setInlineUnlockKey(entry)}
+            onUnloadSshKey={(entry) => {
+              void postSshRemove(activeSshTarget.apiMachine, entry.fingerprint, handleUnauthorized)
+                .then(() => refreshInlineSsh())
+                .catch((error: unknown) => {
+                  toast.error(error instanceof Error ? error.message : "Unload failed");
+                });
+            }}
+          />
+        ) : (
+          <div className="flex flex-col gap-3">
+            {machineCards.length === 0 ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>No providers enabled</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="machine-note flex flex-col gap-2 text-xs text-muted-foreground">
+                    <p className="m-0">
+                      Save a provider selection in{" "}
+                      <code className="rounded bg-muted px-1 py-0.5">~/.config/agent-auth/config.toml</code> (or{" "}
+                      <code className="rounded bg-muted px-1 py-0.5">$XDG_CONFIG_HOME/agent-auth/config.toml</code>) or
+                      pass <code className="rounded bg-muted px-1 py-0.5">--config</code>:
                     </p>
-                  ) : (
-                    <div className="overflow-hidden rounded-lg border border-border bg-card">
-                      {availableMachineCards.map((card) => {
-                        const key = card.descriptor.id;
-                        return (
-                          <ProviderCard
-                            key={key}
-                            card={card}
-                            machine={null}
-                            isHub={false}
-                            isOnline={true}
-                            hasCodexFleet={false}
-                            hasSyncTargets={false}
-                            uiState={uiStates[key] ?? DEFAULT_CARD_UI_STATE}
-                            nowMs={nowMs}
-                            onToggleExpand={(targetKey) =>
-                              updateCardUi(targetKey, (prev) => ({ ...prev, isExpanded: !prev.isExpanded }))
-                            }
-                            onCheck={(targetKey) => void handleCardCheck(targetKey)}
-                            onLogin={(targetKey, method) => void handleCardLogin(targetKey, method)}
-                            onOpenFleetLogin={() => undefined}
-                            onOpenFleetSync={() => undefined}
-                            onInputChange={(targetKey, value) =>
-                              updateCardUi(targetKey, (prev) => ({ ...prev, inputValue: value }))
-                            }
-                            onSubmitSession={(targetKey) => void handleSubmitSession(targetKey)}
-                            onCancelSession={(targetKey) => void handleCancelSession(targetKey)}
-                            onDismissSession={(targetKey) => void handleDismissSession(targetKey)}
-                            onRequestLogout={(targetKey) =>
-                              updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: true }))
-                            }
-                            onCancelLogout={(targetKey) =>
-                              updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: false }))
-                            }
-                            onConfirmLogout={(targetKey) => void handleConfirmLogout(targetKey)}
-                            onToastError={(message) => toast.error(message)}
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {isLocalSshEnabled ? (
-                    <SshSummary
+                    <pre className="m-0 rounded-md bg-muted p-3 text-xs text-foreground">
+                      {`[dashboard]\nproviders = ["codex", "claude", "gh"]`}
+                    </pre>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : availableMachineCards.length === 0 ? (
+              <p className="machine-note rounded-lg border border-dashed border-border p-4 text-xs text-muted-foreground">
+                None of the enabled CLIs are installed on this machine.
+              </p>
+            ) : (
+              <div className="overflow-hidden rounded-lg border border-border bg-card">
+                {availableMachineCards.map((card) => {
+                  const key = card.descriptor.id;
+                  return (
+                    <ProviderCard
+                      key={key}
+                      card={card}
+                      machine={null}
                       isHub={false}
-                      inventory={sshInventory}
-                      isLoading={isSshLoading}
-                      errorMessage={sshError}
-                      onRefresh={() => void refreshInlineSsh()}
-                      onManage={() => setActivePage("ssh")}
-                      onUnlockKey={(entry) => setInlineUnlockKey(entry)}
-                      onUnloadKey={(entry) => {
-                        void postSshRemove(null, entry.fingerprint, handleUnauthorized)
-                          .then(() => refreshInlineSsh())
-                          .catch((error: unknown) => {
-                            toast.error(error instanceof Error ? error.message : "Unload failed");
-                          });
-                      }}
+                      isOnline={true}
+                      hasCodexFleet={false}
+                      hasSyncTargets={false}
+                      uiState={uiStates[key] ?? DEFAULT_CARD_UI_STATE}
+                      nowMs={nowMs}
+                      onToggleExpand={(targetKey) =>
+                        updateCardUi(targetKey, (prev) => ({ ...prev, isExpanded: !prev.isExpanded }))
+                      }
+                      onCheck={(targetKey) => void handleCardCheck(targetKey)}
+                      onLogin={(targetKey, method) => void handleCardLogin(targetKey, method)}
+                      onOpenFleetLogin={() => undefined}
+                      onOpenFleetSync={() => undefined}
+                      onInputChange={(targetKey, value) =>
+                        updateCardUi(targetKey, (prev) => ({ ...prev, inputValue: value }))
+                      }
+                      onSubmitSession={(targetKey) => void handleSubmitSession(targetKey)}
+                      onCancelSession={(targetKey) => void handleCancelSession(targetKey)}
+                      onDismissSession={(targetKey) => void handleDismissSession(targetKey)}
+                      onRequestLogout={(targetKey) =>
+                        updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: true }))
+                      }
+                      onCancelLogout={(targetKey) =>
+                        updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: false }))
+                      }
+                      onConfirmLogout={(targetKey) => void handleConfirmLogout(targetKey)}
+                      onToastError={(message) => toast.error(message)}
                     />
-                  ) : null}
-                </div>
-              )}
-            </main>
+                  );
+                })}
+              </div>
+            )}
 
-            {isHub ? (
-              <>
-                <UpgradesDialog
-                  isOpen={isUpgradesOpen}
-                  onClose={() => setIsUpgradesOpen(false)}
-                  onUnauthorized={handleUnauthorized}
-                />
-                {isFleetCodexOpen ? (
-                  <FleetCodexDialog
-                    isOpen={true}
-                    machines={machines}
-                    fallbackMachine={effectiveSelectedMachine}
-                    supportedMethods={codexDescriptor?.supported_methods ?? ["device", "oauth"]}
-                    defaultMethod={codexDescriptor?.default_method ?? "device"}
-                    onClose={() => setIsFleetCodexOpen(false)}
-                    onSingleMachineLogin={(machine: string, method: AuthMethod) => {
-                      void handleCardLogin(cardKeyFor(machine, "codex"), method);
-                    }}
-                    onUnauthorized={handleUnauthorized}
-                  />
-                ) : null}
-                {fleetSyncState.isOpen ? (
-                  <FleetSyncDialog
-                    key={`${fleetSyncState.providerId ?? ""}-${fleetSyncState.preferredSource ?? ""}`}
-                    isOpen={true}
-                    providerId={fleetSyncState.providerId}
-                    preferredSource={fleetSyncState.preferredSource}
-                    machines={machines}
-                    onClose={() => setFleetSyncState({ isOpen: false, providerId: null, preferredSource: null })}
-                    onUnauthorized={handleUnauthorized}
-                  />
-                ) : null}
-              </>
-            ) : null}
-
-            {inlineUnlockKey ? (
-              <SshUnlockDialog
-                key={inlineUnlockKey.fingerprint}
-                isOpen={true}
-                isHub={isHub}
-                title={inlineUnlockKey.name || inlineUnlockKey.file || inlineUnlockKey.algorithm}
-                fingerprint={inlineUnlockKey.fingerprint}
-                rows={[
-                  {
-                    machine: activeSshTarget.apiMachine ?? "local",
-                    hostLabel: activeSshTarget.apiMachine
-                      ? hostLabelFor(
-                          machines.find((item) => item.name === activeSshTarget.apiMachine) ?? {
-                            ssh_enabled: true,
-                            name: activeSshTarget.apiMachine,
-                            display_name: null,
-                            state: "online",
-                            since: null,
-                            version: null,
-                            providers: [],
-                          },
-                        )
-                      : "This machine",
-                    available: Boolean(sshInventory?.available),
-                    loaded: inlineUnlockKey.loaded,
-                    requested: inlineUnlockKey.requested,
-                    file: inlineUnlockKey.file,
-                    name: inlineUnlockKey.name,
-                  },
-                ]}
-                onClose={() => setInlineUnlockKey(null)}
-                onUnlocked={() => void refreshInlineSsh()}
-                onUnauthorized={handleUnauthorized}
+            {isLocalSshEnabled ? (
+              <SshSummary
+                isHub={false}
+                inventory={sshInventory}
+                isLoading={isSshLoading}
+                errorMessage={sshError}
+                onRefresh={() => void refreshInlineSsh()}
+                onManage={() => navigateTo("ssh", null)}
+                onUnlockKey={(entry) => setInlineUnlockKey(entry)}
+                onUnloadKey={(entry) => {
+                  void postSshRemove(null, entry.fingerprint, handleUnauthorized)
+                    .then(() => refreshInlineSsh())
+                    .catch((error: unknown) => {
+                      toast.error(error instanceof Error ? error.message : "Unload failed");
+                    });
+                }}
               />
             ) : null}
-
-            <Sonner />
           </div>
-        </DensityProvider>
+        )}
+      </main>
+
+      {isHub ? (
+        <>
+          <UpgradesDialog
+            isOpen={isUpgradesOpen}
+            onClose={() => setIsUpgradesOpen(false)}
+            onUnauthorized={handleUnauthorized}
+          />
+          {isFleetCodexOpen ? (
+            <FleetCodexDialog
+              isOpen={true}
+              machines={machines}
+              fallbackMachine={effectiveSelectedMachine}
+              supportedMethods={codexDescriptor?.supported_methods ?? ["device", "oauth"]}
+              defaultMethod={codexDescriptor?.default_method ?? "device"}
+              onClose={() => setIsFleetCodexOpen(false)}
+              onSingleMachineLogin={(machine: string, method: AuthMethod) => {
+                void handleCardLogin(cardKeyFor(machine, "codex"), method);
+              }}
+              onUnauthorized={handleUnauthorized}
+            />
+          ) : null}
+          {fleetSyncState.isOpen ? (
+            <FleetSyncDialog
+              key={`${fleetSyncState.providerId ?? ""}-${fleetSyncState.preferredSource ?? ""}`}
+              isOpen={true}
+              providerId={fleetSyncState.providerId}
+              preferredSource={fleetSyncState.preferredSource}
+              machines={machines}
+              onClose={() => setFleetSyncState({ isOpen: false, providerId: null, preferredSource: null })}
+              onUnauthorized={handleUnauthorized}
+            />
+          ) : null}
+        </>
+      ) : null}
+
+      {inlineUnlockKey ? (
+        <SshUnlockDialog
+          key={inlineUnlockKey.fingerprint}
+          isOpen={true}
+          isHub={isHub}
+          title={inlineUnlockKey.name || inlineUnlockKey.file || inlineUnlockKey.algorithm}
+          fingerprint={inlineUnlockKey.fingerprint}
+          rows={[
+            {
+              machine: activeSshTarget.apiMachine ?? "local",
+              hostLabel: activeSshTarget.apiMachine
+                ? hostLabelFor(
+                    machines.find((item) => item.name === activeSshTarget.apiMachine) ?? {
+                      ssh_enabled: true,
+                      name: activeSshTarget.apiMachine,
+                      display_name: null,
+                      state: "online",
+                      since: null,
+                      version: null,
+                      providers: [],
+                    },
+                  )
+                : "This machine",
+              available: Boolean(sshInventory?.available),
+              loaded: inlineUnlockKey.loaded,
+              requested: inlineUnlockKey.requested,
+              file: inlineUnlockKey.file,
+              name: inlineUnlockKey.name,
+            },
+          ]}
+          onClose={() => setInlineUnlockKey(null)}
+          onUnlocked={() => void refreshInlineSsh()}
+          onUnauthorized={handleUnauthorized}
+        />
+      ) : null}
+
+      <Sonner />
+    </div>
+  );
+}
+
+export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement {
+  return (
+    <div data-testid="DashboardApp">
+      <ThemeProvider defaultTheme="system">
+        <TooltipProvider>
+          <DensityProvider density="comfortable" touchOnMobile>
+            <DashboardAppContent initialIsHub={initialIsHub} />
+          </DensityProvider>
+        </TooltipProvider>
       </ThemeProvider>
     </div>
   );

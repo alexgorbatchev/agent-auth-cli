@@ -1,6 +1,30 @@
-import { Badge, Button, Spinner } from "@alexgorbatchev/shadcn";
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Spinner,
+} from "@alexgorbatchev/shadcn";
+import {
+  ArrowUpCircleIcon,
+  CheckIcon,
+  KeyRoundIcon,
+  MonitorIcon,
+  MoonIcon,
+  RefreshCwIcon,
+  SunIcon,
+  TerminalIcon,
+} from "lucide-react";
 import type { ReactElement } from "react";
-import type { ActivePage, ConnectionIndicatorKind, VoidCallback } from "../types";
+import type {
+  ActivePage,
+  ConnectionIndicatorKind,
+  DashboardThemeMode,
+  ThemeChangeCallback,
+  VoidCallback,
+} from "../types";
 
 export interface IDashboardHeaderProps {
   isHub: boolean;
@@ -12,10 +36,33 @@ export interface IDashboardHeaderProps {
   activePage: ActivePage;
   isCheckingAll: boolean;
   isCheckAllDisabled: boolean;
+  theme: DashboardThemeMode;
+  onThemeChange: ThemeChangeCallback;
   onOpenSsh: VoidCallback;
   onOpenUpgrades: VoidCallback;
   onToggleTokens: VoidCallback;
   onCheckAll: VoidCallback;
+}
+
+interface IThemeOption {
+  value: DashboardThemeMode;
+  label: string;
+}
+
+const THEME_OPTIONS: readonly IThemeOption[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
+
+function renderThemeIcon(theme: DashboardThemeMode): ReactElement {
+  if (theme === "light") {
+    return <SunIcon size={14} />;
+  }
+  if (theme === "dark") {
+    return <MoonIcon size={14} />;
+  }
+  return <MonitorIcon size={14} />;
 }
 
 export function DashboardHeader({
@@ -28,6 +75,8 @@ export function DashboardHeader({
   activePage,
   isCheckingAll,
   isCheckAllDisabled,
+  theme,
+  onThemeChange,
   onOpenSsh,
   onOpenUpgrades,
   onToggleTokens,
@@ -51,52 +100,79 @@ export function DashboardHeader({
           </span>
         </div>
 
-        {!isGated ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span id="conn" role="status" aria-live="polite">
-              <Badge variant={badgeVariant}>
-                <span id="conn-text">{connectionLabel}</span>
-              </Badge>
-            </span>
-            <Button
-              id="ssh"
-              type="button"
-              variant={activePage === "ssh" ? "secondary" : "outline"}
-              size="sm"
-              aria-current={activePage === "ssh" ? "page" : undefined}
-              onClick={onOpenSsh}
-            >
-              SSH keys
-            </Button>
-            {isHub ? (
-              <Button id="upgrades" type="button" variant="outline" size="sm" onClick={onOpenUpgrades}>
-                Upgrades
+        <div className="flex flex-wrap items-center gap-2">
+          {!isGated ? (
+            <>
+              <span id="conn" role="status" aria-live="polite">
+                <Badge variant={badgeVariant}>
+                  <span id="conn-text">{connectionLabel}</span>
+                </Badge>
+              </span>
+              <Button
+                id="ssh"
+                type="button"
+                variant={activePage === "ssh" ? "secondary" : "outline"}
+                size="sm"
+                aria-current={activePage === "ssh" ? "page" : undefined}
+                onClick={onOpenSsh}
+              >
+                <KeyRoundIcon size={14} />
+                SSH keys
               </Button>
-            ) : null}
-            <Button
-              id="tokens"
-              type="button"
-              variant={activePage === "tokens" ? "secondary" : "outline"}
-              size="sm"
-              aria-current={activePage === "tokens" ? "page" : undefined}
-              onClick={onToggleTokens}
+              {isHub ? (
+                <Button id="upgrades" type="button" variant="outline" size="sm" onClick={onOpenUpgrades}>
+                  <ArrowUpCircleIcon size={14} />
+                  Upgrades
+                </Button>
+              ) : null}
+              <Button
+                id="tokens"
+                type="button"
+                variant={activePage === "tokens" ? "secondary" : "outline"}
+                size="sm"
+                aria-current={activePage === "tokens" ? "page" : undefined}
+                onClick={onToggleTokens}
+              >
+                <TerminalIcon size={14} />
+                CLI tokens
+              </Button>
+              <Button
+                id="check-all"
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isCheckAllDisabled || isCheckingAll}
+                aria-busy={isCheckingAll || undefined}
+                onClick={onCheckAll}
+              >
+                {isCheckingAll ? <Spinner /> : <RefreshCwIcon size={14} />}
+                {isCheckingAll ? "Checking…" : "Check all"}
+              </Button>
+            </>
+          ) : null}
+
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button id="theme-toggle" type="button" variant="outline" size="sm" aria-label="Theme" />}
             >
-              CLI tokens
-            </Button>
-            <Button
-              id="check-all"
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isCheckAllDisabled || isCheckingAll}
-              aria-busy={isCheckingAll || undefined}
-              onClick={onCheckAll}
-            >
-              {isCheckingAll ? <Spinner /> : null}
-              {isCheckingAll ? "Checking…" : "Check all"}
-            </Button>
-          </div>
-        ) : null}
+              {renderThemeIcon(theme)}
+              <span className="hidden sm:inline">Theme</span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {THEME_OPTIONS.map((option) => (
+                <DropdownMenuItem key={option.value} onClick={() => onThemeChange(option.value)}>
+                  <span className="flex w-full items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2">
+                      {renderThemeIcon(option.value)}
+                      <span>{option.label}</span>
+                    </span>
+                    {theme === option.value ? <CheckIcon size={12} /> : null}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
     </header>
   );
