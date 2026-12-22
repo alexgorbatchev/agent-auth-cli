@@ -1,0 +1,611 @@
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  ButtonLink,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
+  Spinner,
+} from "@alexgorbatchev/shadcn";
+import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { useState, type FormEvent, type ReactElement } from "react";
+import { INPUT_LABELS, METHOD_LABELS } from "../constants";
+import {
+  accountFactsFor,
+  accountIdentityFor,
+  accountSummaryFor,
+  cardKeyFor,
+  cellSummaryFor,
+  copyTextToClipboard,
+  displayNameFor,
+  formatAgo,
+  formatCountdown,
+  isSessionActive,
+  sanitizeWebUrl,
+} from "../lib/format";
+import type {
+  AuthMethod,
+  ICardUiState,
+  IProviderCard,
+  LoginMethod,
+  StringCallback,
+  StringPairCallback,
+} from "../types";
+import { ProviderMark } from "./ProviderMark";
+
+export type CardLoginHandler = (key: string, method: LoginMethod) => void;
+export type FleetSyncOpenHandler = (providerId: string, preferredSource: string | null) => void;
+
+export interface IProviderCardProps {
+  card: IProviderCard;
+  machine: string | null;
+  isHub: boolean;
+  isOnline: boolean;
+  hasCodexFleet: boolean;
+  hasSyncTargets: boolean;
+  uiState: ICardUiState;
+  nowMs: number;
+  onToggleExpand: StringCallback;
+  onCheck: StringCallback;
+  onLogin: CardLoginHandler;
+  onOpenFleetLogin: StringCallback;
+  onOpenFleetSync: FleetSyncOpenHandler;
+  onInputChange: StringPairCallback;
+  onSubmitSession: StringCallback;
+  onCancelSession: StringCallback;
+  onDismissSession: StringCallback;
+  onRequestLogout: StringCallback;
+  onCancelLogout: StringCallback;
+  onConfirmLogout: StringCallback;
+  onToastError: StringCallback;
+}
+
+export function ProviderCard({
+  card,
+  machine,
+  isHub,
+  isOnline,
+  hasCodexFleet,
+  hasSyncTargets,
+  uiState,
+  nowMs,
+  onToggleExpand,
+  onCheck,
+  onLogin,
+  onOpenFleetLogin,
+  onOpenFleetSync,
+  onInputChange,
+  onSubmitSession,
+  onCancelSession,
+  onDismissSession,
+  onRequestLogout,
+  onCancelLogout,
+  onConfirmLogout,
+  onToastError,
+}: IProviderCardProps): ReactElement {
+  const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const pid = card.descriptor.id;
+  const key = cardKeyFor(machine, pid);
+  const providerName = displayNameFor(pid);
+  const summary = cellSummaryFor(card, isOnline);
+  const report = card.check.report;
+  const isSignedIn = report?.status === "authenticated";
+  const facts = accountFactsFor(card);
+  const accountSummary = accountSummaryFor(card);
+  const session = card.session;
+  const isActive = isSessionActive(session?.status);
+  const isBusy = uiState.busyAction !== null || card.check.state === "checking" || card.logout.state === "running";
+  const isControlsDisabled = (isHub && !isOnline) || isBusy;
+  const isFleetCodexButton = isHub && hasCodexFleet && card.fleet_capable && report?.status === "unauthenticated";
+  const badgeVariant =
+    summary.kind === "ok"
+      ? "success"
+      : summary.kind === "warn"
+        ? "warning"
+        : summary.kind === "bad"
+          ? "destructive"
+          : summary.kind === "busy"
+            ? "secondary"
+            : "outline";
+
+  async function handleCopy(label: string, text: string): Promise<void> {
+    const didCopy = await copyTextToClipboard(text);
+    if (!didCopy) {
+      onToastError("Clipboard access was denied.");
+      return;
+    }
+    setCopiedTarget(label);
+    window.setTimeout(() => {
+      setCopiedTarget((current) => (current === label ? null : current));
+    }, 1400);
+  }
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    onSubmitSession(key);
+  }
+
+  const orderedMethods: AuthMethod[] = [
+    card.descriptor.default_method,
+    ...card.descriptor.supported_methods.filter((method) => method !== card.descriptor.default_method),
+  ];
+
+  const safeAuthUrl = sanitizeWebUrl(session?.auth_url);
+  const expectedInput = session?.expected_input ?? null;
+  const isInputStepShown = Boolean(expectedInput && expectedInput.kind !== "none");
+  const isInputRequired = Boolean(expectedInput?.required);
+  const inputStepLabel =
+    session?.method === "pairing"
+      ? expectedInput?.prompt || "Enter the 8-character pairing code."
+      : (expectedInput ? INPUT_LABELS[expectedInput.kind] : undefined) || expectedInput?.prompt || "Paste code";
+  const inputPlaceholder = session?.method === "pairing" ? "8-character code" : "Approval code";
+  const isStale = isHub && !isOnline;
+
+  return (
+    <section
+      id={`card-${key}`}
+      data-testid="ProviderCard"
+      aria-labelledby={`title-${key}`}
+      className={`card flex flex-col gap-3 border-b border-border bg-card px-4 py-3 last:border-b-0 ${isStale ? "stale border-dashed" : ""}`}
+    >
+      <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="flex min-h-10 items-start gap-3">
+          <ProviderMark providerId={pid} size="md" />
+          <div className="mr-auto min-w-0">
+            {facts.length > 0 ? (
+              <Collapsible open={uiState.isExpanded} onOpenChange={() => onToggleExpand(key)}>
+                <CollapsibleTrigger
+                  render={
+                    <button
+                      type="button"
+                      id={`title-${key}`}
+                      data-focus="details"
+                      className="disclosure inline-flex items-center gap-1 text-left text-sm font-semibold text-foreground hover:text-primary"
+                    />
+                  }
+                >
+                  <span>{providerName}</span>
+                  <span
+                    className={`inline-flex text-muted-foreground transition-transform ${uiState.isExpanded ? "rotate-90" : ""}`}
+                  >
+                    <ChevronRightIcon size={14} />
+                  </span>
+                </CollapsibleTrigger>
+              </Collapsible>
+            ) : (
+              <h2 id={`title-${key}`} className="m-0 text-sm font-semibold leading-6 text-foreground">
+                {providerName}
+              </h2>
+            )}
+            {accountSummary && !uiState.isExpanded ? (
+              <div className="break-words text-xs text-muted-foreground sm:truncate">{accountSummary}</div>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 flex-col items-end gap-0.5">
+            <span className={`badge ${summary.kind === "busy" ? "busy" : ""}`}>
+              <Badge variant={badgeVariant}>
+                {summary.kind === "busy" ? <Spinner /> : null}
+                {summary.label}
+              </Badge>
+            </span>
+            <span className="text-[11px] whitespace-nowrap text-muted-foreground">
+              {card.check.checked_at ? `Checked ${formatAgo(card.check.checked_at, nowMs)}` : "Not checked yet"}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 md:w-[336px]">
+          {isSignedIn && card.descriptor.supports_logout && !uiState.isConfirmingLogout && !isActive ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-focus="logout"
+              disabled={isControlsDisabled}
+              onClick={() => onRequestLogout(key)}
+            >
+              Sign out
+            </Button>
+          ) : null}
+
+          {isHub &&
+          isSignedIn &&
+          !card.fleet_managed &&
+          (card.sync_mode === "portable" || card.sync_mode === "lease") &&
+          hasSyncTargets &&
+          !isActive ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isControlsDisabled}
+              onClick={() => onOpenFleetSync(pid, machine)}
+            >
+              {card.sync_mode === "lease" ? "Lease to fleet…" : "Sync to fleet…"}
+            </Button>
+          ) : null}
+
+          <div className="slot-check md:w-[76px]">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              fullWidth
+              disabled={isControlsDisabled}
+              onClick={() => onCheck(key)}
+            >
+              {card.check.state === "checking" || uiState.busyAction === "check" ? <Spinner /> : null}
+              Check
+            </Button>
+          </div>
+
+          {!isActive ? (
+            <div className="slot-signin md:w-[144px]">
+              {isFleetCodexButton ? (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  fullWidth
+                  disabled={isControlsDisabled}
+                  onClick={() => onOpenFleetLogin(pid)}
+                >
+                  Sign in (fleet)…
+                </Button>
+              ) : card.descriptor.supported_methods.length > 1 ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant={isSignedIn ? "outline" : "default"}
+                        size="sm"
+                        fullWidth
+                        disabled={isControlsDisabled}
+                        aria-label={`Sign in method for ${providerName}`}
+                      />
+                    }
+                  >
+                    <span>{isSignedIn ? "Sign in again" : "Sign in"}</span>
+                    <ChevronDownIcon size={12} />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {orderedMethods.map((method) => (
+                      <DropdownMenuItem key={method} onClick={() => onLogin(key, method)}>
+                        {METHOD_LABELS[method] ?? method}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <Button
+                  type="button"
+                  variant={isSignedIn ? "outline" : "default"}
+                  size="sm"
+                  fullWidth
+                  disabled={isControlsDisabled}
+                  onClick={() => onLogin(key, card.descriptor.default_method)}
+                >
+                  {isSignedIn ? "Sign in again" : "Sign in"}
+                </Button>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {facts.length > 0 ? (
+        <Collapsible open={uiState.isExpanded} onOpenChange={() => onToggleExpand(key)}>
+          <CollapsibleContent>
+            <dl
+              id={`facts-${key}`}
+              className="facts grid grid-cols-[13ch_minmax(0,1fr)] gap-x-4 gap-y-1 pl-0 text-xs md:pl-10"
+            >
+              {facts.map((fact) => (
+                <div key={fact.label} className="contents">
+                  <dt className="text-muted-foreground">{fact.label}</dt>
+                  <dd className="m-0 break-words text-foreground">{fact.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </CollapsibleContent>
+        </Collapsible>
+      ) : null}
+
+      {report?.error && report.status !== "authenticated" ? (
+        <div className="pl-0 md:pl-10">
+          <Alert variant={report.status === "error" ? "destructive" : "default"}>
+            <AlertDescription>
+              <span className={report.status === "error" ? "note bad" : "note"}>
+                {report.error.message}
+                {report.error.hint ? <span className="block text-muted-foreground">{report.error.hint}</span> : null}
+              </span>
+            </AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
+
+      {uiState.isConfirmingLogout ? (
+        <div className="panel confirm rounded-md border border-destructive/60 bg-card p-3">
+          <div className="flex flex-col gap-2">
+            <h3 className="m-0 text-sm font-semibold">Sign out of {providerName}?</h3>
+            <p className="m-0 text-xs text-muted-foreground">
+              {pid === "twg" ? "This removes the selected Atlassian profile and all its local tokens. " : ""}
+              Agents on {machine ?? "this machine"} that use it will stop working until someone signs in again.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-focus="confirm"
+                onClick={() => onCancelLogout(key)}
+              >
+                Keep signed in
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={isControlsDisabled}
+                onClick={() => onConfirmLogout(key)}
+              >
+                Sign out
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {card.logout.state === "running" ? (
+        <div className="panel rounded-md border border-border bg-muted/40 p-3">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Spinner />
+            <span>Signing out…</span>
+          </div>
+        </div>
+      ) : null}
+
+      {card.logout.error ? (
+        <Alert variant="destructive">
+          <AlertTitle>Sign-out failed</AlertTitle>
+          <AlertDescription>
+            {card.logout.error.message}
+            {card.logout.error.hint ? ` ${card.logout.error.hint}` : ""}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {session ? (
+        <div className="panel rounded-md border border-border bg-muted/40 p-3.5">
+          {session.status === "starting" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <Spinner />
+                <span>Preparing the sign-in page…</span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isControlsDisabled}
+                onClick={() => onCancelSession(key)}
+              >
+                Cancel {formatCountdown(session.expires_at, nowMs)}
+              </Button>
+            </div>
+          ) : null}
+
+          {session.status === "exchanging" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <Spinner />
+                  <span>Finishing sign-in…</span>
+                </div>
+                <p className="m-0 text-xs text-muted-foreground">This usually takes a few seconds.</p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isControlsDisabled}
+                onClick={() => onCancelSession(key)}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : null}
+
+          {session.status === "awaiting_input" ? (
+            <div className="flex flex-col gap-3">
+              {!isHub ? (
+                <h3 className="m-0 text-sm font-semibold">
+                  Sign in to {providerName} · {METHOD_LABELS[session.method] ?? session.method}
+                </h3>
+              ) : null}
+
+              {pid === "fly" ? (
+                <p className="m-0 text-xs text-muted-foreground">
+                  Signing in to Fly.io clears saved WireGuard peers and other per-login settings on this machine.
+                </p>
+              ) : null}
+
+              {session.auth_url ? (
+                <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2">
+                  <span className="grid size-[22px] place-items-center rounded-full border border-border bg-card text-xs font-bold text-muted-foreground">
+                    1
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <span className="text-xs font-semibold">
+                      {session.method === "pairing"
+                        ? "Get a one-time pairing code"
+                        : "Open the sign-in page and approve access"}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {safeAuthUrl ? (
+                        <ButtonLink href={safeAuthUrl} target="_blank" rel="noopener noreferrer" size="sm">
+                          Open sign-in page
+                          <ExternalLinkIcon data-icon="inline-end" />
+                        </ButtonLink>
+                      ) : (
+                        <code className="rounded bg-card px-2 py-1 text-xs break-all">{session.auth_url}</code>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCopy("link", session.auth_url ?? "")}
+                      >
+                        {copiedTarget === "link" ? "Copied" : "Copy link"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {session.user_code ? (
+                <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2">
+                  <span className="grid size-[22px] place-items-center rounded-full border border-border bg-card text-xs font-bold text-muted-foreground">
+                    2
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <span className="text-xs font-semibold">Enter this one-time code when asked</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="code rounded-md border border-border bg-card px-3 py-1 text-lg font-semibold tracking-wider select-all">
+                        {session.user_code}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCopy("code", session.user_code ?? "")}
+                      >
+                        {copiedTarget === "code" ? "Copied" : "Copy code"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {isInputStepShown ? (
+                <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2">
+                  <span className="grid size-[22px] place-items-center rounded-full border border-border bg-card text-xs font-bold text-muted-foreground">
+                    {session.user_code ? "3" : "2"}
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <span className="text-xs font-semibold">{inputStepLabel}</span>
+                    <form onSubmit={handleFormSubmit} className="flex flex-wrap items-center gap-2">
+                      <div className="min-w-[220px] flex-1">
+                        <Input
+                          type={session.method === "pairing" ? "password" : "text"}
+                          autoComplete="off"
+                          data-focus="input"
+                          placeholder={inputPlaceholder}
+                          aria-label={inputPlaceholder}
+                          aria-invalid={session.error ? true : undefined}
+                          value={uiState.inputValue}
+                          disabled={isControlsDisabled}
+                          onValueChange={(value) => onInputChange(key, value)}
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={isControlsDisabled || uiState.inputValue.trim().length === 0}
+                        >
+                          Submit{isInputRequired ? ` ${formatCountdown(session.expires_at, nowMs)}` : ""}
+                        </Button>
+                        {isInputRequired ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isControlsDisabled}
+                            onClick={() => onCancelSession(key)}
+                          >
+                            Cancel
+                          </Button>
+                        ) : null}
+                      </div>
+                    </form>
+                    {session.error ? (
+                      <p className="m-0 text-xs text-destructive">
+                        {session.error.message}
+                        {session.error.hint ? ` ${session.error.hint}` : ""}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {!isInputRequired ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 md:pl-7">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Spinner />
+                    <span>Waiting for you to approve in the browser…</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isControlsDisabled}
+                    onClick={() => onCancelSession(key)}
+                  >
+                    Cancel {formatCountdown(session.expires_at, nowMs)}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {session.status === "authenticated" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-medium text-foreground">
+                {accountIdentityFor(session.account)
+                  ? `Signed in as ${accountIdentityFor(session.account)}`
+                  : "Signed in"}
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => onDismissSession(key)}>
+                Dismiss
+              </Button>
+            </div>
+          ) : null}
+
+          {session.status === "failed" || session.status === "expired" || session.status === "cancelled" ? (
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex flex-col gap-1">
+                <h3 className="m-0 text-sm font-semibold">
+                  {session.status === "failed"
+                    ? "Sign-in failed"
+                    : session.status === "expired"
+                      ? "Sign-in expired"
+                      : "Sign-in cancelled"}
+                </h3>
+                {session.error ? (
+                  <p className="m-0 text-xs text-muted-foreground">
+                    {session.error.message}
+                    {session.error.hint ? ` ${session.error.hint}` : ""}
+                  </p>
+                ) : null}
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => onDismissSession(key)}>
+                Dismiss
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}

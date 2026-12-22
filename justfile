@@ -1,10 +1,45 @@
 set dotenv-load := false
 
 # Verify toolchain and prefetch locked dependencies
-setup:
+setup: ui-setup
     rustc --version
     cargo --version
     cargo fetch --locked
+
+# Install frontend dashboard dependencies
+ui-setup:
+    cd web && bun install --frozen-lockfile
+
+# Build the embedded Shadcn dashboard UI bundle
+ui-build:
+    cd web && bun run build
+
+# Format frontend dashboard UI sources
+ui-fmt:
+    cd web && bun run fmt
+
+# Check frontend formatting without modifying files
+ui-fmt-check:
+    cd web && bun run fmt:check
+
+# Lint frontend sources against @alexgorbatchev/typescript-ai-policy
+ui-lint:
+    cd web && bun run lint
+
+# Typecheck frontend sources
+ui-typecheck:
+    cd web && bun run typecheck
+
+# Check frontend for unused exports, properties, and duplicate types
+ui-unused:
+    cd web && bun run unused
+
+# Run frontend unit tests
+ui-test:
+    cd web && bun test
+
+# Run all read-only frontend checks
+ui-check: ui-fmt-check ui-lint ui-typecheck ui-unused ui-test
 
 # Run the CLI in human mode
 run *args:
@@ -27,7 +62,7 @@ lint:
     cargo clippy --all-targets --locked -- -D warnings
 
 # Run the full test suite and doctests
-test:
+test: ui-build
     cargo test --all-targets --locked
     cargo test --doc --locked
     bash scripts/test-managed-dashboard
@@ -90,15 +125,15 @@ test-affected base="main":
     done
 
 # Run test suite with 90% line and function coverage gates
-coverage:
+coverage: ui-build
     mkdir -p .tmp
     cargo llvm-cov --all-targets --locked --fail-under-lines 90 --fail-under-functions 90 --json --output-path .tmp/coverage-final.json
 
 # Validate without modifying files
-check: fmt-check lint test coverage
+check: ui-check fmt-check lint test coverage
 
 # Build the release binary into bin/
-build:
+build: ui-build
     cargo build --release --locked --bin agent-auth
     mkdir -p bin
     # Replace rather than overwrite: on macOS, rewriting a signed binary in place makes the
@@ -107,5 +142,5 @@ build:
     cp target/release/agent-auth bin/agent-auth
 
 # Retake the README dashboard screenshots against offline stand-in providers
-screenshots out="docs/screenshots":
+screenshots out="docs/screenshots": ui-build
     scripts/screenshots/take.sh {{out}}

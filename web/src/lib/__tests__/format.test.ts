@@ -1,0 +1,70 @@
+import { describe, expect, test } from "bun:test";
+import {
+  cardKeyFor,
+  cellSummaryFor,
+  displayNameFor,
+  extractAccessToken,
+  formatAgo,
+  formatCountdown,
+  sanitizeWebUrl,
+} from "../format";
+import { getProviderLogoSvg } from "../providerIcons";
+import type { IProviderCard } from "../../types";
+
+const SIGNED_IN_CARD: IProviderCard = {
+  descriptor: {
+    id: "codex",
+    available: true,
+    default_method: "device",
+    supported_methods: ["device", "oauth"],
+    supports_logout: true,
+  },
+  check: {
+    state: "idle",
+    checked_at: "2026-12-21T18:00:00Z",
+    report: {
+      status: "authenticated",
+      account: { email: "dana@example.com" },
+      error: null,
+    },
+  },
+  session: null,
+  logout: { state: "idle", error: null },
+  fleet_capable: true,
+  fleet_managed: false,
+  sync_mode: "none",
+};
+
+describe("format helpers", () => {
+  test("extracts access tokens from fragments and raw strings", () => {
+    expect(extractAccessToken("http://127.0.0.1:7878/#token=abcdefghijklmnop")).toBe("abcdefghijklmnop");
+    expect(extractAccessToken("abcdefghijklmnop")).toBe("abcdefghijklmnop");
+    expect(extractAccessToken("short")).toBeNull();
+  });
+
+  test("sanitizes web URLs to http and https only", () => {
+    expect(sanitizeWebUrl("https://example.com/auth")).toBe("https://example.com/auth");
+    expect(sanitizeWebUrl("javascript:alert(1)")).toBeNull();
+    expect(sanitizeWebUrl(null)).toBeNull();
+  });
+
+  test("formats card keys, display names, timestamps, and countdowns", () => {
+    expect(cardKeyFor(null, "codex")).toBe("codex");
+    expect(cardKeyFor("workstation", "codex")).toBe("workstation--codex");
+    expect(displayNameFor("aws")).toBe("AWS");
+    expect(formatAgo("2026-12-21T18:00:00Z", Date.parse("2026-12-21T18:00:10Z"))).toBe("just now");
+    expect(formatCountdown("2026-12-21T18:15:00Z", Date.parse("2026-12-21T18:00:00Z"))).toBe("15:00");
+  });
+
+  test("summarizes online and offline provider cells", () => {
+    expect(cellSummaryFor(SIGNED_IN_CARD, true).kind).toBe("ok");
+    expect(cellSummaryFor(SIGNED_IN_CARD, false).kind).toBe("offline");
+  });
+
+  test("namespaces Antigravity SVG IDs per instance", () => {
+    const first = getProviderLogoSvg("agy", "one");
+    const second = getProviderLogoSvg("agy", "two");
+    expect(first).toContain("ag_one_");
+    expect(second).toContain("ag_two_");
+  });
+});

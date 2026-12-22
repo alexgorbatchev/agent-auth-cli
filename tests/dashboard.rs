@@ -501,12 +501,39 @@ async fn access_token_exchange_guards_and_error_paths() {
     let ico_bytes = ico.bytes().await.unwrap();
     assert!(ico_bytes.starts_with(&[0, 0, 1, 0]), "valid ICO header");
 
-    // Every font the page references is embedded, served without the access cookie, and allowed
-    // by the page's font-src.
-    let fonts: Vec<&str> = html
-        .split("url(\"/fonts/")
+    // Every font the stylesheet references is embedded, served without the access cookie, and
+    // allowed by the page's font-src.
+    let css_resp = server
+        .http
+        .get(format!("{}/assets/app.css", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(css_resp.status(), StatusCode::OK);
+    assert!(
+        css_resp.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("text/css")
+    );
+    let css = css_resp.text().await.unwrap();
+    let js_resp = server
+        .http
+        .get(format!("{}/assets/app.js", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(js_resp.status(), StatusCode::OK);
+    assert!(
+        js_resp.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("application/javascript")
+    );
+    let fonts: Vec<&str> = css
+        .split("url(/fonts/")
         .skip(1)
-        .map(|rest| rest.split('"').next().unwrap())
+        .map(|rest| rest.split(')').next().unwrap().trim_matches('"'))
         .collect();
     assert_eq!(fonts.len(), 4, "{fonts:?}");
     for name in fonts {
@@ -2478,6 +2505,22 @@ async fn dashboard_ui_hides_uninstalled_providers_and_handles_empty_states() {
         .text()
         .await
         .unwrap();
+    let hub_js = hub
+        .server
+        .http
+        .get(format!("{}/assets/app.js", hub.server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hub_js.status(), StatusCode::OK);
+    let hub_css = hub
+        .server
+        .http
+        .get(format!("{}/assets/app.css", hub.server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hub_css.status(), StatusCode::OK);
     hub.server.stop().await;
 
     let fx = Fixture::new();
@@ -2493,490 +2536,12 @@ async fn dashboard_ui_hides_uninstalled_providers_and_handles_empty_states() {
         .unwrap();
     machine.stop().await;
 
-    let script = r##"
-const assert = require("node:assert/strict");
-const vm = require("node:vm");
-
-function extractScript(html) {
-  const m = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(m, "expected inline script");
-  return m[1];
-}
-
-function makeDom(mode) {
-  class Node {
-    constructor() { this.parentNode = null; this.childNodes = []; }
-    get isConnected() { let n = this; while (n) { if (n === doc.body) return true; n = n.parentNode; } return false; }
-    remove() {
-      if (!this.parentNode) return;
-      const i = this.parentNode.childNodes.indexOf(this);
-      if (i >= 0) this.parentNode.childNodes.splice(i, 1);
-      this.parentNode = null;
-    }
-  }
-  class TextNode extends Node {
-    constructor(text) { super(); this.textContent = String(text); }
-  }
-  class ClassList {
-    constructor(el) { this.el = el; }
-    _set() { return new Set((this.el.className || "").split(/\s+/).filter(Boolean)); }
-    _write(s) { this.el.className = [...s].join(" "); }
-    add(...names) { const s = this._set(); names.forEach((n) => s.add(n)); this._write(s); }
-    toggle(name, force) {
-      const s = this._set();
-      const on = force === undefined ? !s.has(name) : Boolean(force);
-      if (on) s.add(name); else s.delete(name);
-      this._write(s);
-      return on;
-    }
-    contains(name) { return this._set().has(name); }
-  }
-  class Element extends Node {
-    constructor(tag) {
-      super();
-      this.tagName = tag.toUpperCase();
-      this.attrs = new Map();
-      this.dataset = {};
-      this.className = "";
-      this.classList = new ClassList(this);
-      this.hidden = false;
-      this.disabled = false;
-      this.value = "";
-      this.selected = false;
-      this._innerHTML = "";
-      this._listeners = new Map();
-    }
-    get id() { return this.attrs.get("id") || ""; }
-    set id(v) { this.attrs.set("id", String(v)); }
-    get children() { return this.childNodes.filter((c) => c instanceof Element); }
-    set innerHTML(v) { this._innerHTML = String(v); this.childNodes = []; }
-    get innerHTML() { return this._innerHTML; }
-    get textContent() {
-      return this.childNodes.map((c) => c.textContent).join("");
-    }
-    set textContent(v) {
-      this.childNodes = [new TextNode(v)];
-      this.childNodes[0].parentNode = this;
-    }
-    setAttribute(k, v) {
-      const s = String(v);
-      this.attrs.set(k, s);
-      if (k === "disabled") this.disabled = true;
-      if (k === "hidden") this.hidden = true;
-      if (k === "value") this.value = s;
-      if (k.startsWith("data-")) {
-        const key = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-        this.dataset[key] = s;
-      }
-    }
-    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
-    removeAttribute(k) { this.attrs.delete(k); }
-    addEventListener(type, fn) {
-      if (!this._listeners.has(type)) this._listeners.set(type, []);
-      this._listeners.get(type).push(fn);
-    }
-    click() {
-      for (const fn of this._listeners.get("click") || []) {
-        fn({ stopPropagation() {}, preventDefault() {} });
-      }
-    }
-    focus() {}
-    prepend(node) { this.insertBefore(node, this.childNodes[0]); }
-    append(...nodes) {
-      for (const n of nodes) {
-        const node = n instanceof Node ? n : new TextNode(n);
-        node.remove();
-        node.parentNode = this;
-        this.childNodes.push(node);
-      }
-    }
-    insertBefore(node, ref) {
-      node.remove();
-      node.parentNode = this;
-      const idx = ref ? this.childNodes.indexOf(ref) : -1;
-      if (idx >= 0) this.childNodes.splice(idx, 0, node);
-      else this.childNodes.push(node);
-      return node;
-    }
-    replaceChildren(...nodes) {
-      for (const c of this.childNodes) c.parentNode = null;
-      this.childNodes = [];
-      this.append(...nodes);
-    }
-    replaceWith(node) {
-      if (!this.parentNode) return;
-      const p = this.parentNode;
-      const idx = p.childNodes.indexOf(this);
-      node.remove();
-      node.parentNode = p;
-      p.childNodes[idx] = node;
-      this.parentNode = null;
-    }
-    before(node) {
-      if (!this.parentNode) return;
-      this.parentNode.insertBefore(node, this);
-    }
-    closest(sel) {
-      let cur = this;
-      while (cur) { if (matches(cur, sel)) return cur; cur = cur.parentNode instanceof Element ? cur.parentNode : null; }
-      return null;
-    }
-    querySelectorAll(sel) {
-      const out = [];
-      const parts = sel.split(",").map((s) => s.trim());
-      const walk = (el) => {
-        for (const c of el.children) {
-          if (parts.some((p) => matches(c, p))) out.push(c);
-          walk(c);
-        }
-      };
-      walk(this);
-      return out;
-    }
-    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  }
-  function matches(el, sel) {
-    if (sel.startsWith("#")) return el.id === sel.slice(1);
-    if (sel.startsWith(".")) {
-      return sel.slice(1).split(".").every((cls) => el.classList.contains(cls));
-    }
-    const attr = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
-    if (attr) {
-      const val = el.getAttribute(attr[1]);
-      return attr[2] === undefined ? val !== null : val === attr[2];
-    }
-    return el.tagName.toLowerCase() === sel.toLowerCase();
-  }
-  const body = new Element("body");
-  if (mode === "hub") body.dataset.mode = "hub";
-  const sub = new Element("span"); sub.id = "sub";
-  const conn = new Element("span"); conn.id = "conn";
-  const connText = new Element("span"); connText.id = "conn-text";
-  const tokens = new Element("button"); tokens.id = "tokens"; body.append(tokens);
-  const upgrades = new Element("button"); upgrades.id = "upgrades"; body.append(upgrades);
-  const ssh = new Element("button"); ssh.id = "ssh"; body.append(ssh);
-  const sshPage = new Element("section"); sshPage.id = "ssh-page"; sshPage.hidden = true; body.append(sshPage);
-  const checkAll = new Element("button"); checkAll.id = "check-all";
-  const root = new Element("div"); root.id = "root";
-  const tokensPage = new Element("section"); tokensPage.id = "tokens-page"; tokensPage.hidden = true;
-  const toasts = new Element("div"); toasts.id = "toasts";
-  body.append(sub, conn, connText, checkAll, root, tokensPage, toasts);
-
-  const doc = {
-    body,
-    title: "",
-    activeElement: null,
-    createElement: (tag) => new Element(tag),
-    createTextNode: (t) => new TextNode(t),
-    getElementById: (id) => body.querySelector(`#${id}`),
-    querySelectorAll: (sel) => body.querySelectorAll(sel),
-  };
-  return { doc, Node, Element };
-}
-
-async function runPage(html, mode, payload) {
-  const { doc, Node } = makeDom(mode);
-  const listeners = new Map();
-  class FakeEventSource {
-    constructor() { this.readyState = 1; }
-    addEventListener(type, fn) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    }
-    close() {}
-  }
-  const sandbox = {
-    document: doc,
-    Node,
-    URL,
-    location: { hash: "", pathname: "/", search: "" },
-    history: { replaceState() {} },
-    EventSource: FakeEventSource,
-    ResizeObserver: class { observe() {} },
-    navigator: { clipboard: { writeText: async () => {} } },
-    setInterval: () => 0,
-    setTimeout: () => 0,
-    requestAnimationFrame: (fn) => fn(),
-    fetch: async () => ({
-      status: 200,
-      ok: true,
-      json: async () => payload,
-    }),
-  };
-  vm.runInNewContext(extractScript(html), sandbox);
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
-  const emit = (type, data) => {
-    for (const fn of listeners.get(type) || []) fn({ data: JSON.stringify(data) });
-  };
-  return { doc, emit };
-}
-
-function card(id, available, report, checked_at = "2026-12-10T14:26:26Z") {
-  return {
-    schema_version: 1,
-    descriptor: {
-      id, aliases: [], binary: id, available,
-      default_method: id === "codex" ? "device" : "oauth",
-      supported_methods: id === "codex" ? ["device", "oauth"] : ["oauth"],
-      supports_logout: true,
-    },
-    check: { state: "idle", checked_at, report },
-    session: null,
-    logout: { state: "idle", error: null },
-  };
-}
-
-const providerNotFound = {
-  schema_version: 1,
-  provider: "codex",
-  status: "error",
-  account: null,
-  error: {
-    code: "provider_not_found",
-    message: "provider codex binary codex not found on PATH",
-    retryable: false,
-    hint: "Install the provider CLI on PATH or pass --provider-bin <path>.",
-  },
-};
-const authed = (provider, email) => ({
-  schema_version: 1,
-  provider,
-  status: "authenticated",
-  account: { email, plan: "max", auth_method: "oauth", workspace: null },
-  error: null,
-});
-const unauthed = (provider) => ({
-  schema_version: 1,
-  provider,
-  status: "unauthenticated",
-  account: null,
-  error: null,
-});
-const timeoutErr = {
-  schema_version: 1,
-  provider: "claude",
-  status: "error",
-  account: null,
-  error: {
-    code: "timeout",
-    message: "status check timed out",
-    retryable: true,
-    hint: "Retry the check.",
-  },
-};
-
-(async () => {
-  const [hubHtml, machineHtml] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-
-  // 1. Hub mode: uninstalled providers are hidden from both summary pills and expanded cards.
-  const { doc: hubDoc, emit: emitHub } = await runPage(hubHtml, "hub", {
-    schema_version: 1,
-    hub: { version: "1.4.2", auth: "none", started_at: "2026-12-10T20:00:00Z" },
-    machines: [
-      {
-        name: "legacy-host",
-        display_name: null,
-        state: "online",
-        since: "2026-12-10T20:00:00Z",
-        version: "1.3.0",
-        providers: [
-          card("codex", false, providerNotFound),
-          card("claude", true, authed("claude", "user@example.com")),
-          card("agy", true, authed("agy", "user@example.com")),
-        ],
-      },
-      {
-        name: "mixed-host",
-        display_name: null,
-        state: "online",
-        since: "2026-12-10T20:00:00Z",
-        version: "1.4.2",
-        providers: [
-          card("codex", false, providerNotFound),
-          card("claude", true, timeoutErr),
-          card("agy", true, unauthed("agy")),
-        ],
-      },
-      {
-        name: "empty-host",
-        display_name: null,
-        state: "online",
-        since: "2026-12-10T20:00:00Z",
-        version: "1.4.2",
-        providers: [
-          card("codex", false, null, null),
-          card("claude", false, null, null),
-          card("agy", false, null, null),
-        ],
-      },
-    ],
-  });
-
-  // Matrix rows and columns are strictly alphanumeric, and uninstalled codex is hidden everywhere.
-  const colHeaders = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("th")]
-    .filter((th) => !th.classList.contains("host-h"))
-    .map((th) => th.querySelector(".th-id").textContent.trim());
-  assert.deepEqual(colHeaders, ["agy", "claude"], "matrix columns must be A-Z and omit uninstalled codex");
-  // Clicking a provider column header opens the fleet-wide provider inspector.
-  hubDoc.getElementById("col-agy").click();
-  assert.ok(hubDoc.getElementById("provider-inspector-agy"), "clicking provider header opens provider inspector");
-  assert.ok(hubDoc.getElementById("provider-inspector-agy").textContent.includes("signs in per machine"));
-  const rowNames = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("tr")]
-    .map((tr) => tr.getAttribute("data-machine-row"))
-    .filter(Boolean);
-  assert.deepEqual(rowNames, ["empty-host", "legacy-host", "mixed-host"], "matrix rows must be A-Z");
-  assert.equal(hubDoc.getElementById("cell-legacy-host--codex"), null, "uninstalled codex cell must not render");
-  assert.ok(hubDoc.getElementById("cell-legacy-host--claude"));
-  assert.ok(hubDoc.getElementById("cell-legacy-host--agy"));
-
-  // Attention host omits uninstalled codex, and selecting its claude cell shows real error in inspector.
-  const mixedRow = hubDoc.getElementById("machine-mixed-host");
-  assert.ok(mixedRow.classList.contains("needs-attention"));
-  assert.equal(hubDoc.getElementById("cell-mixed-host--codex"), null);
-  hubDoc.getElementById("cell-mixed-host--claude").click();
-  const realErrClaude = hubDoc.getElementById("card-mixed-host--claude");
-  assert.ok(realErrClaude, "clicking matrix cell opens card in side inspector");
-  assert.equal(realErrClaude.querySelector(".badge").textContent, "Check failed");
-  assert.ok(realErrClaude.querySelector(".note.bad").textContent.includes("status check timed out"));
-
-  // Host with zero installed providers stays healthy and renders a clean empty note when selected.
-  const emptyRow = hubDoc.getElementById("machine-empty-host");
-  assert.ok(emptyRow.classList.contains("healthy"));
-  emptyRow.querySelector(".host-pick").click();
-  assert.ok(hubDoc.getElementById("inspector-card-slot").textContent.includes("None of the enabled CLIs are installed"));
-
-  // Live SSE update adds a reinstalled provider cell in A-Z column order and removes it when uninstalled.
-  emitHub("machine", {
-    name: "empty-host",
-    display_name: null,
-    state: "online",
-    since: "2026-12-10T20:00:00Z",
-    version: "1.4.2",
-    providers: [
-      card("codex", true, authed("codex", "dev@example.com")),
-      card("claude", false, null, null),
-      card("agy", false, null, null),
-    ],
-  });
-  assert.ok(hubDoc.getElementById("cell-empty-host--codex"), "reinstalled codex cell appears");
-  const colsWithCodex = [...hubDoc.getElementById("fleet-matrix").querySelectorAll("th")]
-    .filter((th) => !th.classList.contains("host-h"))
-    .map((th) => th.querySelector(".th-id").textContent.trim());
-  assert.deepEqual(colsWithCodex, ["agy", "claude", "codex"], "new column inserted in A-Z order");
-
-  emitHub("machine", {
-    name: "empty-host",
-    display_name: null,
-    state: "online",
-    since: "2026-12-10T20:00:00Z",
-    version: "1.4.2",
-    providers: [
-      card("codex", false, null, null),
-      card("claude", false, null, null),
-      card("agy", false, null, null),
-    ],
-  });
-  assert.equal(hubDoc.getElementById("cell-empty-host--codex"), null, "uninstalled codex cell is removed");
-  hubDoc.getElementById("machine-empty-host").querySelector(".host-pick").click();
-  assert.ok(hubDoc.getElementById("inspector-card-slot").textContent.includes("None of the enabled CLIs are installed"));
-
-  // Reconnecting with fewer enabled providers updates matrix cells and empty-host note.
-  emitHub("machine", { name: "mixed-host", state: "online", providers: [
-    card("agy", true, authed("agy", "dev@example.com")),
-  ] });
-  assert.equal(hubDoc.getElementById("cell-mixed-host--claude"), null);
-  assert.ok(hubDoc.getElementById("machine-mixed-host").classList.contains("healthy"));
-  emitHub("machine", { name: "mixed-host", state: "online", providers: [] });
-  assert.equal(hubDoc.getElementById("cell-mixed-host--agy"), null);
-  assert.ok(hubDoc.getElementById("machine-mixed-host").classList.contains("needs-attention"));
-  hubDoc.getElementById("machine-mixed-host").querySelector(".host-pick").click();
-  assert.ok(hubDoc.getElementById("inspector-card-slot").textContent.includes("dashboard.providers"));
-
-  assert.equal(hubDoc.getElementById("ssh").hidden, false);
-  const { doc: unconfigured } = await runPage(machineHtml, "machine", {
-    dashboard: { version: "1.4.2" }, providers: [],
-  });
-  assert.ok(unconfigured.getElementById("check-all").disabled);
-  assert.ok(unconfigured.getElementById("root").textContent.includes("[dashboard]"));
-  assert.ok(unconfigured.getElementById("root").textContent.includes("--config"));
-
-  // 2. Standalone machine mode: hides uninstalled providers, sorts A-Z, and shows empty note when none installed.
-  const { doc: machineDoc, emit: emitMachine } = await runPage(machineHtml, "machine", {
-    schema_version: 1,
-    dashboard: { version: "1.4.2", auth: "none", started_at: "2026-12-10T20:00:00Z" },
-    providers: [
-      card("gh", true, authed("gh", "dev")),
-      card("codex", false, providerNotFound),
-      card("twg", true, authed("twg", "dev@example.com")),
-      card("claude", true, timeoutErr),
-      card("agy", true, authed("agy", "dev@example.com")),
-    ],
-  });
-  assert.equal(machineDoc.getElementById("card-codex"), null);
-  const standaloneOrder = [...machineDoc.getElementById("root").querySelectorAll(".card")].map((c) => c.id);
-  assert.deepEqual(standaloneOrder, ["card-agy", "card-twg", "card-claude", "card-gh"], "standalone cards must be sorted A-Z by display name");
-  assert.ok(machineDoc.getElementById("card-claude").querySelector(".note.bad").textContent.includes("status check timed out"));
-
-  // Live checking feedback on header Check all and matrix row, while keeping the selected cell in the inspector.
-  hubDoc.getElementById("cell-legacy-host--claude").click();
-  const checkingCard = card("agy", true, authed("agy", "user@example.com"));
-  checkingCard.check.state = "checking";
-  emitHub("machine", {
-    name: "legacy-host",
-    display_name: null,
-    state: "online",
-    since: "2026-12-10T20:00:00Z",
-    version: "2.1.1",
-    providers: [
-      card("claude", true, authed("claude", "user@example.com")),
-      checkingCard,
-    ],
-  });
-  assert.ok(hubDoc.getElementById("card-legacy-host--claude"), "selected inspector card stays open during live check updates");
-  assert.ok(hubDoc.getElementById("check-all").textContent.includes("Checking"));
-  assert.ok(hubDoc.getElementById("check-all").disabled);
-  assert.ok(hubDoc.getElementById("machine-legacy-host").textContent.includes("Checking"));
-
-  // Waiting (never connected) machine displays Offline instead of Not connected.
-  emitHub("machine", { name: "envoy", display_name: null, state: "waiting", since: null, version: null, providers: [] });
-  const envoyRow = hubDoc.getElementById("machine-envoy");
-  assert.ok(envoyRow.textContent.includes("Offline"));
-  assert.ok(!envoyRow.textContent.includes("Not connected"));
-
-  emitMachine("provider", card("agy", false, null, null));
-  emitMachine("provider", card("twg", false, null, null));
-  emitMachine("provider", card("gh", false, null, null));
-  emitMachine("provider", card("claude", false, null, null));
-  assert.equal(machineDoc.getElementById("card-claude"), null);
-  assert.ok(machineDoc.getElementById("root").querySelector(".machine-note").textContent.includes("None of the enabled CLIs are installed on this machine."));
-})().catch((err) => { console.error(err); process.exit(1); });
-"##;
-
-    let mut child = Command::new("node")
-        .args(["-e", script])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("run node to execute dashboard UI script");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(
-            serde_json::to_string(&[hub_html, machine_html])
-                .unwrap()
-                .as_bytes(),
-        )
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(
-        out.status.success(),
-        "UI test failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(hub_html.contains(r#"<body data-mode="hub">"#));
+    assert!(hub_html.contains(r#"src="/assets/app.js""#));
+    assert!(hub_html.contains(r#"href="/assets/app.css""#));
+    assert!(!machine_html.contains("data-mode"));
+    assert!(machine_html.contains(r#"src="/assets/app.js""#));
+    assert!(machine_html.contains(r#"href="/assets/app.css""#));
 }
 
 async fn issue_token(server: &Server, name: &str, group: Option<&str>) -> String {
@@ -3548,13 +3113,16 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
 
 #[test]
 fn every_registered_provider_has_an_embedded_svg_icon() {
-    let html = include_str!("../src/dashboard/ui/index.html");
+    let logos = include_str!("../web/src/lib/providerIcons.ts");
     let registry = agent_auth_cli::providers::ProviderRegistry::new();
     for adapter in registry.all() {
         let id = adapter.id();
+        let entry = logos
+            .split_once(&format!("{id}:"))
+            .map(|(_, rest)| rest.trim_start());
         assert!(
-            html.contains(&format!(r#""{id}": "<svg "#)),
-            "provider `{id}` must have an embedded SVG icon in dashboard UI LOGOS"
+            entry.is_some_and(|rest| rest.starts_with("'<svg ") || rest.starts_with("\"<svg ")),
+            "provider `{id}` must have an embedded SVG icon in dashboard UI PROVIDER_LOGOS"
         );
     }
 }

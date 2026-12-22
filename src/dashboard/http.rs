@@ -36,7 +36,9 @@ where
     )
 }
 
-const INDEX_HTML: &str = include_str!("ui/index.html");
+const INDEX_HTML: &str = include_str!("ui/dist/index.html");
+const APP_JS: &str = include_str!("ui/dist/assets/app.js");
+const APP_CSS: &str = include_str!("ui/dist/assets/app.css");
 const FAVICON_SVG: &str = include_str!("ui/favicon.svg");
 const FAVICON_ICO: &[u8] = include_bytes!("ui/favicon.ico");
 /// Maple Mono 7.9 (SIL Open Font License 1.1, see `ui/fonts/LICENSE.txt`), one file per weight.
@@ -61,8 +63,8 @@ const FONTS: &[(&str, &[u8])] = &[
 ];
 const FONT_LICENSE: &str = include_str!("ui/fonts/LICENSE.txt");
 const COOKIE_NAME: &str = "agent_auth_dashboard";
-const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
-    style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; \
+const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; \
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Which page the UI renders: one machine's providers, or every machine connected to a hub.
@@ -194,6 +196,8 @@ where
 {
     Router::new()
         .route("/", get(index))
+        .route("/assets/app.js", get(app_js))
+        .route("/assets/app.css", get(app_css))
         .route("/favicon.svg", get(favicon_svg))
         .route("/favicon.ico", get(favicon_ico))
         .route("/fonts/LICENSE.txt", get(font_license))
@@ -255,6 +259,31 @@ async fn index(State(gate): State<Gate>) -> impl IntoResponse {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Html(gate.page.to_string()),
+    )
+}
+
+async fn app_js() -> impl IntoResponse {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        APP_JS,
+    )
+}
+
+async fn app_css() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        APP_CSS,
     )
 }
 

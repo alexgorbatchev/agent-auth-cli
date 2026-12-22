@@ -1,0 +1,43 @@
+@import "tailwindcss";
+@import "@alexgorbatchev/shadcn/theme.css";
+@source "../node_modules/@alexgorbatchev/shadcn/dist";
+
+/* Maple Mono 7.9, SIL Open Font License 1.1: /fonts/LICENSE.txt */
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/maple-mono-7.9-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/maple-mono-7.9-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/maple-mono-7.9-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/maple-mono-7.9-700.woff2") format("woff2");
+}
+
+:root,
+[data-theme="light"],
+[data-theme="dark"] {
+  --ag-font: "Maple Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+#root {
+  isolation: isolate;
+}

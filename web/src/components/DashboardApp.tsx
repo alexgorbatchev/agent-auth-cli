@@ -1,0 +1,959 @@
+import {
+  Alert,
+  AlertDescription,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  DensityProvider,
+  Spinner,
+  ThemeProvider,
+} from "@alexgorbatchev/shadcn";
+import { Sonner, toast } from "@alexgorbatchev/shadcn/sonner";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import {
+  DashboardApiError,
+  exchangeAccessToken,
+  fetchDashboardSnapshot,
+  fetchHubSnapshot,
+  postCheckAll,
+  postProviderCheck,
+  postProviderLogin,
+  postProviderLogout,
+  postSessionCancel,
+  postSessionDismiss,
+  postSessionSubmit,
+  postSshList,
+  postSshRemove,
+} from "../lib/api";
+import {
+  cardKeyFor,
+  cellSummaryFor,
+  compareAlpha,
+  DEFAULT_CARD_UI_STATE,
+  displayNameFor,
+  extractAccessToken,
+  hostLabelFor,
+  isSessionActive,
+} from "../lib/format";
+import type {
+  ActivePage,
+  AuthMethod,
+  ConnectionIndicatorKind,
+  ICardUiState,
+  IMachineView,
+  IProviderCard,
+  ISignInQueue,
+  ISshInventory,
+  ISshKeyEntry,
+  LoginMethod,
+} from "../types";
+import { AccessGate } from "./AccessGate";
+import { DashboardHeader } from "./DashboardHeader";
+import { FleetCodexDialog } from "./FleetCodexDialog";
+import { FleetSyncDialog } from "./FleetSyncDialog";
+import { HubMatrix } from "./HubMatrix";
+import { ProviderCard } from "./ProviderCard";
+import { SshPage } from "./SshPage";
+import { SshSummary } from "./SshSummary";
+import { SshUnlockDialog } from "./SshUnlockDialog";
+import { TokensPage } from "./TokensPage";
+import { UpgradesDialog } from "./UpgradesDialog";
+
+export interface IDashboardAppProps {
+  initialIsHub?: boolean;
+}
+
+interface IParsedCardKey {
+  machine: string | null;
+  providerId: string;
+}
+
+interface IFleetSyncModalState {
+  isOpen: boolean;
+  providerId: string | null;
+  preferredSource: string | null;
+}
+
+interface IAttentionCell {
+  machine: string;
+  pid: string;
+  hostLabel: string;
+}
+
+interface IActiveSshTarget {
+  shouldFetch: boolean;
+  apiMachine: string | null;
+}
+
+type CardUiUpdater = (prev: ICardUiState) => ICardUiState;
+
+function parseCardKey(key: string, isHub: boolean): IParsedCardKey {
+  if (!isHub) {
+    return { machine: null, providerId: key };
+  }
+  const separator = key.indexOf("--");
+  if (separator < 0) {
+    return { machine: null, providerId: key };
+  }
+  return { machine: key.slice(0, separator), providerId: key.slice(separator + 2) };
+}
+
+export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement {
+  const isHub = initialIsHub ?? document.body.dataset.mode === "hub";
+  const [version, setVersion] = useState("");
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [isGated, setIsGated] = useState(false);
+  const [gateError, setGateError] = useState("");
+  const [connectionKind, setConnectionKind] = useState<ConnectionIndicatorKind>("retry");
+  const [connectionLabel, setConnectionLabel] = useState("Connecting");
+  const [activePage, setActivePage] = useState<ActivePage>("main");
+  const [sshFilterMachine, setSshFilterMachine] = useState<string | null>(null);
+
+  const [machineCards, setMachineCards] = useState<IProviderCard[]>([]);
+  const [isLocalSshEnabled, setIsLocalSshEnabled] = useState(false);
+  const [machines, setMachines] = useState<IMachineView[]>([]);
+  const [hasCodexFleet, setHasCodexFleet] = useState(false);
+
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedMachine, setSelectedMachine] = useState<string | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
+  const [uiStates, setUiStates] = useState<Record<string, ICardUiState>>({});
+  const [signInQueue, setSignInQueue] = useState<ISignInQueue | null>(null);
+
+  const [isCheckingAll, setIsCheckingAll] = useState(false);
+  const [isUpgradesOpen, setIsUpgradesOpen] = useState(false);
+  const [isFleetCodexOpen, setIsFleetCodexOpen] = useState(false);
+  const [fleetSyncState, setFleetSyncState] = useState<IFleetSyncModalState>({
+    isOpen: false,
+    providerId: null,
+    preferredSource: null,
+  });
+
+  const [sshInventory, setSshInventory] = useState<ISshInventory | null>(null);
+  const [isSshLoading, setIsSshLoading] = useState(false);
+  const [sshError, setSshError] = useState("");
+  const [inlineUnlockKey, setInlineUnlockKey] = useState<ISshKeyEntry | null>(null);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const streamRef = useRef<EventSource | null>(null);
+  const retryMsRef = useRef(1000);
+  const retryTimerRef = useRef<number | null>(null);
+  const isCheckAllPendingRef = useRef(false);
+
+  useEffect(() => {
+    document.title = isHub ? "agent-auth hub" : "agent-auth dashboard";
+  }, [isHub]);
+
+  useEffect(() => {
+    const fastTimer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(fastTimer);
+  }, []);
+
+  const closeStream = useCallback((): void => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.close();
+      streamRef.current = null;
+    }
+  }, []);
+
+  const handleUnauthorized = useCallback((): void => {
+    closeStream();
+    setIsGated(true);
+    setConnectionKind("off");
+    setConnectionLabel("Locked");
+    setActivePage("main");
+  }, [closeStream]);
+
+  const updateCardUi = useCallback((key: string, updater: CardUiUpdater): void => {
+    setUiStates((current) => ({
+      ...current,
+      [key]: updater(current[key] ?? DEFAULT_CARD_UI_STATE),
+    }));
+  }, []);
+
+  const findCard = useCallback(
+    (key: string): IProviderCard | null => {
+      const { machine, providerId } = parseCardKey(key, isHub);
+      if (!isHub) {
+        return machineCards.find((card) => card.descriptor.id === providerId) ?? null;
+      }
+      const host = machines.find((item) => item.name === machine);
+      return host?.providers.find((card) => card.descriptor.id === providerId) ?? null;
+    },
+    [isHub, machineCards, machines],
+  );
+
+  const putMachineCard = useCallback((nextCard: IProviderCard): void => {
+    setMachineCards((current) => {
+      const exists = current.some((card) => card.descriptor.id === nextCard.descriptor.id);
+      if (!exists) {
+        return [...current, nextCard];
+      }
+      return current.map((card) => (card.descriptor.id === nextCard.descriptor.id ? nextCard : card));
+    });
+  }, []);
+
+  const putHubMachine = useCallback((nextMachine: IMachineView): void => {
+    setMachines((current) => {
+      const exists = current.some((machine) => machine.name === nextMachine.name);
+      if (!exists) {
+        return [...current, nextMachine];
+      }
+      return current.map((machine) => (machine.name === nextMachine.name ? nextMachine : machine));
+    });
+  }, []);
+
+  const loadSnapshot = useCallback(async (): Promise<void> => {
+    try {
+      if (isHub) {
+        const snapshot = await fetchHubSnapshot(handleUnauthorized);
+        setVersion(snapshot.hub.version);
+        setHasCodexFleet(snapshot.hub.codex_fleet);
+        setMachines(snapshot.machines);
+      } else {
+        const snapshot = await fetchDashboardSnapshot(handleUnauthorized);
+        setVersion(snapshot.dashboard.version);
+        setIsLocalSshEnabled(snapshot.dashboard.ssh_enabled);
+        setMachineCards(snapshot.providers);
+      }
+      setLoadError("");
+      setIsLoaded(true);
+      setIsGated(false);
+    } catch (error) {
+      if (error instanceof DashboardApiError && error.status === 401) {
+        return;
+      }
+      setLoadError(error instanceof Error ? error.message : "Failed to load dashboard.");
+      setIsLoaded(true);
+    }
+  }, [isHub, handleUnauthorized]);
+
+  const openStream = useCallback((): void => {
+    function connect(): void {
+      closeStream();
+      let hasOpenedOnce = false;
+      const source = new EventSource("/api/events");
+      streamRef.current = source;
+
+      source.addEventListener("open", () => {
+        setConnectionKind("live");
+        setConnectionLabel("Live");
+        retryMsRef.current = 1000;
+        if (hasOpenedOnce) {
+          void loadSnapshot();
+        }
+        hasOpenedOnce = true;
+      });
+
+      source.addEventListener("provider", (event) => {
+        const parsed = JSON.parse(event.data as string) as IProviderCard;
+        putMachineCard(parsed);
+      });
+
+      source.addEventListener("machine", (event) => {
+        const parsed = JSON.parse(event.data as string) as IMachineView;
+        putHubMachine(parsed);
+      });
+
+      source.addEventListener("error", () => {
+        setConnectionKind("retry");
+        setConnectionLabel("Reconnecting");
+        if (source.readyState === EventSource.CLOSED) {
+          closeStream();
+          const delay = retryMsRef.current;
+          retryMsRef.current = Math.min(30000, delay * 2);
+          retryTimerRef.current = window.setTimeout(connect, delay);
+        }
+      });
+    }
+    connect();
+  }, [closeStream, loadSnapshot, putMachineCard, putHubMachine]);
+
+  const boot = useCallback(async (): Promise<void> => {
+    const hashToken = extractAccessToken(window.location.hash);
+    if (hashToken) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      try {
+        await exchangeAccessToken(hashToken);
+      } catch (error) {
+        if (error instanceof DashboardApiError && error.status === 401) {
+          handleUnauthorized();
+          setGateError("That link didn't work. It may be from an earlier run of the dashboard.");
+          return;
+        }
+        handleUnauthorized();
+        setGateError(error instanceof Error ? error.message : "Access token exchange failed.");
+        return;
+      }
+    }
+    if (window.location.hash === "#tokens") {
+      setActivePage("tokens");
+    }
+    await loadSnapshot();
+    openStream();
+  }, [handleUnauthorized, loadSnapshot, openStream]);
+
+  useEffect(() => {
+    let isCancelled = false;
+    async function runBoot(): Promise<void> {
+      await boot();
+      if (isCancelled) {
+        closeStream();
+      }
+    }
+    void runBoot();
+    return () => {
+      isCancelled = true;
+      closeStream();
+    };
+  }, [boot, closeStream]);
+
+  // Derive effective selection in hub mode without synchronous setState in effects.
+  const sortedHubMachines = isHub
+    ? [...machines].sort(
+        (left, right) => compareAlpha(hostLabelFor(left), hostLabelFor(right)) || compareAlpha(left.name, right.name),
+      )
+    : [];
+
+  let effectiveSelectedProvider = selectedProvider;
+  let effectiveSelectedMachine = selectedMachine;
+  let effectiveSelectedKey = selectedKey;
+
+  if (isHub && sortedHubMachines.length > 0) {
+    if (
+      effectiveSelectedProvider &&
+      !sortedHubMachines.some((machine) =>
+        machine.providers.some((card) => card.descriptor.id === effectiveSelectedProvider && card.descriptor.available),
+      )
+    ) {
+      effectiveSelectedProvider = null;
+    }
+
+    if (!effectiveSelectedProvider) {
+      const hasValidMachine =
+        effectiveSelectedMachine !== null &&
+        sortedHubMachines.some((machine) => machine.name === effectiveSelectedMachine);
+      const hasValidKey = (() => {
+        if (!hasValidMachine || !effectiveSelectedKey || !effectiveSelectedMachine) {
+          return false;
+        }
+        const host = sortedHubMachines.find((machine) => machine.name === effectiveSelectedMachine);
+        const prefix = `${effectiveSelectedMachine}--`;
+        const pid = effectiveSelectedKey.startsWith(prefix) ? effectiveSelectedKey.slice(prefix.length) : "";
+        return Boolean(host?.providers.some((card) => card.descriptor.id === pid && card.descriptor.available));
+      })();
+
+      if (!hasValidMachine || (effectiveSelectedKey !== null && !hasValidKey)) {
+        const attentionCells: IAttentionCell[] = [];
+        for (const machine of sortedHubMachines) {
+          if (machine.state !== "online") {
+            continue;
+          }
+          for (const card of machine.providers) {
+            if (card.descriptor.available && cellSummaryFor(card, true).hasTrouble) {
+              attentionCells.push({
+                machine: machine.name,
+                pid: card.descriptor.id,
+                hostLabel: hostLabelFor(machine),
+              });
+            }
+          }
+        }
+        attentionCells.sort(
+          (left, right) =>
+            compareAlpha(left.pid, right.pid) ||
+            compareAlpha(left.hostLabel, right.hostLabel) ||
+            compareAlpha(left.machine, right.machine),
+        );
+        const firstAttention = attentionCells[0];
+        if (firstAttention) {
+          effectiveSelectedMachine = firstAttention.machine;
+          effectiveSelectedKey = cardKeyFor(firstAttention.machine, firstAttention.pid);
+        } else {
+          const firstHost =
+            sortedHubMachines.find((machine) => machine.providers.some((card) => card.descriptor.available)) ??
+            sortedHubMachines[0];
+          if (firstHost) {
+            effectiveSelectedMachine = firstHost.name;
+            const firstProvider = [...firstHost.providers]
+              .filter((card) => card.descriptor.available)
+              .sort((left, right) => compareAlpha(left.descriptor.id, right.descriptor.id))[0];
+            effectiveSelectedKey = firstProvider ? cardKeyFor(firstHost.name, firstProvider.descriptor.id) : null;
+          }
+        }
+      }
+    }
+  }
+
+  // Refresh inline SSH summary when active machine or local SSH changes.
+  const activeSshTarget: IActiveSshTarget = isHub
+    ? (() => {
+        if (effectiveSelectedProvider || !effectiveSelectedMachine) {
+          return { shouldFetch: false, apiMachine: null };
+        }
+        const host = machines.find((item) => item.name === effectiveSelectedMachine);
+        return {
+          shouldFetch: Boolean(host && host.ssh_enabled && host.state === "online"),
+          apiMachine: host?.name ?? null,
+        };
+      })()
+    : { shouldFetch: isLocalSshEnabled, apiMachine: null };
+
+  const refreshInlineSsh = useCallback(async (): Promise<void> => {
+    if (!activeSshTarget.shouldFetch) {
+      return;
+    }
+    try {
+      const inv = await postSshList(activeSshTarget.apiMachine, handleUnauthorized);
+      setSshInventory(inv);
+      setSshError("");
+    } catch (error) {
+      setSshError(error instanceof Error ? error.message : "Failed to load SSH keys");
+    } finally {
+      setIsSshLoading(false);
+    }
+  }, [activeSshTarget.shouldFetch, activeSshTarget.apiMachine, handleUnauthorized]);
+
+  useEffect(() => {
+    if (!(activePage === "main" && !isGated && isLoaded && activeSshTarget.shouldFetch)) {
+      return;
+    }
+    let isCancelled = false;
+    async function run(): Promise<void> {
+      try {
+        const inv = await postSshList(activeSshTarget.apiMachine, handleUnauthorized);
+        if (!isCancelled) {
+          setSshInventory(inv);
+          setSshError("");
+        }
+      } catch (error) {
+        if (!isCancelled) {
+          setSshError(error instanceof Error ? error.message : "Failed to load SSH keys");
+        }
+      } finally {
+        if (!isCancelled) {
+          setIsSshLoading(false);
+        }
+      }
+    }
+    void run();
+    return () => {
+      isCancelled = true;
+    };
+  }, [activePage, isGated, isLoaded, activeSshTarget.shouldFetch, activeSshTarget.apiMachine, handleUnauthorized]);
+
+  const anyCardChecking = isHub
+    ? machines.some(
+        (machine) =>
+          machine.state === "online" &&
+          machine.providers.some((card) => card.descriptor.available && card.check.state === "checking"),
+      )
+    : machineCards.some((card) => card.descriptor.available && card.check.state === "checking");
+
+  useEffect(() => {
+    if (isCheckAllPendingRef.current && !anyCardChecking && !isCheckingAll) {
+      isCheckAllPendingRef.current = false;
+      toast.success(isHub ? "All online machines checked." : "All providers checked.");
+    }
+  }, [anyCardChecking, isCheckingAll, isHub]);
+
+  const isCheckAllDisabled = isHub
+    ? !machines.some((machine) => machine.state === "online")
+    : !machineCards.some((card) => card.descriptor.available);
+
+  async function handleCheckAll(): Promise<void> {
+    setActivePage("main");
+    setIsCheckingAll(true);
+    isCheckAllPendingRef.current = true;
+    try {
+      const response = await postCheckAll(handleUnauthorized);
+      if (isHub && Array.isArray(response.machines) && response.machines.length === 0) {
+        isCheckAllPendingRef.current = false;
+        toast.info("No online machines to check.");
+      }
+    } catch (error) {
+      isCheckAllPendingRef.current = false;
+      toast.error(error instanceof Error ? error.message : "Check failed");
+    } finally {
+      setIsCheckingAll(false);
+    }
+  }
+
+  async function handleCardCheck(key: string): Promise<void> {
+    const { machine, providerId } = parseCardKey(key, isHub);
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "check" }));
+    try {
+      const updated = await postProviderCheck(machine, providerId, handleUnauthorized);
+      if (!isHub) {
+        putMachineCard(updated);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Check failed");
+    } finally {
+      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+    }
+  }
+
+  async function handleCardLogin(key: string, method: LoginMethod): Promise<void> {
+    const { machine, providerId } = parseCardKey(key, isHub);
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "login", inputValue: "" }));
+    try {
+      const session = await postProviderLogin(machine, providerId, method, handleUnauthorized);
+      const current = findCard(key);
+      if (current && !isHub) {
+        putMachineCard({ ...current, session });
+      }
+    } catch (error) {
+      if (error instanceof DashboardApiError && error.status === 409 && error.session) {
+        const current = findCard(key);
+        if (current && !isHub) {
+          putMachineCard({ ...current, session: error.session });
+        }
+      } else {
+        toast.error(error instanceof Error ? error.message : "Sign-in failed");
+      }
+    } finally {
+      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+    }
+  }
+
+  async function handleSubmitSession(key: string): Promise<void> {
+    const card = findCard(key);
+    const session = card?.session;
+    if (!session) {
+      return;
+    }
+    const { machine } = parseCardKey(key, isHub);
+    const input = uiStates[key]?.inputValue ?? "";
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "submit" }));
+    try {
+      const nextSession = await postSessionSubmit(machine, session.session_id, input, handleUnauthorized);
+      if (!isHub && card) {
+        putMachineCard({ ...card, session: nextSession });
+      }
+      if (!nextSession.error) {
+        updateCardUi(key, (prev) => ({ ...prev, inputValue: "" }));
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Submit failed");
+    } finally {
+      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+    }
+  }
+
+  async function handleCancelSession(key: string): Promise<void> {
+    const card = findCard(key);
+    const session = card?.session;
+    if (!session) {
+      return;
+    }
+    const { machine } = parseCardKey(key, isHub);
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "cancel" }));
+    try {
+      const nextSession = await postSessionCancel(machine, session.session_id, handleUnauthorized);
+      if (!isHub && card) {
+        putMachineCard({ ...card, session: nextSession });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Cancel failed");
+    } finally {
+      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+    }
+  }
+
+  async function handleDismissSession(key: string): Promise<void> {
+    const card = findCard(key);
+    const session = card?.session;
+    if (!session) {
+      return;
+    }
+    const { machine } = parseCardKey(key, isHub);
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "dismiss" }));
+    try {
+      await postSessionDismiss(machine, session.session_id, handleUnauthorized);
+      if (!isHub && card) {
+        putMachineCard({ ...card, session: null });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Dismiss failed");
+    } finally {
+      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+    }
+  }
+
+  async function handleConfirmLogout(key: string): Promise<void> {
+    const card = findCard(key);
+    const { machine, providerId } = parseCardKey(key, isHub);
+    updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false, busyAction: "logout" }));
+    try {
+      if (card?.session && !isSessionActive(card.session.status)) {
+        await postSessionDismiss(machine, card.session.session_id, handleUnauthorized).catch(() => undefined);
+      }
+      const updated = await postProviderLogout(machine, providerId, handleUnauthorized);
+      if (!isHub) {
+        putMachineCard(updated);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Sign-out failed");
+    } finally {
+      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+    }
+  }
+
+  function handleOpenTokens(): void {
+    setActivePage((current) => {
+      const next = current === "tokens" ? "main" : "tokens";
+      if (next === "tokens") {
+        window.history.replaceState(null, "", "#tokens");
+      } else {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+      return next;
+    });
+  }
+
+  const availableMachineCards = [...machineCards]
+    .filter((card) => card.descriptor.available)
+    .sort(
+      (left, right) =>
+        compareAlpha(displayNameFor(left.descriptor.id), displayNameFor(right.descriptor.id)) ||
+        compareAlpha(left.descriptor.id, right.descriptor.id),
+    );
+
+  const sampleMachine = machines.find((machine) => machine.state === "online")?.name ?? machines[0]?.name ?? "NAME";
+
+  const codexDescriptor = machines
+    .flatMap((machine) => machine.providers)
+    .find((card) => card.descriptor.id === "codex")?.descriptor;
+
+  const maxWidthClass = isHub ? "max-w-[1380px]" : "max-w-[880px]";
+
+  return (
+    <div data-testid="DashboardApp">
+      <ThemeProvider defaultTheme="system">
+        <DensityProvider density="comfortable" touchOnMobile>
+          <div className="min-h-screen bg-background text-foreground">
+            <DashboardHeader
+              isHub={isHub}
+              version={version}
+              machineCount={machines.length}
+              connectionKind={connectionKind}
+              connectionLabel={connectionLabel}
+              isGated={isGated}
+              activePage={activePage}
+              isCheckingAll={isCheckingAll || anyCardChecking}
+              isCheckAllDisabled={isCheckAllDisabled}
+              onOpenSsh={() => {
+                setSshFilterMachine(null);
+                setActivePage((current) => (current === "ssh" ? "main" : "ssh"));
+              }}
+              onOpenUpgrades={() => {
+                setActivePage("main");
+                setIsUpgradesOpen(true);
+              }}
+              onToggleTokens={handleOpenTokens}
+              onCheckAll={() => void handleCheckAll()}
+            />
+
+            <main className={`mx-auto px-4 py-5 ${maxWidthClass}`}>
+              {isGated ? (
+                <AccessGate
+                  isHub={isHub}
+                  initialError={gateError}
+                  onAuthenticated={() => {
+                    setIsGated(false);
+                    setGateError("");
+                    void boot();
+                  }}
+                />
+              ) : !isLoaded ? (
+                <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
+                  <Spinner />
+                  <span>Loading…</span>
+                </div>
+              ) : loadError ? (
+                <Alert variant="destructive">
+                  <AlertDescription>Couldn&apos;t load the dashboard: {loadError}</AlertDescription>
+                </Alert>
+              ) : activePage === "tokens" ? (
+                <TokensPage
+                  isHub={isHub}
+                  sampleMachine={sampleMachine}
+                  onBack={() => {
+                    setActivePage("main");
+                    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+                  }}
+                  onToastError={(message) => toast.error(message)}
+                  onUnauthorized={handleUnauthorized}
+                />
+              ) : activePage === "ssh" ? (
+                <SshPage
+                  isHub={isHub}
+                  machines={machines}
+                  isLocalSshEnabled={isLocalSshEnabled}
+                  filterMachine={sshFilterMachine}
+                  onBack={() => setActivePage("main")}
+                  onClearFilter={() => setSshFilterMachine(null)}
+                  onUnauthorized={handleUnauthorized}
+                />
+              ) : isHub ? (
+                <HubMatrix
+                  machines={machines}
+                  hasCodexFleet={hasCodexFleet}
+                  selectedKey={effectiveSelectedKey}
+                  selectedMachine={effectiveSelectedMachine}
+                  selectedProvider={effectiveSelectedProvider}
+                  uiStates={uiStates}
+                  signInQueue={signInQueue}
+                  nowMs={nowMs}
+                  sshInventory={sshInventory}
+                  isSshLoading={isSshLoading}
+                  sshError={sshError}
+                  onSelectCell={(machine, pid) => {
+                    setSelectedProvider(null);
+                    setSelectedMachine(machine);
+                    setSelectedKey(cardKeyFor(machine, pid));
+                  }}
+                  onSelectMachine={(machine) => {
+                    setSelectedProvider(null);
+                    setSelectedMachine(machine);
+                    const host = machines.find((item) => item.name === machine);
+                    const firstAvail = host?.providers
+                      .filter((card) => card.descriptor.available)
+                      .sort((left, right) => compareAlpha(left.descriptor.id, right.descriptor.id))[0];
+                    setSelectedKey(firstAvail ? cardKeyFor(machine, firstAvail.descriptor.id) : null);
+                  }}
+                  onSelectProvider={(pid) => {
+                    setSelectedProvider(pid);
+                    setSelectedKey(null);
+                  }}
+                  onStartQueue={(pid, hosts) => {
+                    const first = hosts[0];
+                    if (!first) {
+                      return;
+                    }
+                    setSignInQueue({ providerId: pid, hosts, currentIndex: 0 });
+                    setSelectedProvider(null);
+                    setSelectedMachine(first);
+                    setSelectedKey(cardKeyFor(first, pid));
+                  }}
+                  onSkipQueue={() => {
+                    if (!signInQueue) {
+                      return;
+                    }
+                    const nextIndex = signInQueue.currentIndex + 1;
+                    const nextHost = signInQueue.hosts[nextIndex];
+                    if (nextHost) {
+                      setSignInQueue({ ...signInQueue, currentIndex: nextIndex });
+                      setSelectedProvider(null);
+                      setSelectedMachine(nextHost);
+                      setSelectedKey(cardKeyFor(nextHost, signInQueue.providerId));
+                    } else {
+                      setSignInQueue(null);
+                    }
+                  }}
+                  onStopQueue={() => setSignInQueue(null)}
+                  onToggleExpand={(key) => updateCardUi(key, (prev) => ({ ...prev, isExpanded: !prev.isExpanded }))}
+                  onCheck={(key) => void handleCardCheck(key)}
+                  onLogin={(key, method) => void handleCardLogin(key, method)}
+                  onOpenFleetLogin={() => setIsFleetCodexOpen(true)}
+                  onOpenFleetSync={(pid, preferredSource) =>
+                    setFleetSyncState({ isOpen: true, providerId: pid, preferredSource })
+                  }
+                  onInputChange={(key, value) => updateCardUi(key, (prev) => ({ ...prev, inputValue: value }))}
+                  onSubmitSession={(key) => void handleSubmitSession(key)}
+                  onCancelSession={(key) => void handleCancelSession(key)}
+                  onDismissSession={(key) => void handleDismissSession(key)}
+                  onRequestLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: true }))}
+                  onCancelLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false }))}
+                  onConfirmLogout={(key) => void handleConfirmLogout(key)}
+                  onToastError={(message) => toast.error(message)}
+                  onRefreshSsh={() => void refreshInlineSsh()}
+                  onManageSsh={() => {
+                    setSshFilterMachine(effectiveSelectedMachine);
+                    setActivePage("ssh");
+                  }}
+                  onUnlockSshKey={(entry) => setInlineUnlockKey(entry)}
+                  onUnloadSshKey={(entry) => {
+                    void postSshRemove(activeSshTarget.apiMachine, entry.fingerprint, handleUnauthorized)
+                      .then(() => refreshInlineSsh())
+                      .catch((error: unknown) => {
+                        toast.error(error instanceof Error ? error.message : "Unload failed");
+                      });
+                  }}
+                />
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {machineCards.length === 0 ? (
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>No providers enabled</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="machine-note flex flex-col gap-2 text-xs text-muted-foreground">
+                          <p className="m-0">
+                            Save a provider selection in{" "}
+                            <code className="rounded bg-muted px-1 py-0.5">~/.config/agent-auth/config.toml</code> (or{" "}
+                            <code className="rounded bg-muted px-1 py-0.5">
+                              $XDG_CONFIG_HOME/agent-auth/config.toml
+                            </code>
+                            ) or pass <code className="rounded bg-muted px-1 py-0.5">--config</code>:
+                          </p>
+                          <pre className="m-0 rounded-md bg-muted p-3 text-xs text-foreground">
+                            {`[dashboard]\nproviders = ["codex", "claude", "gh"]`}
+                          </pre>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ) : availableMachineCards.length === 0 ? (
+                    <p className="machine-note rounded-lg border border-dashed border-border p-4 text-xs text-muted-foreground">
+                      None of the enabled CLIs are installed on this machine.
+                    </p>
+                  ) : (
+                    <div className="overflow-hidden rounded-lg border border-border bg-card">
+                      {availableMachineCards.map((card) => {
+                        const key = card.descriptor.id;
+                        return (
+                          <ProviderCard
+                            key={key}
+                            card={card}
+                            machine={null}
+                            isHub={false}
+                            isOnline={true}
+                            hasCodexFleet={false}
+                            hasSyncTargets={false}
+                            uiState={uiStates[key] ?? DEFAULT_CARD_UI_STATE}
+                            nowMs={nowMs}
+                            onToggleExpand={(targetKey) =>
+                              updateCardUi(targetKey, (prev) => ({ ...prev, isExpanded: !prev.isExpanded }))
+                            }
+                            onCheck={(targetKey) => void handleCardCheck(targetKey)}
+                            onLogin={(targetKey, method) => void handleCardLogin(targetKey, method)}
+                            onOpenFleetLogin={() => undefined}
+                            onOpenFleetSync={() => undefined}
+                            onInputChange={(targetKey, value) =>
+                              updateCardUi(targetKey, (prev) => ({ ...prev, inputValue: value }))
+                            }
+                            onSubmitSession={(targetKey) => void handleSubmitSession(targetKey)}
+                            onCancelSession={(targetKey) => void handleCancelSession(targetKey)}
+                            onDismissSession={(targetKey) => void handleDismissSession(targetKey)}
+                            onRequestLogout={(targetKey) =>
+                              updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: true }))
+                            }
+                            onCancelLogout={(targetKey) =>
+                              updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: false }))
+                            }
+                            onConfirmLogout={(targetKey) => void handleConfirmLogout(targetKey)}
+                            onToastError={(message) => toast.error(message)}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {isLocalSshEnabled ? (
+                    <SshSummary
+                      isHub={false}
+                      inventory={sshInventory}
+                      isLoading={isSshLoading}
+                      errorMessage={sshError}
+                      onRefresh={() => void refreshInlineSsh()}
+                      onManage={() => setActivePage("ssh")}
+                      onUnlockKey={(entry) => setInlineUnlockKey(entry)}
+                      onUnloadKey={(entry) => {
+                        void postSshRemove(null, entry.fingerprint, handleUnauthorized)
+                          .then(() => refreshInlineSsh())
+                          .catch((error: unknown) => {
+                            toast.error(error instanceof Error ? error.message : "Unload failed");
+                          });
+                      }}
+                    />
+                  ) : null}
+                </div>
+              )}
+            </main>
+
+            {isHub ? (
+              <>
+                <UpgradesDialog
+                  isOpen={isUpgradesOpen}
+                  onClose={() => setIsUpgradesOpen(false)}
+                  onUnauthorized={handleUnauthorized}
+                />
+                {isFleetCodexOpen ? (
+                  <FleetCodexDialog
+                    isOpen={true}
+                    machines={machines}
+                    fallbackMachine={effectiveSelectedMachine}
+                    supportedMethods={codexDescriptor?.supported_methods ?? ["device", "oauth"]}
+                    defaultMethod={codexDescriptor?.default_method ?? "device"}
+                    onClose={() => setIsFleetCodexOpen(false)}
+                    onSingleMachineLogin={(machine: string, method: AuthMethod) => {
+                      void handleCardLogin(cardKeyFor(machine, "codex"), method);
+                    }}
+                    onUnauthorized={handleUnauthorized}
+                  />
+                ) : null}
+                {fleetSyncState.isOpen ? (
+                  <FleetSyncDialog
+                    key={`${fleetSyncState.providerId ?? ""}-${fleetSyncState.preferredSource ?? ""}`}
+                    isOpen={true}
+                    providerId={fleetSyncState.providerId}
+                    preferredSource={fleetSyncState.preferredSource}
+                    machines={machines}
+                    onClose={() => setFleetSyncState({ isOpen: false, providerId: null, preferredSource: null })}
+                    onUnauthorized={handleUnauthorized}
+                  />
+                ) : null}
+              </>
+            ) : null}
+
+            {inlineUnlockKey ? (
+              <SshUnlockDialog
+                key={inlineUnlockKey.fingerprint}
+                isOpen={true}
+                isHub={isHub}
+                title={inlineUnlockKey.name || inlineUnlockKey.file || inlineUnlockKey.algorithm}
+                fingerprint={inlineUnlockKey.fingerprint}
+                rows={[
+                  {
+                    machine: activeSshTarget.apiMachine ?? "local",
+                    hostLabel: activeSshTarget.apiMachine
+                      ? hostLabelFor(
+                          machines.find((item) => item.name === activeSshTarget.apiMachine) ?? {
+                            ssh_enabled: true,
+                            name: activeSshTarget.apiMachine,
+                            display_name: null,
+                            state: "online",
+                            since: null,
+                            version: null,
+                            providers: [],
+                          },
+                        )
+                      : "This machine",
+                    available: Boolean(sshInventory?.available),
+                    loaded: inlineUnlockKey.loaded,
+                    requested: inlineUnlockKey.requested,
+                    file: inlineUnlockKey.file,
+                    name: inlineUnlockKey.name,
+                  },
+                ]}
+                onClose={() => setInlineUnlockKey(null)}
+                onUnlocked={() => void refreshInlineSsh()}
+                onUnauthorized={handleUnauthorized}
+              />
+            ) : null}
+
+            <Sonner />
+          </div>
+        </DensityProvider>
+      </ThemeProvider>
+    </div>
+  );
+}
