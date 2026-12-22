@@ -17,6 +17,7 @@ const Default: Story = {
     machines: fixture_hubMachines,
     isLocalSshEnabled: true,
     filterMachine: null,
+    onRefreshMachines: () => Promise.resolve(),
     onBack: fixture_noop,
     onClearFilter: fixture_noop,
     onUnauthorized: fixture_noop,

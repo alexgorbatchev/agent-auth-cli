@@ -235,9 +235,9 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
   }, [isHub, handleUnauthorized]);
 
   const openStream = useCallback((): void => {
+    let needsSnapshot = false;
     function connect(): void {
       closeStream();
-      let hasOpenedOnce = false;
       const source = new EventSource("/api/events");
       streamRef.current = source;
 
@@ -245,10 +245,10 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
         setConnectionKind("live");
         setConnectionLabel("Live");
         retryMsRef.current = 1000;
-        if (hasOpenedOnce) {
+        if (needsSnapshot) {
+          needsSnapshot = false;
           void loadSnapshot();
         }
-        hasOpenedOnce = true;
       });
 
       source.addEventListener("provider", (event) => {
@@ -262,6 +262,7 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
       });
 
       source.addEventListener("error", () => {
+        needsSnapshot = true;
         setConnectionKind("retry");
         setConnectionLabel("Reconnecting");
         if (source.readyState === EventSource.CLOSED) {
@@ -650,6 +651,9 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
               isCheckingAll={isCheckingAll || anyCardChecking}
               isCheckAllDisabled={isCheckAllDisabled}
               onOpenSsh={() => {
+                if (activePage !== "ssh" && connectionKind === "retry") {
+                  void loadSnapshot();
+                }
                 setSshFilterMachine(null);
                 setActivePage((current) => (current === "ssh" ? "main" : "ssh"));
               }}
@@ -698,6 +702,7 @@ export function DashboardApp({ initialIsHub }: IDashboardAppProps): ReactElement
                   machines={machines}
                   isLocalSshEnabled={isLocalSshEnabled}
                   filterMachine={sshFilterMachine}
+                  onRefreshMachines={loadSnapshot}
                   onBack={() => setActivePage("main")}
                   onClearFilter={() => setSshFilterMachine(null)}
                   onUnauthorized={handleUnauthorized}

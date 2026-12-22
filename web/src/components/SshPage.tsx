@@ -30,10 +30,12 @@ import {
   Input,
   Spinner,
 } from "@alexgorbatchev/shadcn";
-import { useCallback, useEffect, useState, type FormEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { postSshList, postSshName, postSshRemove } from "../lib/api";
-import { compareAlpha, hostLabelFor } from "../lib/format";
+import { compareAlpha } from "../lib/format";
 import { readSshPin, removeSshPin } from "../lib/sshCrypto";
+import { sshInventorySummary } from "../ssh/sshInventorySummary";
+import { sshTargets } from "../ssh/sshTargets";
 import type { IMachineView, ISshKeyGroup, ISshMachineKeyRow, VoidCallback } from "../types";
 import { SshUnlockDialog } from "./SshUnlockDialog";
 
@@ -44,6 +46,7 @@ export interface ISshPageProps {
   filterMachine: string | null;
   onBack: VoidCallback;
   onClearFilter: VoidCallback;
+  onRefreshMachines: () => Promise<void>;
   onUnauthorized: VoidCallback;
 }
 
@@ -71,12 +74,6 @@ interface IUnlockTarget {
   rows: ISshMachineKeyRow[];
 }
 
-interface ISshHostQueryTarget {
-  machine: string;
-  hostLabel: string;
-  apiMachine: string | null;
-}
-
 export function SshPage({
   isHub,
   machines,
@@ -84,6 +81,7 @@ export function SshPage({
   filterMachine,
   onBack,
   onClearFilter,
+  onRefreshMachines,
   onUnauthorized,
 }: ISshPageProps): ReactElement {
   const [groups, setGroups] = useState<ISshKeyGroup[]>([]);
@@ -98,32 +96,18 @@ export function SshPage({
   const [isUnloading, setIsUnloading] = useState(false);
   const [pinRevision, setPinRevision] = useState(0);
 
+  const requestId = useRef(0);
+  const scopedMachines = useMemo(
+    () => (filterMachine ? machines.filter((machine) => machine.name === filterMachine) : machines),
+    [filterMachine, machines],
+  );
+  const total = isHub ? scopedMachines.length : 1;
+
   const loadAll = useCallback(async (): Promise<void> => {
-    const nextNotices: string[] = [];
+    const current = ++requestId.current;
+    const { targets, notices: nextNotices } = sshTargets(isHub, scopedMachines, isLocalSshEnabled);
     const nextSockets: IAgentSocketInfo[] = [];
     const byFingerprint = new Map<string, ISshKeyGroup>();
-
-    const targets: ISshHostQueryTarget[] = isHub
-      ? machines
-          .filter((machine) => !filterMachine || machine.name === filterMachine)
-          .filter((machine) => {
-            if (!machine.ssh_enabled) {
-              return false;
-            }
-            if (machine.state !== "online") {
-              nextNotices.push(`${hostLabelFor(machine)} is offline.`);
-              return false;
-            }
-            return true;
-          })
-          .map((machine) => ({
-            machine: machine.name,
-            hostLabel: hostLabelFor(machine),
-            apiMachine: machine.name,
-          }))
-      : isLocalSshEnabled
-        ? [{ machine: "local", hostLabel: "This machine", apiMachine: null }]
-        : [];
 
     await Promise.all(
       targets.map(async (target) => {
@@ -185,25 +169,28 @@ export function SshPage({
           compareAlpha(left.fingerprint, right.fingerprint),
       );
 
+    if (current !== requestId.current) {
+      return;
+    }
     setGroups(sortedGroups);
     setSockets(nextSockets.sort((left, right) => compareAlpha(left.hostLabel, right.hostLabel)));
     setNotices(nextNotices);
     setIsLoading(false);
-  }, [isHub, machines, isLocalSshEnabled, filterMachine, onUnauthorized]);
+  }, [isHub, scopedMachines, isLocalSshEnabled, onUnauthorized]);
 
   useEffect(() => {
-    let isCancelled = false;
-    async function run(): Promise<void> {
-      await loadAll();
-      if (isCancelled) {
-        return;
-      }
-    }
-    void run();
-    return () => {
-      isCancelled = true;
-    };
+    void loadAll();
   }, [loadAll]);
+
+  async function handleRefresh(): Promise<void> {
+    setIsLoading(true);
+    if (isHub) {
+      // A fresh snapshot replaces machines and triggers the inventory effect.
+      await onRefreshMachines();
+    } else {
+      await loadAll();
+    }
+  }
 
   async function handleSaveRename(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -255,7 +242,7 @@ export function SshPage({
             All machines
           </Button>
         ) : null}
-        <Button type="button" variant="outline" size="sm" disabled={isLoading} onClick={() => void loadAll()}>
+        <Button type="button" variant="outline" size="sm" disabled={isLoading} onClick={() => void handleRefresh()}>
           {isLoading ? <Spinner /> : null}
           Refresh
         </Button>
@@ -263,13 +250,14 @@ export function SshPage({
 
       <p className="m-0 text-xs text-muted-foreground">
         {filterMachine ? `${filterMachine} · ` : ""}
-        {groups.length} {groups.length === 1 ? "key" : "keys"} across {sockets.length}{" "}
-        {sockets.length === 1 ? "machine" : "machines"}
+        {isLoading ? "Checking SSH keys…" : sshInventorySummary(groups.length, sockets.length, total)}
       </p>
 
       {notices.map((notice) => (
         <Alert key={notice}>
-          <AlertDescription>{notice}</AlertDescription>
+          <AlertDescription>
+            <span className="wrap-anywhere">{notice}</span>
+          </AlertDescription>
         </Alert>
       ))}
 
