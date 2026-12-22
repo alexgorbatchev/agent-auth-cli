@@ -168,7 +168,7 @@ export function ProviderCard({
       className={`card flex flex-col gap-3 border-b border-border bg-card last:border-b-0 ${isHub ? "px-0 py-1" : "px-4 py-3"} ${isStale ? "stale border-dashed" : ""}`}
     >
       <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="flex min-h-10 items-start gap-3">
+        <div className="flex items-center gap-3">
           <ProviderMark providerId={pid} size="md" />
           <div className="mr-auto min-w-0">
             {facts.length > 0 ? (
@@ -179,7 +179,7 @@ export function ProviderCard({
                       type="button"
                       id={`title-${key}`}
                       data-focus="details"
-                      className="disclosure inline-flex items-center gap-1 text-left text-sm font-semibold text-foreground hover:text-primary"
+                      className="disclosure inline-flex items-center gap-1 text-left text-sm leading-5 font-semibold text-foreground hover:text-primary"
                     />
                   }
                 >
@@ -192,7 +192,7 @@ export function ProviderCard({
                 </CollapsibleTrigger>
               </Collapsible>
             ) : (
-              <h2 id={`title-${key}`} className="m-0 text-sm font-semibold leading-6 text-foreground">
+              <h2 id={`title-${key}`} className="m-0 text-sm leading-5 font-semibold text-foreground">
                 {providerName}
               </h2>
             )}
