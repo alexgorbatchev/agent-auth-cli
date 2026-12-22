@@ -212,10 +212,10 @@ ab click '#card-twg button[data-focus="confirm"]'
 ab click '#card-codex .disclosure'
 ab click '#card-codex .slot-check button'
 ab wait 500
-ab wait --fn '!!document.querySelector("#card-codex .facts:not([hidden])") && !document.querySelector("#card-codex .spin")'
+ab wait --fn '!!document.querySelector("#card-codex .facts") && !document.querySelector("#card-codex .badge.busy")'
 shot dashboard-details-dark
 ab click '#card-codex .disclosure'
-ab wait --fn 'document.querySelector("#card-codex .facts").hidden'
+ab wait --fn '!document.querySelector("#card-codex .facts")'
 open_page "$dashboard_url" light 390 844 "$provider_cards"
 shot dashboard-phone
 ab eval 'if (document.documentElement.scrollWidth > innerWidth || document.querySelector("#card-twg").getBoundingClientRect().bottom > innerHeight) throw new Error("provider list does not fit phone viewport");'
@@ -243,7 +243,7 @@ fly_and_vercel() {
 }
 start_machine workstation fly_and_vercel
 open_page "$dashboard_url" light 390 844 'document.querySelectorAll(".card").length === 2 && !document.querySelector(".badge.busy")'
-ab click '#card-vercel .slot-signin button.primary'
+ab click '#card-vercel .slot-signin button'
 ab wait --fn 'document.querySelector("#card-vercel .code")?.textContent === "ABCD-EFGH"'
 ab click '#card-fly .slot-signin button'
 ab wait --fn 'document.querySelector("#card-fly .panel")?.textContent.includes("WireGuard")'
@@ -260,14 +260,16 @@ stop_servers
 
 start_machine workstation all_signed_out
 open_page "$dashboard_url" dark 960 720 "$provider_cards"
-ab select '#card-codex select.menu' device
+ab click '#card-codex .slot-signin button'
+ab wait --fn '[...document.querySelectorAll("[role=menuitem]")].some(o=>o.textContent.includes("Device code"))'
+ab eval '[...document.querySelectorAll("[role=menuitem]")].find(o=>o.textContent.includes("Device code")).click()'
 ab wait --fn '!!document.querySelector("#card-codex .code")'
 ab wait 300
-ab click '#card-remarkable .slot-signin button.primary'
+ab click '#card-remarkable .slot-signin button'
 ab wait --fn '!!document.querySelector("#card-remarkable input[type=password]")'
-ab click '#card-gh .slot-signin button.primary'
+ab click '#card-gh .slot-signin button'
 ab wait --fn '!!document.querySelector("#card-gh .code")'
-ab click '#card-twg .slot-signin button.primary'
+ab click '#card-twg .slot-signin button'
 ab wait --fn 'document.querySelector("#card-twg .code")?.textContent === "AB12-CD34"'
 ab eval "window.scrollTo(0, 0)"
 ab wait 300
@@ -299,36 +301,44 @@ ab set viewport 390 844
 ab eval 'if (document.documentElement.scrollWidth > innerWidth) throw new Error("SSH page horizontal overflow")'
 shot_viewport ssh-phone
 ab set viewport 1280 820
-ab click '.ssh-card .primary'
-ab eval 'document.querySelectorAll("dialog input[type=checkbox]").forEach(box=>box.click())'
+ab eval '[...document.querySelectorAll(".ssh-card button")].find(b=>b.textContent.trim().startsWith("Unlock ")).click()'
+ab wait --fn '!!document.querySelector("[role=dialog]")'
+ab eval 'document.querySelectorAll("[role=dialog] [role=checkbox]").forEach(box=>box.click())'
+ab wait 300
 shot_viewport ssh-unlock
 for name in build-server dev-sandbox; do
-  ab fill "dialog input[aria-label='Pin for $name']" "$(cat "$work/$name/pin")"
+  ab fill "[role=dialog] input[aria-label='Pin for $name']" "$(cat "$work/$name/pin")"
 done
 ab fill '#ssh-password' 'incorrect'
-ab click 'dialog .primary'
-ab wait --fn 'document.querySelectorAll("dialog .targets small[role=status]").length === 2 && [...document.querySelectorAll("dialog .targets small[role=status]")].every(s=>s.textContent.includes("failed"))'
-ab eval 'document.querySelector("dialog .targets button").click(); if (document.querySelectorAll("dialog input:checked").length !== 1) throw new Error("Retry selects wrong machines")'
+ab click '[role=dialog] button[type=submit]'
+ab wait --fn 'document.querySelectorAll("[role=dialog] .targets small[role=status]").length >= 2 && [...document.querySelectorAll("[role=dialog] .targets small[role=status]")].filter(s=>s.textContent.includes("failed")).length === 2'
+ab eval '[...document.querySelectorAll("[role=dialog] .targets button")].find(b=>b.textContent.includes("Retry")).click()'
+ab wait --fn 'document.querySelectorAll("[role=dialog] [role=checkbox][aria-checked=true]").length === 1'
 ab fill '#ssh-password' 'fixture'
-ab click 'dialog .primary'
-ab wait --fn 'document.querySelectorAll("dialog input[type=checkbox]:disabled").length === 1'
-ab eval 'document.querySelector("dialog .targets button:not([hidden])").click()'
+ab click '[role=dialog] button[type=submit]'
+ab wait --fn '!document.querySelector("#ssh-password")?.disabled && document.querySelectorAll("[role=dialog] .targets button").length === 1'
+ab eval '[...document.querySelectorAll("[role=dialog] .targets button")].find(b=>b.textContent.includes("Retry")).click()'
+ab wait --fn 'document.querySelectorAll("[role=dialog] [role=checkbox][aria-checked=true]").length === 1'
 ab fill '#ssh-password' 'fixture'
 ab press Enter
-ab wait --fn '!document.querySelector("dialog") && document.querySelector("#ssh-page").textContent.includes("3/3 loaded")'
+ab wait --fn '!document.querySelector("[role=dialog]") && document.querySelector("#ssh-page").textContent.includes("3/3 loaded")'
 for name in build-server dev-sandbox; do
   SSH_AUTH_SOCK="$work/$name/home/agent.sock" ssh-add -l | grep -Fq "$shared_fp"
 done
 ab click '#ssh'
 ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"9.9.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
 ab click '#upgrades'
-ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Latest release")'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Latest release")'
+ab wait 300
 ab screenshot "$out/upgrades-dark.png"
-ab select 'dialog select[aria-label$="build-server"]' manual
-ab wait --fn '[...document.querySelectorAll("dialog button")].some(b=>b.textContent==="Upgrade")'
-ab click 'dialog .primary'
-ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
+ab click '[role=dialog] button[aria-label$="build-server"]'
+ab wait --fn '[...document.querySelectorAll("[role=option]")].some(o=>o.textContent.trim()==="Manual")'
+ab eval '[...document.querySelectorAll("[role=option]")].find(o=>o.textContent.trim()==="Manual").click()'
+ab wait --fn '[...document.querySelectorAll("[role=dialog] button")].some(b=>b.textContent.trim()==="Upgrade")'
+ab eval '[...document.querySelectorAll("[role=dialog] button")].find(b=>b.textContent.trim()==="Upgrade fleet").click()'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Queued")'
 ab press Escape
+ab wait --fn '!document.querySelector("[role=dialog]")'
 ab eval 'document.querySelector("#cell-build-server--codex").scrollIntoView({block:"center",inline:"nearest"})'
 ab click '#cell-build-server--codex'
 ab wait --fn '!!document.querySelector("#card-build-server--codex") && document.querySelector("#ssh-summary")?.textContent.includes("1/1 loaded")'
@@ -338,20 +348,23 @@ open_page "$hub_url" light 390 844 'document.querySelector("#machine-laptop")?.t
 shot hub-phone
 ab eval 'const scroll = document.querySelector(".matrix-scroll"); if (document.querySelector(".matrix-hint").hidden) throw new Error("Missing scroll cue"); scroll.scrollLeft = scroll.scrollWidth; if (!scroll.scrollLeft) throw new Error("Expected horizontal scrolling"); scroll.scrollLeft = 0;'
 ab click "#upgrades"
-ab wait --fn 'document.querySelector("dialog")?.textContent.includes("Queued")'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Queued")'
+ab wait 300
 ab screenshot "$out/upgrades-phone.png"
 ab press Escape
+ab wait --fn '!document.querySelector("[role=dialog]")'
 ab click '#cell-laptop--codex'
 ab click '#card-laptop--codex .disclosure'
-ab wait --fn '!!document.querySelector("#card-laptop--codex .facts:not([hidden])")'
+ab wait --fn '!!document.querySelector("#card-laptop--codex .facts")'
 ab eval 'if (document.querySelector("#card-laptop--codex .slot-check button:not(:disabled)")) throw new Error("offline action enabled");'
 
 # Exercise matrix ordering and live status movement without losing inspector selection.
 ab eval 'const rows = [...document.querySelectorAll("#fleet-matrix tbody tr .host-name-text")].map(n => n.textContent); if (JSON.stringify(rows) !== JSON.stringify([...rows].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("hosts not alphabetical"); const cols = [...document.querySelectorAll("#fleet-matrix thead th .th-id")].map(n => n.textContent.trim()); if (JSON.stringify(cols) !== JSON.stringify([...cols].sort((a,b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })))) throw new Error("providers not alphabetical");'
+ab eval 'document.querySelector("#cell-workstation--codex").scrollIntoView({block:"center",inline:"nearest"})'
 ab click '#cell-workstation--codex'
 ab click '#card-workstation--codex button[data-focus="logout"]'
-ab wait --fn '!!document.querySelector("#card-workstation--codex .danger.solid")'
-ab click '#card-workstation--codex .danger.solid'
+ab wait --fn '[...document.querySelectorAll("#card-workstation--codex .confirm button")].some(b=>b.textContent.trim()==="Sign out")'
+ab eval '[...document.querySelectorAll("#card-workstation--codex .confirm button")].find(b=>b.textContent.trim()==="Sign out").click()'
 ab wait --fn 'document.querySelector("#machine-workstation.needs-attention") && !!document.querySelector("#cell-workstation--codex.warn") && !!document.querySelector("#card-workstation--codex")'
 ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length !== 7) throw new Error("healthy count not updated"); if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
 
@@ -359,25 +372,30 @@ ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length 
 ab eval 'document.querySelector("#cell-build-server--codex").scrollIntoView({block:"center",inline:"nearest"})'
 ab click '#cell-build-server--codex'
 ab click '#card-build-server--codex button[data-focus="logout"]'
-ab click '#card-build-server--codex .danger.solid'
-ab wait --fn '!!document.querySelector("#card-build-server--codex .slot-signin button.primary:not(:disabled)")'
+ab wait --fn '[...document.querySelectorAll("#card-build-server--codex .confirm button")].some(b=>b.textContent.trim()==="Sign out")'
+ab eval '[...document.querySelectorAll("#card-build-server--codex .confirm button")].find(b=>b.textContent.trim()==="Sign out").click()'
+ab wait --fn '!!document.querySelector("#card-build-server--codex .slot-signin button:not(:disabled)")'
 open_page "$hub_url" dark 1280 880 '!!document.querySelector("#fleet-matrix")'
 ab click '#cell-workstation--codex'
-ab wait --fn '!!document.querySelector("#card-workstation--codex .slot-signin button.primary:not(:disabled)")'
+ab wait --fn '!!document.querySelector("#card-workstation--codex .slot-signin button:not(:disabled)")'
 ab eval 'const refs = [...document.querySelectorAll(".mark svg [id]")].map(el => el.id); if (!refs.length || new Set(refs).size !== refs.length) throw new Error("provider marks share SVG IDs");'
 ab click '#card-workstation--codex .slot-signin button'
-ab wait --fn 'document.querySelector("dialog").textContent.includes("Will sign in on 2 machines")'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Will sign in on 2 machines")'
 ab eval "window.scrollTo(0, 0)"
+ab wait 300
 ab screenshot "$out/fleet-dark.png"
-ab click 'dialog .targets label:first-child'
-ab wait --fn 'document.querySelector("dialog").textContent.includes("Will sign in on 1 machine")'
+ab click '[role=dialog] .targets label:first-child'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Will sign in on 1 machine")'
 ab click '#fleet-all'
-ab wait --fn 'document.querySelector("dialog .targets").offsetHeight === 0'
-ab select 'dialog select' oauth
+ab wait --fn '!document.querySelector("[role=dialog] .targets")'
+ab click '[role=dialog] button[aria-label="Sign-in method"]'
+ab wait --fn '[...document.querySelectorAll("[role=option]")].some(o=>o.textContent.includes("Browser"))'
+ab eval '[...document.querySelectorAll("[role=option]")].find(o=>o.textContent.includes("Browser")).click()'
 ab click '#fleet-all'
 ab click '#fleet-start'
-ab wait --fn 'document.querySelector("dialog .code")?.textContent === "K7QF-2MXR"'
+ab wait --fn 'document.querySelector("[role=dialog] .code")?.textContent === "K7QF-2MXR"'
 ab press Escape
+ab wait --fn '!document.querySelector("[role=dialog]")'
 ab click '#tokens'
 ab wait --fn '!!document.querySelector("#token-name") && document.querySelector("#token-example")?.textContent.includes("agent-auth remote")'
 ab fill '#token-name' 'Build runner'
@@ -385,6 +403,6 @@ ab screenshot "$out/tokens-dark.png"
 ab click '#tokens-page button[type=submit]'
 ab wait --fn '!!document.querySelector("#tokens-page .token")'
 ab click '#tokens-page .token button'
-ab wait --fn '!!document.querySelector("dialog .danger.solid")'
-ab click 'dialog .danger.solid'
+ab wait --fn '[...document.querySelectorAll("[role=alertdialog] button")].some(b=>b.textContent.trim()==="Delete token")'
+ab eval '[...document.querySelectorAll("[role=alertdialog] button")].find(b=>b.textContent.trim()==="Delete token").click()'
 ab wait --fn '!document.querySelector("#tokens-page .token")'
