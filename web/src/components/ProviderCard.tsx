@@ -214,21 +214,7 @@ export function ProviderCard({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 md:w-[388px]">
-          {isSignedIn && card.descriptor.supports_logout && !uiState.isConfirmingLogout && !isActive ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-focus="logout"
-              disabled={isControlsDisabled}
-              onClick={() => onRequestLogout(key)}
-            >
-              <LogOutIcon size={14} />
-              Sign out
-            </Button>
-          ) : null}
-
+        <div className={`flex flex-wrap items-center justify-end gap-2 ${isHub ? "md:flex-nowrap" : "md:w-[264px]"}`}>
           {isHub &&
           isSignedIn &&
           !card.fleet_managed &&
@@ -267,7 +253,22 @@ export function ProviderCard({
 
           {!isActive ? (
             <div className="slot-signin md:w-[164px]">
-              {isFleetCodexButton ? (
+              {isSignedIn && card.descriptor.supports_logout ? (
+                !uiState.isConfirmingLogout ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    fullWidth
+                    data-focus="logout"
+                    disabled={isControlsDisabled}
+                    onClick={() => onRequestLogout(key)}
+                  >
+                    <LogOutIcon size={14} />
+                    Sign out
+                  </Button>
+                ) : null
+              ) : isFleetCodexButton ? (
                 <Button
                   type="button"
                   variant="default"

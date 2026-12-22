@@ -91,23 +91,29 @@ export function DashboardHeader({
       data-testid="DashboardHeader"
       className="sticky top-0 z-20 border-b border-border bg-background/90 backdrop-blur-sm"
     >
-      <div className={`mx-auto flex min-h-14 flex-wrap items-center gap-2 px-4 py-2 ${maxWidthClass}`}>
-        <div className="mr-auto flex min-w-0 items-baseline gap-2">
-          <h1 className="m-0 text-base font-semibold tracking-tight">agent-auth</h1>
+      <div
+        className={`mx-auto flex flex-wrap items-center gap-x-2 gap-y-2 px-4 py-2 sm:min-h-14 sm:flex-nowrap ${maxWidthClass}`}
+      >
+        <div className="order-1 mr-auto flex min-w-0 items-baseline gap-2">
+          <h1 className="m-0 shrink-0 text-base font-semibold tracking-tight">agent-auth</h1>
           <span id="sub" className="truncate text-xs text-muted-foreground">
             {version ? <span className="hidden sm:inline">v{version} · sign-in status for </span> : null}
             {scopeLabel}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {!isGated ? (
-            <>
-              <span id="conn" role="status" aria-live="polite">
-                <Badge variant={badgeVariant}>
-                  <span id="conn-text">{connectionLabel}</span>
-                </Badge>
-              </span>
+        {!isGated ? (
+          <>
+            <span id="conn" role="status" aria-live="polite" className="order-2 shrink-0">
+              <Badge variant={badgeVariant}>
+                <span id="conn-text">{connectionLabel}</span>
+              </Badge>
+            </span>
+
+            <nav
+              aria-label="Dashboard views"
+              className="order-4 flex basis-full items-center gap-1.5 sm:order-3 sm:basis-auto sm:gap-2"
+            >
               <Button
                 id="ssh"
                 type="button"
@@ -134,21 +140,28 @@ export function DashboardHeader({
                 onClick={onToggleTokens}
               >
                 <TerminalIcon size={14} />
-                CLI tokens
+                <span className="sm:hidden">Tokens</span>
+                <span className="hidden sm:inline">CLI tokens</span>
               </Button>
-              <Button
-                id="check-all"
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isCheckAllDisabled || isCheckingAll}
-                aria-busy={isCheckingAll || undefined}
-                onClick={onCheckAll}
-              >
-                {isCheckingAll ? <Spinner /> : <RefreshCwIcon size={14} />}
-                {isCheckingAll ? "Checking…" : "Check all"}
-              </Button>
-            </>
+            </nav>
+          </>
+        ) : null}
+
+        <div className="order-3 flex shrink-0 items-center gap-1.5 sm:order-4 sm:gap-2">
+          {!isGated ? (
+            <Button
+              id="check-all"
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={isCheckingAll ? "Checking all" : "Check all"}
+              disabled={isCheckAllDisabled || isCheckingAll}
+              aria-busy={isCheckingAll || undefined}
+              onClick={onCheckAll}
+            >
+              {isCheckingAll ? <Spinner /> : <RefreshCwIcon size={14} />}
+              <span className="hidden sm:inline">{isCheckingAll ? "Checking…" : "Check all"}</span>
+            </Button>
           ) : null}
 
           <DropdownMenu>
