@@ -214,7 +214,7 @@ export function ProviderCard({
           </div>
         </div>
 
-        <div className={`flex flex-wrap items-center justify-end gap-2 ${isHub ? "md:flex-nowrap" : "md:w-[264px]"}`}>
+        <div className={`flex flex-wrap items-center justify-end gap-2 ${isHub ? "md:flex-nowrap" : "md:w-[216px]"}`}>
           {isHub &&
           isSignedIn &&
           !card.fleet_managed &&
@@ -252,7 +252,7 @@ export function ProviderCard({
           </div>
 
           {!isActive ? (
-            <div className="slot-signin md:w-[164px]">
+            <div className={`slot-signin ${isHub ? "" : "md:w-[116px]"}`}>
               {isSignedIn && card.descriptor.supports_logout ? (
                 !uiState.isConfirmingLogout ? (
                   <Button
