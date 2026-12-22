@@ -58,7 +58,7 @@ fmt-check:
     cargo fmt --all -- --check
 
 # Run Clippy with warnings as errors
-lint:
+lint: ui-build
     cargo clippy --all-targets --locked -- -D warnings
 
 # Run the full test suite and doctests
@@ -68,7 +68,7 @@ test: ui-build
     bash scripts/test-managed-dashboard
 
 # Run only tests whose transitive inputs changed relative to base
-test-affected base="main":
+test-affected base="main": ui-build
     #!/usr/bin/env bash
     set -euo pipefail
     changed=""
