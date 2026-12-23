@@ -12,7 +12,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@alexgorbatchev/shadcn": "^0.0.254",
+    "@alexgorbatchev/shadcn": "github:alexgorbatchev/shadcn#d7474aa41efe301b08970dc9a774a2f771ee147b",
     "@base-ui/react": "^1.9.0",
     "@base-ui/utils": "0.5.0",
     "class-variance-authority": "^0.7.1",
@@ -26,7 +26,7 @@
     "usehooks-ts": "^3.1.1"
   },
   "devDependencies": {
-    "@alexgorbatchev/typescript-ai-policy": "^15.0.0",
+    "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#bbc0d8e456b66dd39d15f2058bf1897940d5ce83",
     "@storybook/react": "^10.3.1",
     "@types/bun": "latest",
     "@types/react": "^19.2.14",
@@ -35,7 +35,7 @@
     "oxfmt": "latest",
     "oxlint": "latest",
     "tailwindcss": "^4.2.1",
-    "ts-unused": "^5.1.0",
+    "ts-unused": "github:alexgorbatchev/ts-unused#bc2dd4ea1c57c79e5e4894d939779ba009ec3228",
     "typescript": "^6.0.3"
   }
 }
