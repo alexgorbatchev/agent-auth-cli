@@ -56,6 +56,7 @@ import { FleetCodexDialog } from "./FleetCodexDialog";
 import { FleetSyncDialog } from "./FleetSyncDialog";
 import { HubMatrix } from "./HubMatrix";
 import { ProviderCard } from "./ProviderCard";
+import { canShowHostSsh } from "../ssh/canShowHostSsh";
 import { SshPage } from "./SshPage";
 import { SshSummary } from "./SshSummary";
 import { SshUnlockDialog } from "./SshUnlockDialog";
@@ -461,7 +462,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     }
   }
 
-  // Refresh inline SSH summary when active machine or local SSH changes.
+  // Load the inline SSH summary only for a selected host or the local machine.
   const activeSshTarget: IActiveSshTarget = isHub
     ? (() => {
         if (effectiveSelectedProvider || !effectiveSelectedMachine) {
@@ -469,7 +470,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         }
         const host = machines.find((item) => item.name === effectiveSelectedMachine);
         return {
-          shouldFetch: Boolean(host && host.ssh_enabled && host.state === "online"),
+          shouldFetch: canShowHostSsh(host, effectiveSelectedKey),
           apiMachine: host?.name ?? null,
         };
       })()
@@ -785,6 +786,14 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
               setSelectedProvider(null);
               setSelectedMachine(machine);
               const host = machines.find((item) => item.name === machine);
+              if (canShowHostSsh(host, null)) {
+                if (!activeSshTarget.shouldFetch || activeSshTarget.apiMachine !== machine) {
+                  setSshInventory(null);
+                  setSshError("");
+                }
+                setSelectedKey(null);
+                return;
+              }
               const firstAvail = host?.providers
                 .filter((card) => card.descriptor.available)
                 .sort((left, right) => compareAlpha(left.descriptor.id, right.descriptor.id))[0];

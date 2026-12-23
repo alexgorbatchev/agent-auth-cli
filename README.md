@@ -289,9 +289,11 @@ The hub API and the machine connection protocol are documented in [the skill's c
 
 ## SSH keys
 
-Open **SSH keys** to see which agents have each identity loaded. The hub groups keys by the full SHA-256 public fingerprint, even when filenames differ. Select a host in the matrix to see its SSH keys and choose **Manage** to narrow the view.
+Open **SSH keys** to see which agents have each identity loaded. The hub groups keys by the full SHA-256 public fingerprint, even when filenames differ. Select a host name in the matrix to see its SSH keys and choose **Manage** to narrow the view. Selecting a provider shows only that provider.
 
 ![SSH keys grouped across machines](docs/screenshots/ssh-dark.png)
+
+![SSH keys for a host selected in the matrix](docs/screenshots/hub-host-dark.png)
 
 ### Set up each machine
 

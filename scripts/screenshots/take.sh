@@ -341,8 +341,15 @@ ab press Escape
 ab wait --fn '!document.querySelector("[role=dialog]")'
 ab eval 'document.querySelector("#cell-build-server--codex").scrollIntoView({block:"center",inline:"nearest"})'
 ab click '#cell-build-server--codex'
-ab wait --fn '!!document.querySelector("#card-build-server--codex") && document.querySelector("#ssh-summary")?.textContent.includes("1/1 loaded")'
+ab wait --fn '!!document.querySelector("#card-build-server--codex") && !document.querySelector("#ssh-summary")'
+ab wait 300
 shot hub-details-dark
+ab click '#machine-build-server .host-pick'
+ab wait --fn 'document.querySelector("#ssh-summary")?.textContent.includes("1/1 loaded") && !document.querySelector("#inspector-pane .card") && document.querySelector("#machine-build-server .host-pick").ariaPressed === "true"'
+ab wait 300
+shot hub-host-dark
+ab click '#cell-build-server--gh'
+ab wait --fn '!!document.querySelector("#card-build-server--gh") && !document.querySelector("#ssh-summary")'
 ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length !== 8 || document.querySelectorAll("#fleet-matrix tbody tr.needs-attention").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop .host-dot.ok")) throw new Error("offline host shows green state");'
 open_page "$hub_url" light 390 844 'document.querySelector("#machine-laptop")?.textContent.includes("Offline") && !document.querySelector(".badge.busy")'
 shot hub-phone

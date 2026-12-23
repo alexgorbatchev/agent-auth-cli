@@ -45,6 +45,7 @@ import type {
 } from "../types";
 import { ProviderCard, type CardLoginHandler, type FleetSyncOpenHandler } from "./ProviderCard";
 import { ProviderMark } from "./ProviderMark";
+import { canShowHostSsh } from "../ssh/canShowHostSsh";
 import { SshSummary, type SshKeyRowActionCallback } from "./SshSummary";
 
 export type StartQueueHandler = (providerId: string, hosts: string[]) => void;
@@ -396,6 +397,7 @@ export function HubMatrix({
                               ? "0 installed"
                               : `${okCount}/${availableCards.length}`;
                       const isRowSelected = selectedMachine === machine.name;
+                      const isHostSelected = isRowSelected && selectedKey === null && selectedProvider === null;
 
                       return (
                         <tr
@@ -408,9 +410,14 @@ export function HubMatrix({
                             isRowSelected ? "row-selected bg-primary/5" : ""
                           }`}
                         >
-                          <td className="sticky left-0 z-10 border-r border-border bg-card px-2.5 py-1.5">
+                          <td
+                            className={`sticky left-0 z-10 border-r border-border bg-card px-2.5 py-1.5 ${
+                              isHostSelected ? "ring-2 ring-inset ring-primary" : ""
+                            }`}
+                          >
                             <button
                               type="button"
+                              aria-pressed={isHostSelected}
                               aria-label={`Inspect ${hostLabelFor(machine)}`}
                               onClick={() => onSelectMachine(machine.name)}
                               className="host-pick flex w-full flex-col items-start text-left"
@@ -677,17 +684,7 @@ export function HubMatrix({
                     onConfirmLogout={onConfirmLogout}
                     onToastError={onToastError}
                   />
-                ) : (
-                  <p className="machine-note m-0 text-xs text-muted-foreground">
-                    {activeMachine.state === "waiting"
-                      ? "Waiting for this host to report its providers."
-                      : activeMachine.providers.length === 0
-                        ? "No providers enabled on this host."
-                        : "None of the enabled CLIs are installed on this host."}
-                  </p>
-                )}
-
-                {activeMachine.ssh_enabled && activeMachine.state === "online" ? (
+                ) : canShowHostSsh(activeMachine, selectedKey) ? (
                   <SshSummary
                     isHub={true}
                     inventory={sshInventory}
@@ -698,7 +695,17 @@ export function HubMatrix({
                     onUnlockKey={onUnlockSshKey}
                     onUnloadKey={onUnloadSshKey}
                   />
-                ) : null}
+                ) : (
+                  <p className="machine-note m-0 text-xs text-muted-foreground">
+                    {activeMachine.state === "waiting"
+                      ? "Waiting for this host to report its providers."
+                      : activeMachine.providers.length === 0
+                        ? "No providers enabled on this host."
+                        : activeMachine.providers.some((card) => card.descriptor.available)
+                          ? "Select a provider in this host's row to inspect it."
+                          : "None of the enabled CLIs are installed on this host."}
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>
