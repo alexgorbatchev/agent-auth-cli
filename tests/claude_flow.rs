@@ -1,9 +1,11 @@
+mod common;
+
 use agent_auth_cli::cli::{self, Environment};
 use cli_command_kit::Mode;
+use common::write_executable;
 use std::{
-    fs::{self, OpenOptions},
-    io::{Cursor, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs,
+    io::Cursor,
     path::{Path, PathBuf},
 };
 
@@ -83,14 +85,7 @@ if args[:2] == ["auth", "login"]:
 
 sys.exit(2)
 "#;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(&path)
-        .unwrap();
-    f.write_all(script.as_bytes()).unwrap();
+    write_executable(&path, script.as_bytes());
     path
 }
 
@@ -428,15 +423,7 @@ async fn claude_oauth_suppresses_browser_submits_via_stdin_and_handles_invalid_c
     // Fake claude exiting without printing a URL surfaces provider_failed
     let bad_bin = tmp.path().join("bad-claude");
     {
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o755)
-            .open(&bad_bin)
-            .unwrap();
-        f.write_all(b"#!/bin/sh\necho 'broken output' >&2\nexit 1\n")
-            .unwrap();
+        write_executable(&bad_bin, b"#!/bin/sh\necho 'broken output' >&2\nexit 1\n");
     }
     let err = cli::execute(
         [

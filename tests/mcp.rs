@@ -1,3 +1,5 @@
+mod common;
+
 use agent_auth_cli::{
     cli::{self, Environment},
     dashboard::{
@@ -7,12 +9,12 @@ use agent_auth_cli::{
     mcp::{McpConfig, handle_line, serve_io},
 };
 use cli_command_kit::Mode;
+use common::write_executable;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs::{self, OpenOptions},
+    fs,
     io::{BufRead, BufReader, Cursor, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -20,14 +22,7 @@ use std::{
 use tokio::sync::oneshot;
 
 fn write_exec(path: &Path, body: &str) {
-    let mut f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(path)
-        .unwrap();
-    f.write_all(body.as_bytes()).unwrap();
+    write_executable(path, body.as_bytes());
 }
 
 fn write_fake_codex(dir: &Path) -> PathBuf {

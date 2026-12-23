@@ -1,8 +1,10 @@
+mod common;
+
+use common::write_executable;
 use serde_json::Value;
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -13,8 +15,7 @@ impl Fixture {
     fn new(provider: &str, script: &str) -> Self {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let bin = dir.path().join(provider);
-        fs::write(&bin, script).unwrap();
-        fs::set_permissions(bin, fs::Permissions::from_mode(0o700)).unwrap();
+        write_executable(&bin, script);
         Self(dir)
     }
     fn cmd(&self) -> Command {
@@ -641,15 +642,13 @@ fn cli_failures_never_expose_native_diagnostics_or_untrusted_urls() {
 fn docker_uses_only_helper_list_and_rejects_unsafe_helper_names() {
     let fx = Fixture::new("docker", TOOLS);
     let bin = fx.0.path().join("docker-credential-mock");
-    fs::write(
+    write_executable(
         &bin,
         r#"#!/bin/sh
 [ "$*" = list ] && [ "$NO_BROWSER" = 1 ] || exit 8
 echo '{"https://index.docker.io/v1/":"dana","other":"SECRET"}'
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let dir = fx.0.path().join(".docker");
     fs::create_dir(&dir).unwrap();
     let status = || fx.run(&["provider", "status", "docker"], None);

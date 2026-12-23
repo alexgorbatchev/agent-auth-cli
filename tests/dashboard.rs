@@ -1,3 +1,5 @@
+mod common;
+
 use agent_auth_cli::{
     cli::{self, Environment},
     dashboard::{
@@ -9,13 +11,13 @@ use agent_auth_cli::{
     session::{client, store},
 };
 use cli_command_kit::Mode;
+use common::write_executable;
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -69,14 +71,7 @@ if args[:2] == ["auth", "login"]:
 
 sys.exit(2)
 "#;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(&path)
-        .unwrap();
-    f.write_all(script.as_bytes()).unwrap();
+    write_executable(&path, script.as_bytes());
     path
 }
 
@@ -115,14 +110,7 @@ for raw in sys.stdin:
     sys.stdout.write(json.dumps(resp) + "\n")
     sys.stdout.flush()
 "#;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(path)
-        .unwrap();
-    f.write_all(script.as_bytes()).unwrap();
+    write_executable(path, script.as_bytes());
 }
 
 struct Fixture {
@@ -1521,14 +1509,7 @@ async fn twg_hub_uses_only_the_selected_machine_profile() {
         None,
     )
     .await;
-    OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o700)
-        .open(fx.root.join("twg"))
-        .unwrap()
-        .write_all(include_bytes!("fixtures/twg"))
-        .unwrap();
+    write_executable(&fx.root.join("twg"), include_bytes!("fixtures/twg"));
     let token = fx.root.join("connect-token");
     fs::write(&token, MACHINE_TOKEN).unwrap();
     let config = fx.root.join("selected.toml");
@@ -1662,24 +1643,17 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
     assert_eq!(waiting["state"], "waiting");
     assert!(waiting["providers"].as_array().unwrap().is_empty());
 
-    OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o700)
-        .open(fx.root.join("remarkable"))
-        .unwrap()
-        .write_all(
-            br#"#!/bin/sh
+    write_executable(
+        &fx.root.join("remarkable"),
+        br#"#!/bin/sh
 case "$*" in
   "auth status") [ -f "$HOME/paired" ] || exit 4 ;;
   "auth pair ABCD1234") : > "$HOME/paired" ;;
   *) exit 1 ;;
 esac
 "#,
-        )
-        .unwrap();
-    OpenOptions::new().create_new(true).write(true).mode(0o700)
-        .open(fx.root.join("gh")).unwrap().write_all(br#"#!/bin/sh
+    );
+    write_executable(&fx.root.join("gh"), br#"#!/bin/sh
 host=${GH_HOST:-github.com}
 case "$2" in
   status)
@@ -1692,7 +1666,7 @@ case "$2" in
     while [ ! -f "$HOME/approved" ]; do sleep 0.05; done ;;
   *) exit 1 ;;
 esac
-"#).unwrap();
+"#);
     let mut named_link = link(&hub, MACHINE_TOKEN);
     named_link.display_name = Some("Build worker 東京".into());
     let machine = fx.start_linked(AuthMode::Token, Some(named_link)).await;
@@ -2678,13 +2652,7 @@ async fn dashboard_tokens_control_sessions_without_administration() {
 }
 
 fn fake_owner(path: &Path) {
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o755)
-        .open(path)
-        .unwrap();
-    f.write_all(br#"#!/usr/bin/env python3
+    write_executable(path, br#"#!/usr/bin/env python3
 import os,sys,json,base64,time
 assert os.environ["NO_BROWSER"]=="1"
 assert os.environ["CODEX_HOME"]==os.path.join(os.getcwd(),".codex")
@@ -2706,7 +2674,7 @@ for line in sys.stdin:
     if method=="account/login/start" and not os.path.isfile("../../pause"):
         open("approved","w").close()
         print(json.dumps({"method":"account/login/completed","params":{"loginId":"fresh","success":True}}),flush=True)
-"#).unwrap();
+"#);
 }
 
 #[tokio::test]
@@ -3046,14 +3014,7 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
         "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws",
     ];
     for name in tools {
-        OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o700)
-            .open(fx.root.join(name))
-            .unwrap()
-            .write_all(include_bytes!("fixtures/tools"))
-            .unwrap();
+        write_executable(&fx.root.join(name), include_bytes!("fixtures/tools"));
     }
     let token = fx.root.join("connect-token");
     fs::write(&token, MACHINE_TOKEN).unwrap();
@@ -3129,11 +3090,10 @@ fn every_registered_provider_has_an_embedded_svg_icon() {
 
 #[tokio::test]
 async fn fleet_credential_sync_portable_and_owner_lease() {
-    use std::os::unix::fs::PermissionsExt;
     let first = Fixture::new();
     let second = Fixture::new();
     let write_fake_fly = |path: &Path| {
-        fs::write(
+        write_executable(
             path,
             r#"#!/bin/sh
 if grep -q "access_token: fly-live-tok" "$HOME/.fly/config.yml" 2>/dev/null; then
@@ -3143,12 +3103,10 @@ fi
 printf 'Error: not logged in\n' >&2
 exit 1
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        );
     };
     let write_fake_claude = |path: &Path| {
-        fs::write(
+        write_executable(
             path,
             r#"#!/bin/sh
 if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
@@ -3161,9 +3119,7 @@ if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
 fi
 exit 1
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        );
     };
     for fx in [&first, &second] {
         write_fake_fly(&fx.root.join("fly"));

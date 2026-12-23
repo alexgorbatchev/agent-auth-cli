@@ -1,9 +1,10 @@
+mod common;
+
 use agent_auth_cli::cli::{self, Environment};
 use cli_command_kit::Mode;
+use common::write_executable;
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
+    fs,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -91,14 +92,7 @@ if args == ["usage", "--json"]:
 
 sys.exit(2)
 "#;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(&path)
-        .unwrap();
-    f.write_all(script.as_bytes()).unwrap();
+    write_executable(&path, script.as_bytes());
     path
 }
 
@@ -381,15 +375,7 @@ async fn agy_status_aborts_early_without_browser_and_acp_login_accepts_url_and_c
     // Fake agy exiting without URL surfaces provider_failed
     let bad_bin = tmp.path().join("bad-agy");
     {
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o755)
-            .open(&bad_bin)
-            .unwrap();
-        f.write_all(b"#!/bin/sh\necho 'broken' >&2\nexit 1\n")
-            .unwrap();
+        write_executable(&bad_bin, b"#!/bin/sh\necho 'broken' >&2\nexit 1\n");
     }
     let err = cli::execute(
         [

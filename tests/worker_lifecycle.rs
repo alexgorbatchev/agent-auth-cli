@@ -1,13 +1,14 @@
+mod common;
+
 use agent_auth_cli::{
     cli::{self, Environment},
     protocol::{AuthMethod, now_rfc3339},
     session::store::{self, SessionMeta},
 };
 use cli_command_kit::Mode;
+use common::write_executable;
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -29,14 +30,7 @@ if sys.argv[1:3] == ["auth", "status"]:
     sys.exit(0)
 sys.exit(0)
 "#;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(&path)
-        .unwrap();
-    f.write_all(script.as_bytes()).unwrap();
+    write_executable(&path, script.as_bytes());
     path
 }
 
