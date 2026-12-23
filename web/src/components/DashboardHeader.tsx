@@ -118,12 +118,12 @@ export function DashboardHeader({
                 aria-current={activePage === "ssh" ? "page" : undefined}
                 onClick={onOpenSsh}
               >
-                <KeyRoundIcon size={14} />
+                <KeyRoundIcon data-icon="inline-start" size={14} />
                 SSH keys
               </Button>
               {isHub ? (
                 <Button id="upgrades" type="button" variant="outline" size="sm" onClick={onOpenUpgrades}>
-                  <ArrowUpCircleIcon size={14} />
+                  <ArrowUpCircleIcon data-icon="inline-start" size={14} />
                   Upgrades
                 </Button>
               ) : null}
@@ -135,7 +135,7 @@ export function DashboardHeader({
                 aria-current={activePage === "tokens" ? "page" : undefined}
                 onClick={onToggleTokens}
               >
-                <TerminalIcon size={14} />
+                <TerminalIcon data-icon="inline-start" size={14} />
                 <span className="sm:hidden">Tokens</span>
                 <span className="hidden sm:inline">CLI tokens</span>
               </Button>

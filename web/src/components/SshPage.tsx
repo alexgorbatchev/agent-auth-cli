@@ -545,6 +545,7 @@ export function SshPage({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={isUnloading} onClick={() => void handleConfirmUnload()}>
+              <LockIcon size={14} />
               Unload
             </AlertDialogAction>
           </AlertDialogFooter>

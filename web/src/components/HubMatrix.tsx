@@ -306,7 +306,7 @@ export function HubMatrix({
           ) : (
             <>
               <div
-                className="matrix-hint py-1 text-center text-[11px] text-muted-foreground"
+                className="matrix-hint py-1 text-center text-[11px] leading-4 text-muted-foreground"
                 hidden={!hasHorizontalOverflow}
               >
                 ↔ Scroll for more providers
@@ -449,13 +449,14 @@ export function HubMatrix({
                               onClick={() => onSelectMachine(machine.name)}
                               className="host-pick flex w-full flex-col items-start text-left"
                             >
-                              <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                              <span className="flex items-center gap-1.5 text-xs leading-4 font-semibold text-foreground">
                                 <span
                                   className={`host-dot inline-block size-2 rounded-full ${rowDotKind} ${hostDotStyleClass(rowDotKind)}`}
                                 />
                                 <span className="host-name-text truncate">{hostLabelFor(machine)}</span>
                               </span>
-                              <span className="pl-3.5 text-[10.5px] tabular-nums text-muted-foreground">
+                              {/* A whole-pixel line height keeps every row on the pixel grid; off it, the sticky cell hides row rules. */}
+                              <span className="pl-3.5 text-[10.5px] leading-4 tabular-nums text-muted-foreground">
                                 {machine.version ? `v${machine.version} · ` : ""}
                                 {statusLine}
                               </span>

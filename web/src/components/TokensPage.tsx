@@ -378,6 +378,7 @@ export function TokensPage({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={isDeleting} onClick={() => void handleConfirmDelete()}>
+              <Trash2Icon size={14} />
               Delete token
             </AlertDialogAction>
           </AlertDialogFooter>
