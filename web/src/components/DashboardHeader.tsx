@@ -1,11 +1,12 @@
 import {
-  Badge,
   Button,
+  ConnectionStatus,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   Spinner,
+  type StreamState,
 } from "@alexgorbatchev/shadcn";
 import {
   ArrowUpCircleIcon,
@@ -18,20 +19,14 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import type { ReactElement } from "react";
-import type {
-  ActivePage,
-  ConnectionIndicatorKind,
-  DashboardThemeMode,
-  ThemeChangeCallback,
-  VoidCallback,
-} from "../types";
+import type { ActivePage, DashboardThemeMode, ThemeChangeCallback, VoidCallback } from "../types";
 
 export interface IDashboardHeaderProps {
   isHub: boolean;
   version: string;
   machineCount: number;
-  connectionKind: ConnectionIndicatorKind;
-  connectionLabel: string;
+  streamState: StreamState;
+  onRetryStream: VoidCallback;
   isGated: boolean;
   activePage: ActivePage;
   isCheckingAll: boolean;
@@ -69,8 +64,8 @@ export function DashboardHeader({
   isHub,
   version,
   machineCount,
-  connectionKind,
-  connectionLabel,
+  streamState,
+  onRetryStream,
   isGated,
   activePage,
   isCheckingAll,
@@ -82,7 +77,6 @@ export function DashboardHeader({
   onToggleTokens,
   onCheckAll,
 }: IDashboardHeaderProps): ReactElement {
-  const badgeVariant = connectionKind === "live" ? "success" : connectionKind === "retry" ? "warning" : "outline";
   const scopeLabel = isHub ? `${machineCount} ${machineCount === 1 ? "machine" : "machines"}` : "this machine";
   const maxWidthClass = isHub ? "max-w-[1380px]" : "max-w-[880px]";
 
@@ -104,10 +98,13 @@ export function DashboardHeader({
 
         {!isGated ? (
           <>
-            <span id="conn" role="status" aria-live="polite" className="order-2 shrink-0">
-              <Badge variant={badgeVariant}>
-                <span id="conn-text">{connectionLabel}</span>
-              </Badge>
+            <span className="order-2 shrink-0">
+              <ConnectionStatus
+                id="conn"
+                state={streamState}
+                labels={{ idle: "Connecting", open: "Live" }}
+                onRetry={onRetryStream}
+              />
             </span>
 
             <nav

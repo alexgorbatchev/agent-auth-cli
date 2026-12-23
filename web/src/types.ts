@@ -21,8 +21,6 @@ export type SyncMode = "none" | "portable" | "lease";
 
 export type MachineConnectionState = "waiting" | "online" | "offline";
 
-export type ConnectionIndicatorKind = "live" | "retry" | "off";
-
 export type CellStatusKind = "ok" | "warn" | "bad" | "busy" | "offline";
 
 export type ActivePage = "main" | "tokens" | "ssh";

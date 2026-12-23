@@ -11,6 +11,7 @@ import {
   TooltipProvider,
   useTheme,
 } from "@alexgorbatchev/shadcn";
+import { useReconnectingStream } from "@alexgorbatchev/shadcn/reconnecting-stream";
 import { Sonner, toast } from "@alexgorbatchev/shadcn/sonner";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
@@ -41,7 +42,6 @@ import {
 import type {
   ActivePage,
   AuthMethod,
-  ConnectionIndicatorKind,
   ICardUiState,
   IMachineView,
   IProviderCard,
@@ -148,8 +148,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   const [loadError, setLoadError] = useState("");
   const [isGated, setIsGated] = useState(false);
   const [gateError, setGateError] = useState("");
-  const [connectionKind, setConnectionKind] = useState<ConnectionIndicatorKind>("retry");
-  const [connectionLabel, setConnectionLabel] = useState("Connecting");
+  const [isBooted, setIsBooted] = useState(false);
   const [activePage, setActivePage] = useState<ActivePage>(initialRoute.page);
   const [sshFilterMachine, setSshFilterMachine] = useState<string | null>(initialRoute.sshFilterMachine);
   const scrollPositionsRef = useRef<Record<string, number>>({});
@@ -180,9 +179,6 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   const [inlineUnlockKey, setInlineUnlockKey] = useState<ISshKeyEntry | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const streamRef = useRef<EventSource | null>(null);
-  const retryMsRef = useRef(1000);
-  const retryTimerRef = useRef<number | null>(null);
   const isCheckAllPendingRef = useRef(false);
 
   useEffect(() => {
@@ -221,24 +217,10 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     [activePage, sshFilterMachine],
   );
 
-  const closeStream = useCallback((): void => {
-    if (retryTimerRef.current !== null) {
-      window.clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.close();
-      streamRef.current = null;
-    }
-  }, []);
-
   const handleUnauthorized = useCallback((): void => {
-    closeStream();
     setIsGated(true);
-    setConnectionKind("off");
-    setConnectionLabel("Locked");
     setActivePage("main");
-  }, [closeStream]);
+  }, []);
 
   const updateCardUi = useCallback((key: string, updater: CardUiUpdater): void => {
     setUiStates((current) => ({
@@ -304,47 +286,18 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     }
   }, [isHub, handleUnauthorized]);
 
-  const openStream = useCallback((): void => {
-    let needsSnapshot = false;
-    function connect(): void {
-      closeStream();
-      const source = new EventSource("/api/events");
-      streamRef.current = source;
-
-      source.addEventListener("open", () => {
-        setConnectionKind("live");
-        setConnectionLabel("Live");
-        retryMsRef.current = 1000;
-        if (needsSnapshot) {
-          needsSnapshot = false;
-          void loadSnapshot();
-        }
-      });
-
-      source.addEventListener("provider", (event) => {
-        const parsed = JSON.parse(event.data as string) as IProviderCard;
-        putMachineCard(parsed);
-      });
-
-      source.addEventListener("machine", (event) => {
-        const parsed = JSON.parse(event.data as string) as IMachineView;
-        putHubMachine(parsed);
-      });
-
-      source.addEventListener("error", () => {
-        needsSnapshot = true;
-        setConnectionKind("retry");
-        setConnectionLabel("Reconnecting");
-        if (source.readyState === EventSource.CLOSED) {
-          closeStream();
-          const delay = retryMsRef.current;
-          retryMsRef.current = Math.min(30000, delay * 2);
-          retryTimerRef.current = window.setTimeout(connect, delay);
-        }
-      });
-    }
-    connect();
-  }, [closeStream, loadSnapshot, putMachineCard, putHubMachine]);
+  const { state: streamState, retry: retryStream } = useReconnectingStream({
+    url: isBooted && !isGated ? "/api/events" : null,
+    events: {
+      provider: (event) => putMachineCard(JSON.parse(event.data as string) as IProviderCard),
+      machine: (event) => putHubMachine(JSON.parse(event.data as string) as IMachineView),
+    },
+    onOpen: ({ isReconnect }) => {
+      if (isReconnect) {
+        void loadSnapshot();
+      }
+    },
+  });
 
   const boot = useCallback(async (): Promise<void> => {
     const hashToken = extractAccessToken(window.location.hash);
@@ -367,23 +320,21 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
       setActivePage("tokens");
     }
     await loadSnapshot();
-    openStream();
-  }, [handleUnauthorized, loadSnapshot, openStream]);
+  }, [handleUnauthorized, loadSnapshot]);
 
   useEffect(() => {
     let isCancelled = false;
     async function runBoot(): Promise<void> {
       await boot();
-      if (isCancelled) {
-        closeStream();
+      if (!isCancelled) {
+        setIsBooted(true);
       }
     }
     void runBoot();
     return () => {
       isCancelled = true;
-      closeStream();
     };
-  }, [boot, closeStream]);
+  }, [boot]);
 
   // Derive effective selection in hub mode without synchronous setState in effects.
   const sortedHubMachines = isHub
@@ -703,8 +654,8 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         isHub={isHub}
         version={version}
         machineCount={machines.length}
-        connectionKind={connectionKind}
-        connectionLabel={connectionLabel}
+        streamState={streamState}
+        onRetryStream={retryStream}
         isGated={isGated}
         activePage={activePage}
         isCheckingAll={isCheckingAll || anyCardChecking}
@@ -712,7 +663,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         theme={theme}
         onThemeChange={setTheme}
         onOpenSsh={() => {
-          if (activePage !== "ssh" && connectionKind === "retry") {
+          if (activePage !== "ssh" && streamState !== "open") {
             void loadSnapshot();
           }
           navigateTo(activePage === "ssh" ? "main" : "ssh", null);
