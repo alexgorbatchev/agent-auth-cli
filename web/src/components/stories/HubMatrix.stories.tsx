@@ -42,7 +42,6 @@ const Default: Story = {
     onRequestLogout: fixture_noop,
     onCancelLogout: fixture_noop,
     onConfirmLogout: fixture_noop,
-    onToastError: fixture_noop,
     onRefreshSsh: fixture_noop,
     onManageSsh: fixture_noop,
     onUnlockSshKey: fixture_noop,

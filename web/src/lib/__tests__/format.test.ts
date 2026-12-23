@@ -3,8 +3,8 @@ import {
   cardKeyFor,
   cellSummaryFor,
   displayNameFor,
+  errorMessageFor,
   extractAccessToken,
-  formatAgo,
   formatCountdown,
   sanitizeWebUrl,
 } from "../format";
@@ -48,12 +48,18 @@ describe("format helpers", () => {
     expect(sanitizeWebUrl(null)).toBeNull();
   });
 
-  test("formats card keys, display names, timestamps, and countdowns", () => {
+  test("formats card keys, display names, and countdowns", () => {
     expect(cardKeyFor(null, "codex")).toBe("codex");
     expect(cardKeyFor("workstation", "codex")).toBe("workstation--codex");
     expect(displayNameFor("aws")).toBe("AWS");
-    expect(formatAgo("2026-12-21T18:00:00Z", Date.parse("2026-12-21T18:00:10Z"))).toBe("just now");
     expect(formatCountdown("2026-12-21T18:15:00Z", Date.parse("2026-12-21T18:00:00Z"))).toBe("15:00");
+    expect(formatCountdown("2026-12-21T18:15:00Z", Date.parse("2026-12-21T18:14:59.900Z"))).toBe("0:01");
+    expect(formatCountdown("2026-12-21T18:15:00Z", Date.parse("2026-12-21T18:20:00Z"))).toBe("0:00");
+  });
+
+  test("words failures from errors and hides anything else", () => {
+    expect(errorMessageFor(new Error("Token limit reached"))).toBe("Token limit reached");
+    expect(errorMessageFor({ code: 500 })).toBe("Something went wrong.");
   });
 
   test("summarizes online and offline provider cells", () => {

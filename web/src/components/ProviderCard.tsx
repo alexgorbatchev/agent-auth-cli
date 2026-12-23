@@ -1,25 +1,30 @@
 import {
   Alert,
   AlertDescription,
-  AlertTitle,
   Badge,
   Button,
   ButtonLink,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  CopyButton,
+  DescriptionDetails,
+  DescriptionList,
+  DescriptionListItem,
+  DescriptionTerm,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  ErrorAlert,
   Input,
+  RelativeTime,
   Spinner,
 } from "@alexgorbatchev/shadcn";
 import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CopyIcon,
   ExternalLinkIcon,
   LogInIcon,
   LogOutIcon,
@@ -35,9 +40,7 @@ import {
   accountSummaryFor,
   cardKeyFor,
   cellSummaryFor,
-  copyTextToClipboard,
   displayNameFor,
-  formatAgo,
   formatCountdown,
   isSessionActive,
   sanitizeWebUrl,
@@ -76,7 +79,6 @@ export interface IProviderCardProps {
   onRequestLogout: StringCallback;
   onCancelLogout: StringCallback;
   onConfirmLogout: StringCallback;
-  onToastError: StringCallback;
 }
 
 export function ProviderCard({
@@ -100,9 +102,8 @@ export function ProviderCard({
   onRequestLogout,
   onCancelLogout,
   onConfirmLogout,
-  onToastError,
 }: IProviderCardProps): ReactElement {
-  const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const [uncopiedUrl, setUncopiedUrl] = useState<string | null>(null);
   const pid = card.descriptor.id;
   const key = cardKeyFor(machine, pid);
   const providerName = displayNameFor(pid);
@@ -126,18 +127,6 @@ export function ProviderCard({
           : summary.kind === "busy"
             ? "secondary"
             : "outline";
-
-  async function handleCopy(label: string, text: string): Promise<void> {
-    const didCopy = await copyTextToClipboard(text);
-    if (!didCopy) {
-      onToastError("Clipboard access was denied.");
-      return;
-    }
-    setCopiedTarget(label);
-    window.setTimeout(() => {
-      setCopiedTarget((current) => (current === label ? null : current));
-    }, 1400);
-  }
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -209,7 +198,13 @@ export function ProviderCard({
               </Badge>
             </span>
             <span className="text-[11px] whitespace-nowrap text-muted-foreground">
-              {card.check.checked_at ? `Checked ${formatAgo(card.check.checked_at, nowMs)}` : "Not checked yet"}
+              {card.check.checked_at ? (
+                <>
+                  Checked <RelativeTime value={card.check.checked_at} />
+                </>
+              ) : (
+                "Not checked yet"
+              )}
             </span>
           </div>
         </div>
@@ -240,13 +235,10 @@ export function ProviderCard({
               size="sm"
               fullWidth
               disabled={isControlsDisabled}
+              loading={card.check.state === "checking" || uiState.busyAction === "check"}
               onClick={() => onCheck(key)}
             >
-              {card.check.state === "checking" || uiState.busyAction === "check" ? (
-                <Spinner />
-              ) : (
-                <RefreshCwIcon size={14} />
-              )}
+              <RefreshCwIcon data-icon="inline-start" size={14} />
               Check
             </Button>
           </div>
@@ -327,31 +319,34 @@ export function ProviderCard({
       {facts.length > 0 ? (
         <Collapsible open={uiState.isExpanded} onOpenChange={() => onToggleExpand(key)}>
           <CollapsibleContent>
-            <dl
-              id={`facts-${key}`}
-              className="facts grid grid-cols-[13ch_minmax(0,1fr)] gap-x-4 gap-y-1 pl-0 text-xs md:pl-10"
-            >
-              {facts.map((fact) => (
-                <div key={fact.label} className="contents">
-                  <dt className="text-muted-foreground">{fact.label}</dt>
-                  <dd className="m-0 break-words text-foreground">{fact.value}</dd>
-                </div>
-              ))}
-            </dl>
+            <div id={`facts-${key}`} className="facts md:pl-10">
+              <DescriptionList orientation="aligned">
+                {facts.map((fact) => (
+                  <DescriptionListItem key={fact.label}>
+                    <DescriptionTerm>{fact.label}</DescriptionTerm>
+                    <DescriptionDetails>{fact.value}</DescriptionDetails>
+                  </DescriptionListItem>
+                ))}
+              </DescriptionList>
+            </div>
           </CollapsibleContent>
         </Collapsible>
       ) : null}
 
       {report?.error && report.status !== "authenticated" ? (
         <div className="pl-0 md:pl-10">
-          <Alert variant={report.status === "error" ? "destructive" : "default"}>
-            <AlertDescription>
-              <span className={report.status === "error" ? "note bad" : "note"}>
-                {report.error.message}
-                {report.error.hint ? <span className="block text-muted-foreground">{report.error.hint}</span> : null}
-              </span>
-            </AlertDescription>
-          </Alert>
+          {report.status === "error" ? (
+            <ErrorAlert title={report.error.message}>{report.error.hint}</ErrorAlert>
+          ) : (
+            <Alert>
+              <AlertDescription>
+                <span className="note">
+                  {report.error.message}
+                  {report.error.hint ? <span className="block text-muted-foreground">{report.error.hint}</span> : null}
+                </span>
+              </AlertDescription>
+            </Alert>
+          )}
         </div>
       ) : null}
 
@@ -399,13 +394,10 @@ export function ProviderCard({
       ) : null}
 
       {card.logout.error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Sign-out failed</AlertTitle>
-          <AlertDescription>
-            {card.logout.error.message}
-            {card.logout.error.hint ? ` ${card.logout.error.hint}` : ""}
-          </AlertDescription>
-        </Alert>
+        <ErrorAlert title="Sign-out failed">
+          {card.logout.error.message}
+          {card.logout.error.hint ? ` ${card.logout.error.hint}` : ""}
+        </ErrorAlert>
       ) : null}
 
       {session ? (
@@ -485,16 +477,16 @@ export function ProviderCard({
                       ) : (
                         <code className="rounded bg-card px-2 py-1 text-xs break-all">{session.auth_url}</code>
                       )}
-                      <Button
-                        type="button"
-                        variant="outline"
+                      <CopyButton
+                        value={session.auth_url}
+                        label="Copy link"
                         size="sm"
-                        onClick={() => handleCopy("link", session.auth_url ?? "")}
-                      >
-                        {copiedTarget === "link" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                        {copiedTarget === "link" ? "Copied" : "Copy link"}
-                      </Button>
+                        onCopy={(isCopied) => setUncopiedUrl(isCopied ? null : session.auth_url)}
+                      />
                     </div>
+                    {safeAuthUrl && uncopiedUrl === session.auth_url ? (
+                      <code className="rounded bg-card px-2 py-1 text-xs break-all select-all">{session.auth_url}</code>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -510,15 +502,7 @@ export function ProviderCard({
                       <span className="code rounded-md border border-border bg-card px-3 py-1 text-lg font-semibold tracking-wider select-all">
                         {session.user_code}
                       </span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleCopy("code", session.user_code ?? "")}
-                      >
-                        {copiedTarget === "code" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                        {copiedTarget === "code" ? "Copied" : "Copy code"}
-                      </Button>
+                      <CopyButton value={session.user_code} label="Copy code" size="sm" />
                     </div>
                   </div>
                 </div>

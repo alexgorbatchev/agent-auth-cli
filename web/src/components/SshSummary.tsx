@@ -7,7 +7,6 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  Spinner,
 } from "@alexgorbatchev/shadcn";
 import { LockIcon, LockOpenIcon, RefreshCwIcon, SlidersHorizontalIcon } from "lucide-react";
 import type { ReactElement } from "react";
@@ -57,8 +56,8 @@ export function SshSummary({
           </CardDescription>
           <CardAction>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" disabled={isLoading} onClick={onRefresh}>
-                {isLoading ? <Spinner /> : <RefreshCwIcon size={14} />}
+              <Button type="button" variant="outline" size="sm" loading={isLoading} onClick={onRefresh}>
+                <RefreshCwIcon data-icon="inline-start" size={14} />
                 Refresh
               </Button>
               {isHub ? (

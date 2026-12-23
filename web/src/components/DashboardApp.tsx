@@ -843,7 +843,6 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
             onRequestLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: true }))}
             onCancelLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false }))}
             onConfirmLogout={(key) => void handleConfirmLogout(key)}
-            onToastError={(message) => toast.error(message)}
             onRefreshSsh={() => void refreshInlineSsh()}
             onManageSsh={() => navigateTo("ssh", effectiveSelectedMachine)}
             onUnlockSshKey={(entry) => setInlineUnlockKey(entry)}
@@ -915,7 +914,6 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
                         updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: false }))
                       }
                       onConfirmLogout={(targetKey) => void handleConfirmLogout(targetKey)}
-                      onToastError={(message) => toast.error(message)}
                     />
                   );
                 })}

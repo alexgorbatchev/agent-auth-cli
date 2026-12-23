@@ -6,6 +6,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  RelativeTime,
   Spinner,
   Tooltip,
   TooltipContent,
@@ -29,7 +30,6 @@ import {
   compareAlpha,
   DEFAULT_CARD_UI_STATE,
   displayNameFor,
-  formatMachineMeta,
   hostLabelFor,
 } from "../lib/format";
 import type {
@@ -85,11 +85,35 @@ export interface IHubMatrixProps {
   onRequestLogout: StringCallback;
   onCancelLogout: StringCallback;
   onConfirmLogout: StringCallback;
-  onToastError: StringCallback;
   onRefreshSsh: VoidCallback;
   onManageSsh: VoidCallback;
   onUnlockSshKey: SshKeyRowActionCallback;
   onUnloadSshKey: SshKeyRowActionCallback;
+}
+
+function renderMachineMeta(machine: IMachineView): ReactElement {
+  const idPrefix = machine.display_name && machine.display_name !== machine.name ? `${machine.name} · ` : "";
+  if (machine.state === "online") {
+    return (
+      <>
+        {idPrefix}agent-auth {machine.version ?? "?"}
+        {machine.since ? (
+          <>
+            {" "}
+            · connected <RelativeTime value={machine.since} />
+          </>
+        ) : null}
+      </>
+    );
+  }
+  if (machine.since) {
+    return (
+      <>
+        {idPrefix}Offline since <RelativeTime value={machine.since} /> · showing the last status it reported
+      </>
+    );
+  }
+  return <>{idPrefix}Offline since the hub started</>;
 }
 
 function renderCellGlyph(kind: CellStatusKind): ReactElement {
@@ -170,7 +194,6 @@ export function HubMatrix({
   onRequestLogout,
   onCancelLogout,
   onConfirmLogout,
-  onToastError,
   onRefreshSsh,
   onManageSsh,
   onUnlockSshKey,
@@ -632,7 +655,7 @@ export function HubMatrix({
           <Card>
             <CardHeader>
               <CardTitle>{hostLabelFor(activeMachine)}</CardTitle>
-              <CardDescription>{formatMachineMeta(activeMachine, nowMs)}</CardDescription>
+              <CardDescription>{renderMachineMeta(activeMachine)}</CardDescription>
             </CardHeader>
             <CardContent>
               <div id="inspector-card-slot" className="flex flex-col gap-3">
@@ -682,7 +705,6 @@ export function HubMatrix({
                     onRequestLogout={onRequestLogout}
                     onCancelLogout={onCancelLogout}
                     onConfirmLogout={onConfirmLogout}
-                    onToastError={onToastError}
                   />
                 ) : canShowHostSsh(activeMachine, selectedKey) ? (
                   <SshSummary

@@ -1,6 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
   Button,
   Checkbox,
   Collapsible,
@@ -11,12 +9,12 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  ErrorAlert,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Spinner,
 } from "@alexgorbatchev/shadcn";
 import { ChevronRightIcon, Share2Icon } from "lucide-react";
 import { useState, type ReactElement } from "react";
@@ -230,10 +228,11 @@ export function FleetSyncDialog({
               <Button
                 type="button"
                 fullWidth
-                disabled={isSyncing || !sourceName || selectedTargets.length === 0}
+                disabled={!sourceName || selectedTargets.length === 0}
+                loading={isSyncing}
                 onClick={() => void handleRun()}
               >
-                {isSyncing ? <Spinner /> : <Share2Icon size={14} />}
+                <Share2Icon data-icon="inline-start" size={14} />
                 {isSyncing
                   ? isLease
                     ? "Leasing…"
@@ -248,9 +247,9 @@ export function FleetSyncDialog({
           )}
 
           {errorMessage ? (
-            <Alert variant="destructive">
-              <AlertDescription>{errorMessage}</AlertDescription>
-            </Alert>
+            <ErrorAlert title={isLease ? "Could not lease to the fleet" : "Could not sync to the fleet"}>
+              {errorMessage}
+            </ErrorAlert>
           ) : null}
         </DialogContent>
       </Dialog>

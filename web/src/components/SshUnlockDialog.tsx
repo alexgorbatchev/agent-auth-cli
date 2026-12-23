@@ -1,6 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
   Button,
   Checkbox,
   Dialog,
@@ -8,6 +6,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  ErrorAlert,
   Field,
   FieldLabel,
   Input,
@@ -16,7 +15,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Spinner,
 } from "@alexgorbatchev/shadcn";
 import { LockOpenIcon, RotateCwIcon } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactElement } from "react";
@@ -63,9 +61,6 @@ export function SshUnlockDialog({
   const [passphrase, setPassphrase] = useState("");
   const [lifetimeSeconds, setLifetimeSeconds] = useState("0");
   const [isUnlocking, setIsUnlocking] = useState(false);
-  const [errorMessage, setErrorMessage] = useState(() =>
-    crypto.subtle ? "" : "Use HTTPS or loopback for SSH unlock.",
-  );
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   function toggleMachine(machine: string, isChecked: boolean): void {
@@ -91,7 +86,6 @@ export function SshUnlockDialog({
       return;
     }
     setIsUnlocking(true);
-    setErrorMessage("");
     const seconds = Number(lifetimeSeconds);
     let anyFailed = false;
     const newlyCompleted: string[] = [];
@@ -145,7 +139,7 @@ export function SshUnlockDialog({
     }
   }
 
-  const isSubmitDisabled = isUnlocking || !crypto.subtle || selectedMachines.length === 0;
+  const isSubmitDisabled = !crypto.subtle || selectedMachines.length === 0;
 
   return (
     <div data-testid="SshUnlockDialog">
@@ -261,14 +255,10 @@ export function SshUnlockDialog({
               </Select>
             </Field>
 
-            {errorMessage ? (
-              <Alert variant="destructive">
-                <AlertDescription>{errorMessage}</AlertDescription>
-              </Alert>
-            ) : null}
+            {crypto.subtle ? null : <ErrorAlert title="Use HTTPS or loopback for SSH unlock." />}
 
-            <Button type="submit" fullWidth disabled={isSubmitDisabled}>
-              {isUnlocking ? <Spinner /> : <LockOpenIcon size={14} />}
+            <Button type="submit" fullWidth disabled={isSubmitDisabled} loading={isUnlocking}>
+              <LockOpenIcon data-icon="inline-start" size={14} />
               {selectedMachines.length === 0
                 ? "Select machines"
                 : `Unlock ${selectedMachines.length} ${selectedMachines.length === 1 ? "machine" : "machines"}`}

@@ -1,6 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -15,23 +13,25 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  CopyButton,
+  ErrorAlert,
   Field,
   FieldGroup,
   FieldLabel,
   Input,
+  LoadState,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Spinner,
 } from "@alexgorbatchev/shadcn";
-import { ArrowLeftIcon, CheckIcon, CopyIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactElement } from "react";
 import { TOKEN_DAY_OPTIONS } from "../constants";
 import { fetchTokens, postCreateToken, postRevokeToken } from "../lib/api";
-import { copyTextToClipboard } from "../lib/format";
-import type { ICliTokenEntry, ICliTokenGroup, StringCallback, VoidCallback } from "../types";
+import { errorMessageFor } from "../lib/format";
+import type { ICliTokenEntry, ITokenListResponse, StringCallback, VoidCallback } from "../types";
 
 export interface ITokensPageProps {
   isHub: boolean;
@@ -52,61 +52,42 @@ export function TokensPage({
   onToastError,
   onUnauthorized,
 }: ITokensPageProps): ReactElement {
-  const [tokens, setTokens] = useState<ICliTokenEntry[]>([]);
-  const [groups, setGroups] = useState<ICliTokenGroup[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [tokenList, setTokenList] = useState<ITokenListResponse>();
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [isFetching, setIsFetching] = useState(true);
   const [name, setName] = useState("");
   const [days, setDays] = useState("30");
   const [scope, setScope] = useState("control");
   const [isCreating, setIsCreating] = useState(false);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [createdCommand, setCreatedCommand] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [uncopiedCommand, setUncopiedCommand] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<ICliTokenEntry | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const loadTokens = useCallback(async (): Promise<void> => {
-    try {
-      const response = await fetchTokens(onUnauthorized);
-      setTokens(response.tokens);
-      setGroups(response.groups);
-      setErrorMessage("");
-    } catch (error) {
-      if (error instanceof Error) {
-        setErrorMessage(error.message);
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [onUnauthorized]);
+  const loadTokens = useCallback(
+    (): Promise<void> =>
+      fetchTokens(onUnauthorized)
+        .then((next) => {
+          setTokenList(next);
+          setLoadError(null);
+        })
+        .catch((error: unknown) => setLoadError(error))
+        .finally(() => setIsFetching(false)),
+    [onUnauthorized],
+  );
 
   useEffect(() => {
-    let isCancelled = false;
-    async function run(): Promise<void> {
-      try {
-        const response = await fetchTokens(onUnauthorized);
-        if (!isCancelled) {
-          setTokens(response.tokens);
-          setGroups(response.groups);
-          setErrorMessage("");
-        }
-      } catch (error) {
-        if (!isCancelled && error instanceof Error) {
-          setErrorMessage(error.message);
-        }
-      } finally {
-        if (!isCancelled) {
-          setIsLoading(false);
-        }
-      }
-    }
-    void run();
-    return () => {
-      isCancelled = true;
-    };
-  }, [onUnauthorized]);
+    void loadTokens();
+  }, [loadTokens]);
 
+  function handleRetryLoad(): void {
+    setIsFetching(true);
+    void loadTokens();
+  }
+
+  const groups = tokenList?.groups ?? [];
   const origin = window.location.origin;
   const exampleCommand =
     scope === "upgrades"
@@ -121,18 +102,6 @@ export function TokensPage({
       : scope === "control"
         ? "Read status, manage sign-ins and manage SSH keys where enabled on all enrolled machines."
         : "Anyone with this token can use the selected Codex account. Revocation stops renewal. Current access lasts until expiry.";
-
-  async function handleCopy(id: string, value: string): Promise<void> {
-    const didCopy = await copyTextToClipboard(value);
-    if (!didCopy) {
-      onToastError("Clipboard access was denied.");
-      return;
-    }
-    setCopiedId(id);
-    window.setTimeout(() => {
-      setCopiedId((current) => (current === id ? null : current));
-    }, 1400);
-  }
 
   async function handleCreate(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -291,30 +260,18 @@ export function TokensPage({
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">Example command</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleCopy("example", exampleCommand)}
-                >
-                  {copiedId === "example" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                  {copiedId === "example" ? "Copied" : "Copy"}
-                </Button>
+                <CopyButton value={exampleCommand} size="sm" />
               </div>
               <code id="token-example" className="block rounded-md bg-muted p-3 text-xs break-words">
                 {exampleCommand}
               </code>
             </div>
 
-            {errorMessage ? (
-              <Alert variant="destructive">
-                <AlertDescription>{errorMessage}</AlertDescription>
-              </Alert>
-            ) : null}
+            {errorMessage ? <ErrorAlert title="Could not create the token">{errorMessage}</ErrorAlert> : null}
 
             <div>
-              <Button type="submit" variant="default" disabled={isCreating}>
-                {isCreating ? <Spinner /> : <PlusIcon size={14} />}
+              <Button type="submit" variant="default" loading={isCreating}>
+                <PlusIcon data-icon="inline-start" size={14} />
                 Create token
               </Button>
             </div>
@@ -324,27 +281,20 @@ export function TokensPage({
                 <p className="m-0 text-xs font-semibold text-foreground">Save this token now — it appears only once.</p>
                 <code className="block rounded bg-card p-2 text-xs break-all select-all">{createdSecret}</code>
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void handleCopy("secret", createdSecret)}
-                  >
-                    {copiedId === "secret" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                    {copiedId === "secret" ? "Copied" : "Copy token"}
-                  </Button>
+                  <CopyButton key={createdSecret} value={createdSecret} label="Copy token" size="sm" />
                   {createdCommand ? (
-                    <Button
-                      type="button"
-                      variant="outline"
+                    <CopyButton
+                      key={createdCommand}
+                      value={createdCommand}
+                      label="Copy command"
                       size="sm"
-                      onClick={() => void handleCopy("created-cmd", createdCommand)}
-                    >
-                      {copiedId === "created-cmd" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-                      {copiedId === "created-cmd" ? "Copied" : "Copy command"}
-                    </Button>
+                      onCopy={(isCopied) => setUncopiedCommand(isCopied ? null : createdCommand)}
+                    />
                   ) : null}
                 </div>
+                {createdCommand && uncopiedCommand === createdCommand ? (
+                  <code className="block rounded bg-card p-2 text-xs break-words select-all">{createdCommand}</code>
+                ) : null}
               </div>
             ) : null}
           </form>
@@ -356,48 +306,51 @@ export function TokensPage({
           <CardTitle>
             <span className="inline-flex items-center gap-2">
               <span>Active tokens</span>
-              <Badge variant="outline">{tokens.length}</Badge>
+              {tokenList ? <Badge variant="outline">{tokenList.tokens.length}</Badge> : null}
             </span>
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Spinner />
-              <span>Loading…</span>
-            </div>
-          ) : tokens.length === 0 ? (
-            <p className="m-0 text-xs text-muted-foreground">
-              No active tokens yet. Create one above to authorize a CLI or script.
-            </p>
-          ) : (
-            <div className="flex flex-col divide-y divide-border">
-              {tokens.map((token) => {
-                const scopeLabel = token.upgrades
-                  ? "Fleet upgrades"
-                  : token.group
-                    ? "Receive Codex"
-                    : "Remote sign-ins";
-                return (
-                  <div
-                    key={token.id}
-                    className="token flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-foreground">{token.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {scopeLabel} · expires {formatExpiryDate(token.expires_at)}
+          <LoadState
+            state={{ data: tokenList, error: loadError, isFetching, refetch: handleRetryLoad }}
+            label="tokens"
+            describeError={errorMessageFor}
+          >
+            {({ tokens }) =>
+              tokens.length === 0 ? (
+                <p className="m-0 text-xs text-muted-foreground">
+                  No active tokens yet. Create one above to authorize a CLI or script.
+                </p>
+              ) : (
+                <div className="flex flex-col divide-y divide-border">
+                  {tokens.map((token) => {
+                    const scopeLabel = token.upgrades
+                      ? "Fleet upgrades"
+                      : token.group
+                        ? "Receive Codex"
+                        : "Remote sign-ins";
+                    return (
+                      <div
+                        key={token.id}
+                        className="token flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-foreground">{token.name}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {scopeLabel} · expires {formatExpiryDate(token.expires_at)}
+                          </div>
+                        </div>
+                        <Button type="button" variant="destructive" size="sm" onClick={() => setDeleteTarget(token)}>
+                          <Trash2Icon size={14} />
+                          Delete
+                        </Button>
                       </div>
-                    </div>
-                    <Button type="button" variant="destructive" size="sm" onClick={() => setDeleteTarget(token)}>
-                      <Trash2Icon size={14} />
-                      Delete
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                    );
+                  })}
+                </div>
+              )
+            }
+          </LoadState>
         </CardContent>
       </Card>
 

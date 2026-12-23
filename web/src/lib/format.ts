@@ -1,3 +1,4 @@
+import { formatDuration } from "@alexgorbatchev/shadcn";
 import { ACTIVE_SESSION_STATUSES, PROVIDER_DISPLAY_NAMES } from "../constants";
 import type { IAccountFact, IAccountInfo, ICardUiState, ICellSummary, IMachineView, IProviderCard } from "../types";
 
@@ -29,48 +30,14 @@ export function isSessionActive(status: string | undefined): boolean {
   return Boolean(status && ACTIVE_SESSION_STATUSES.has(status));
 }
 
-export function formatAgo(iso: string | null | undefined, nowMs: number): string {
-  if (!iso) {
-    return "never";
-  }
-  const timestamp = Date.parse(iso);
-  if (Number.isNaN(timestamp)) {
-    return "just now";
-  }
-  const seconds = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
-  if (seconds < 45) {
-    return "just now";
-  }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes}m ago`;
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    return `${hours}h ago`;
-  }
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
+/** Rounds up, so a deadline reads 0:00 only once it has passed. */
 export function formatCountdown(expiresAtIso: string, nowMs: number): string {
-  const remainingSec = Math.max(0, Math.ceil((Date.parse(expiresAtIso) - nowMs) / 1000));
-  const minutes = Math.floor(remainingSec / 60);
-  const seconds = remainingSec % 60;
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+  const remainingSeconds = Math.ceil((Date.parse(expiresAtIso) - nowMs) / 1000);
+  return formatDuration(remainingSeconds * 1000, { style: "clock" });
 }
 
-export function formatMachineMeta(machine: IMachineView, nowMs: number): string {
-  const idPrefix = machine.display_name && machine.display_name !== machine.name ? `${machine.name} · ` : "";
-  if (machine.state === "online") {
-    const versionPart = `agent-auth ${machine.version ?? "?"}`;
-    const connectedPart = machine.since ? ` · connected ${formatAgo(machine.since, nowMs)}` : "";
-    return `${idPrefix}${versionPart}${connectedPart}`;
-  }
-  if (machine.since) {
-    return `${idPrefix}Offline since ${formatAgo(machine.since, nowMs)} · showing the last status it reported`;
-  }
-  return `${idPrefix}Offline since the hub started`;
+export function errorMessageFor(error: unknown): string {
+  return error instanceof Error ? error.message : "Something went wrong.";
 }
 
 export function accountIdentityFor(account: IAccountInfo | null | undefined): string {
@@ -179,17 +146,5 @@ export function sanitizeWebUrl(raw: string | null | undefined): string | null {
     return null;
   } catch {
     return null;
-  }
-}
-
-export async function copyTextToClipboard(value: string): Promise<boolean> {
-  if (!navigator.clipboard?.writeText) {
-    return false;
-  }
-  try {
-    await navigator.clipboard.writeText(value);
-    return true;
-  } catch {
-    return false;
   }
 }

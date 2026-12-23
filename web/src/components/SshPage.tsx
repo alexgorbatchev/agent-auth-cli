@@ -28,7 +28,6 @@ import {
   Field,
   FieldLabel,
   Input,
-  Spinner,
 } from "@alexgorbatchev/shadcn";
 import {
   ArrowLeftIcon,
@@ -258,8 +257,8 @@ export function SshPage({
             All machines
           </Button>
         ) : null}
-        <Button type="button" variant="outline" size="sm" disabled={isLoading} onClick={() => void handleRefresh()}>
-          {isLoading ? <Spinner /> : <RefreshCwIcon size={14} />}
+        <Button type="button" variant="outline" size="sm" loading={isLoading} onClick={() => void handleRefresh()}>
+          <RefreshCwIcon data-icon="inline-start" size={14} />
           Refresh
         </Button>
       </div>
@@ -293,7 +292,7 @@ export function SshPage({
                   <span className="break-all">{group.fingerprint}</span>
                 </CardDescription>
                 <CardAction>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center">
                     <Button
                       type="button"
                       variant="outline"
@@ -519,8 +518,8 @@ export function SshPage({
                 <XIcon size={14} />
                 Cancel
               </Button>
-              <Button type="submit" disabled={isSavingRename}>
-                {isSavingRename ? <Spinner /> : <CheckIcon size={14} />}
+              <Button type="submit" loading={isSavingRename}>
+                <CheckIcon data-icon="inline-start" size={14} />
                 Save name
               </Button>
             </div>

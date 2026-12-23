@@ -1,6 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
   Button,
   ButtonLink,
   Checkbox,
@@ -9,6 +7,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  ErrorAlert,
   Select,
   SelectContent,
   SelectItem,
@@ -90,7 +89,10 @@ export function FleetCodexDialog({
     }
     const timer = window.setInterval(() => {
       void fetchFleetCodexJob(job.id, onUnauthorized)
-        .then((next) => setJob(next))
+        .then((next) => {
+          setJob(next);
+          setErrorMessage("");
+        })
         .catch((error: unknown) => {
           if (error instanceof Error) {
             setErrorMessage(error.message);
@@ -225,10 +227,11 @@ export function FleetCodexDialog({
                 id="fleet-start"
                 type="button"
                 fullWidth
-                disabled={isStarting || (isAcrossFleet && selectedMachines.length === 0)}
+                disabled={isAcrossFleet && selectedMachines.length === 0}
+                loading={isStarting}
                 onClick={() => void handleStart()}
               >
-                {isStarting ? <Spinner /> : <LogInIcon size={14} />}
+                <LogInIcon data-icon="inline-start" size={14} />
                 Continue to sign in
               </Button>
             </div>
@@ -242,9 +245,7 @@ export function FleetCodexDialog({
               ))}
             </div>
           ) : job.status === "failed" || job.status === "cancelled" ? (
-            <Alert variant="destructive">
-              <AlertDescription>Sign-in did not complete. Try again.</AlertDescription>
-            </Alert>
+            <ErrorAlert title="Sign-in did not complete" onRetry={() => setJob(null)} />
           ) : (
             <div className="flex flex-col gap-3">
               {job.user_code ? (
@@ -266,9 +267,9 @@ export function FleetCodexDialog({
           )}
 
           {errorMessage ? (
-            <Alert variant="destructive">
-              <AlertDescription>{errorMessage}</AlertDescription>
-            </Alert>
+            <ErrorAlert title={job ? "Could not check the sign-in" : "Could not start the sign-in"}>
+              {errorMessage}
+            </ErrorAlert>
           ) : null}
         </DialogContent>
       </Dialog>

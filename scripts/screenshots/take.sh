@@ -274,6 +274,9 @@ ab wait --fn 'document.querySelector("#card-twg .code")?.textContent === "AB12-C
 ab eval "window.scrollTo(0, 0)"
 ab wait 300
 shot sign-in-dark
+# A browser that refuses the clipboard must leave the sign-in link readable for a manual copy.
+ab eval 'navigator.clipboard.writeText = () => Promise.reject(new Error("refused")); [...document.querySelectorAll("#card-codex button")].find(b=>b.textContent.trim()==="Copy link").click()'
+ab wait --fn '!!document.querySelector("#card-codex [data-copy-status=failed]") && [...document.querySelectorAll("#card-codex code")].some(c=>c.textContent === document.querySelector("#card-codex a[target=_blank]").getAttribute("href"))'
 stop_servers
 
 # Ten hosts: one with signed-out providers, one offline, and eight healthy.

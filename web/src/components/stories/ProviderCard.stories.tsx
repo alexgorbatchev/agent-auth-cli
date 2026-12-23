@@ -33,7 +33,6 @@ const Default: Story = {
     onRequestLogout: fixture_noop,
     onCancelLogout: fixture_noop,
     onConfirmLogout: fixture_noop,
-    onToastError: fixture_noop,
   },
 };
 

@@ -1,12 +1,11 @@
 import {
-  Alert,
-  AlertDescription,
   Button,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
+  ErrorAlert,
   Input,
   Stack,
 } from "@alexgorbatchev/shadcn";
@@ -83,11 +82,7 @@ export function AccessGate({ isHub, initialError, onAuthenticated }: IAccessGate
                   Open
                 </Button>
               </div>
-              {errorMessage ? (
-                <Alert variant="destructive" id="gate-error">
-                  <AlertDescription>{errorMessage}</AlertDescription>
-                </Alert>
-              ) : null}
+              {errorMessage ? <ErrorAlert id="gate-error" title={errorMessage} /> : null}
             </Stack>
           </form>
         </CardContent>
