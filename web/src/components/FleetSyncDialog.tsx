@@ -232,7 +232,7 @@ export function FleetSyncDialog({
                 loading={isSyncing}
                 onClick={() => void handleRun()}
               >
-                <Share2Icon data-icon="inline-start" size={14} />
+                <Share2Icon size={14} />
                 {isSyncing
                   ? isLease
                     ? "Leasing…"

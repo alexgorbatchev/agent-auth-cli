@@ -271,7 +271,7 @@ export function TokensPage({
 
             <div>
               <Button type="submit" variant="default" loading={isCreating}>
-                <PlusIcon data-icon="inline-start" size={14} />
+                <PlusIcon size={14} />
                 Create token
               </Button>
             </div>

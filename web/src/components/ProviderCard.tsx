@@ -238,7 +238,7 @@ export function ProviderCard({
               loading={card.check.state === "checking" || uiState.busyAction === "check"}
               onClick={() => onCheck(key)}
             >
-              <RefreshCwIcon data-icon="inline-start" size={14} />
+              <RefreshCwIcon size={14} />
               Check
             </Button>
           </div>
@@ -317,20 +317,23 @@ export function ProviderCard({
       </div>
 
       {facts.length > 0 ? (
-        <Collapsible open={uiState.isExpanded} onOpenChange={() => onToggleExpand(key)}>
-          <CollapsibleContent>
-            <div id={`facts-${key}`} className="facts md:pl-10">
-              <DescriptionList orientation="aligned">
-                {facts.map((fact) => (
-                  <DescriptionListItem key={fact.label}>
-                    <DescriptionTerm>{fact.label}</DescriptionTerm>
-                    <DescriptionDetails>{fact.value}</DescriptionDetails>
-                  </DescriptionListItem>
-                ))}
-              </DescriptionList>
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+        // Closed, the section has no content and must not take up a gap of the card.
+        <div className="has-[>:empty]:hidden">
+          <Collapsible open={uiState.isExpanded} onOpenChange={() => onToggleExpand(key)}>
+            <CollapsibleContent>
+              <div id={`facts-${key}`} className="facts md:pl-10">
+                <DescriptionList orientation="aligned">
+                  {facts.map((fact) => (
+                    <DescriptionListItem key={fact.label}>
+                      <DescriptionTerm>{fact.label}</DescriptionTerm>
+                      <DescriptionDetails>{fact.value}</DescriptionDetails>
+                    </DescriptionListItem>
+                  ))}
+                </DescriptionList>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
       ) : null}
 
       {report?.error && report.status !== "authenticated" ? (
@@ -529,12 +532,8 @@ export function ProviderCard({
                           onValueChange={(value) => onInputChange(key, value)}
                         />
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="submit"
-                          size="sm"
-                          disabled={isControlsDisabled || uiState.inputValue.trim().length === 0}
-                        >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button type="submit" disabled={isControlsDisabled || uiState.inputValue.trim().length === 0}>
                           <CheckIcon size={14} />
                           Submit{isInputRequired ? ` ${formatCountdown(session.expires_at, nowMs)}` : ""}
                         </Button>
@@ -542,7 +541,6 @@ export function ProviderCard({
                           <Button
                             type="button"
                             variant="outline"
-                            size="sm"
                             disabled={isControlsDisabled}
                             onClick={() => onCancelSession(key)}
                           >
@@ -563,7 +561,7 @@ export function ProviderCard({
               ) : null}
 
               {!isInputRequired ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 md:pl-7">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pl-7.5">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <Spinner />
                     <span>Waiting for you to approve in the browser…</span>

@@ -143,18 +143,20 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
                         {statusLabelFor(hubStatus)}
                       </div>
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={isHubUpgradeDisabled}
-                      onClick={() => void handleApply(undefined)}
-                    >
-                      {isRetryHub ? <RotateCwIcon size={14} /> : <ArrowUpCircleIcon size={14} />}
-                      {isRetryHub ? "Retry upgrade" : "Upgrade fleet"}
-                    </Button>
+                    <div className="ml-auto">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isHubUpgradeDisabled}
+                        onClick={() => void handleApply(undefined)}
+                      >
+                        {isRetryHub ? <RotateCwIcon size={14} /> : <ArrowUpCircleIcon size={14} />}
+                        {isRetryHub ? "Retry upgrade" : "Upgrade fleet"}
+                      </Button>
+                    </div>
                   </div>
 
-                  <div className="flex flex-col divide-y divide-border">
+                  <div className="mx-px flex flex-col divide-y divide-border">
                     {plan.machines.map((machine) => {
                       const isPinned = machine.policy !== "auto" && machine.policy !== "manual";
                       const pinVersion = isPinned ? machine.policy : machine.installed;
@@ -166,7 +168,7 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
                       return (
                         <div
                           key={machine.name}
-                          className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 first:pt-0 last:pb-0"
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-semibold text-foreground">{machine.name}</div>
@@ -179,7 +181,7 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="ml-auto flex items-center gap-2">
                             {showManualUpgrade ? (
                               <Button
                                 type="button"
@@ -192,31 +194,29 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
                                 Upgrade
                               </Button>
                             ) : null}
-                            <div className="w-36">
-                              <Select
-                                value={machine.policy}
-                                items={{
-                                  auto: "Automatic",
-                                  manual: "Manual",
-                                  ...(pinVersion ? { [pinVersion]: `Pin ${pinVersion}` } : {}),
-                                }}
-                                disabled={isPending}
-                                onValueChange={(value) => {
-                                  if (typeof value === "string") {
-                                    void handlePolicyChange(machine.name, value);
-                                  }
-                                }}
-                              >
-                                <SelectTrigger size="sm" aria-label={`Upgrade policy for ${machine.name}`}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="auto">Automatic</SelectItem>
-                                  <SelectItem value="manual">Manual</SelectItem>
-                                  {pinVersion ? <SelectItem value={pinVersion}>Pin {pinVersion}</SelectItem> : null}
-                                </SelectContent>
-                              </Select>
-                            </div>
+                            <Select
+                              value={machine.policy}
+                              items={{
+                                auto: "Automatic",
+                                manual: "Manual",
+                                ...(pinVersion ? { [pinVersion]: `Pin ${pinVersion}` } : {}),
+                              }}
+                              disabled={isPending}
+                              onValueChange={(value) => {
+                                if (typeof value === "string") {
+                                  void handlePolicyChange(machine.name, value);
+                                }
+                              }}
+                            >
+                              <SelectTrigger size="sm" aria-label={`Upgrade policy for ${machine.name}`}>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="auto">Automatic</SelectItem>
+                                <SelectItem value="manual">Manual</SelectItem>
+                                {pinVersion ? <SelectItem value={pinVersion}>Pin {pinVersion}</SelectItem> : null}
+                              </SelectContent>
+                            </Select>
                           </div>
                         </div>
                       );

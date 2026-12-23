@@ -818,7 +818,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
                       Save a provider selection in{" "}
                       <code className="rounded bg-muted px-1 py-0.5">~/.config/agent-auth/config.toml</code> (or{" "}
                       <code className="rounded bg-muted px-1 py-0.5">$XDG_CONFIG_HOME/agent-auth/config.toml</code>) or
-                      pass <code className="rounded bg-muted px-1 py-0.5">--config</code>:
+                      pass <code className="rounded bg-muted px-1 py-0.5 whitespace-nowrap">--config</code>:
                     </p>
                     <pre className="m-0 rounded-md bg-muted p-3 text-xs text-foreground">
                       {`[dashboard]\nproviders = ["codex", "claude", "gh"]`}

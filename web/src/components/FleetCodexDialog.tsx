@@ -231,7 +231,7 @@ export function FleetCodexDialog({
                 loading={isStarting}
                 onClick={() => void handleStart()}
               >
-                <LogInIcon data-icon="inline-start" size={14} />
+                <LogInIcon size={14} />
                 Continue to sign in
               </Button>
             </div>

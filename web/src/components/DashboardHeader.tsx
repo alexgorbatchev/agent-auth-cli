@@ -5,7 +5,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  Spinner,
   type StreamState,
 } from "@alexgorbatchev/shadcn";
 import {
@@ -151,13 +150,13 @@ export function DashboardHeader({
               type="button"
               variant="outline"
               size="sm"
-              aria-label={isCheckingAll ? "Checking all" : "Check all"}
-              disabled={isCheckAllDisabled || isCheckingAll}
-              aria-busy={isCheckingAll || undefined}
+              aria-label="Check all"
+              disabled={isCheckAllDisabled}
+              loading={isCheckingAll}
               onClick={onCheckAll}
             >
-              {isCheckingAll ? <Spinner /> : <RefreshCwIcon size={14} />}
-              <span className="hidden sm:inline">{isCheckingAll ? "Checking…" : "Check all"}</span>
+              <RefreshCwIcon size={14} />
+              <span className="hidden sm:inline">Check all</span>
             </Button>
           ) : null}
 

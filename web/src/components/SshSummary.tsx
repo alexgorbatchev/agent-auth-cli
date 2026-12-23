@@ -57,7 +57,7 @@ export function SshSummary({
           <CardAction>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <Button type="button" variant="outline" size="sm" loading={isLoading} onClick={onRefresh}>
-                <RefreshCwIcon data-icon="inline-start" size={14} />
+                <RefreshCwIcon size={14} />
                 Refresh
               </Button>
               {isHub ? (

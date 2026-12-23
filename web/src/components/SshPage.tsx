@@ -258,7 +258,7 @@ export function SshPage({
           </Button>
         ) : null}
         <Button type="button" variant="outline" size="sm" loading={isLoading} onClick={() => void handleRefresh()}>
-          <RefreshCwIcon data-icon="inline-start" size={14} />
+          <RefreshCwIcon size={14} />
           Refresh
         </Button>
       </div>
@@ -519,7 +519,7 @@ export function SshPage({
                 Cancel
               </Button>
               <Button type="submit" loading={isSavingRename}>
-                <CheckIcon data-icon="inline-start" size={14} />
+                <CheckIcon size={14} />
                 Save name
               </Button>
             </div>

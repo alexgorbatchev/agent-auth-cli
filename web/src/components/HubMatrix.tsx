@@ -317,7 +317,11 @@ export function HubMatrix({
                 aria-label="Machine providers"
                 className="matrix-scroll overflow-x-auto"
               >
-                <table id="fleet-matrix" className="mx-auto w-auto border-collapse border-x border-border">
+                {/* Collapsed borders belong to the table, so the sticky cells' background can cover their row rules. */}
+                <table
+                  id="fleet-matrix"
+                  className="mx-auto w-auto border-separate border-spacing-0 border-x border-border"
+                >
                   <thead>
                     <tr>
                       <th
@@ -427,14 +431,14 @@ export function HubMatrix({
                           key={machine.name}
                           id={`machine-${machine.name}`}
                           data-machine-row={machine.name}
-                          className={`matrix-row border-b border-border last:border-b-0 ${
+                          className={`matrix-row last:*:border-b-0 ${
                             hasTrouble ? "needs-attention" : "healthy"
                           } ${!isOnline ? "row-offline opacity-85" : ""} ${
                             isRowSelected ? "row-selected bg-primary/5" : ""
                           }`}
                         >
                           <td
-                            className={`sticky left-0 z-10 border-r border-border bg-card px-2.5 py-1.5 ${
+                            className={`sticky left-0 z-10 border-r border-b border-border bg-card px-2.5 py-1.5 ${
                               isHostSelected ? "ring-2 ring-inset ring-primary" : ""
                             }`}
                           >
@@ -468,7 +472,7 @@ export function HubMatrix({
                                   key={pid}
                                   data-col={pid}
                                   aria-label={`${hostLabelFor(machine)} · ${displayNameFor(pid)}: not installed`}
-                                  className="m-cell empty border-l border-border/60 px-1 py-1.5 text-center text-xs text-muted-foreground/40"
+                                  className="m-cell empty border-b border-l border-b-border border-l-border/60 nth-2:border-l-0 px-1 py-1.5 text-center text-xs text-muted-foreground/40"
                                 >
                                   —
                                 </td>
@@ -481,7 +485,7 @@ export function HubMatrix({
                               <td
                                 key={pid}
                                 data-col={pid}
-                                className={`m-cell border-l border-border/60 px-1 py-1.5 text-center ${
+                                className={`m-cell border-b border-l border-b-border border-l-border/60 nth-2:border-l-0 px-1 py-1.5 text-center ${
                                   isSelected ? "selected bg-primary/15 ring-2 ring-inset ring-primary" : ""
                                 }`}
                               >

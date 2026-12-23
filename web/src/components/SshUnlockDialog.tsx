@@ -258,7 +258,7 @@ export function SshUnlockDialog({
             {crypto.subtle ? null : <ErrorAlert title="Use HTTPS or loopback for SSH unlock." />}
 
             <Button type="submit" fullWidth disabled={isSubmitDisabled} loading={isUnlocking}>
-              <LockOpenIcon data-icon="inline-start" size={14} />
+              <LockOpenIcon size={14} />
               {selectedMachines.length === 0
                 ? "Select machines"
                 : `Unlock ${selectedMachines.length} ${selectedMachines.length === 1 ? "machine" : "machines"}`}
