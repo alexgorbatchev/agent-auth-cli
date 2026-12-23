@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "agent-auth-cli"
-version = "2.9.1"
+version = "2.9.2"
 dependencies = [
  "async-trait",
  "axum",
