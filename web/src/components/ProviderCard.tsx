@@ -148,6 +148,13 @@ export function ProviderCard({
       : (expectedInput ? INPUT_LABELS[expectedInput.kind] : undefined) || expectedInput?.prompt || "Paste code";
   const inputPlaceholder = session?.method === "pairing" ? "8-character code" : "Approval code";
   const isStale = isHub && !isOnline;
+  // Without a sign-out command, a signed-in provider can only replace its account.
+  const signInLabel = isSignedIn ? "Sign in again" : "Sign in";
+  const expiry = session ? (
+    <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+      Expires in {formatCountdown(session.expires_at, nowMs)}
+    </span>
+  ) : null;
 
   return (
     <section
@@ -209,7 +216,7 @@ export function ProviderCard({
           </div>
         </div>
 
-        <div className={`flex flex-wrap items-center justify-end gap-2 ${isHub ? "md:flex-nowrap" : "md:w-[216px]"}`}>
+        <div className={`flex flex-wrap items-center justify-end gap-2 ${isHub ? "md:flex-nowrap" : "md:w-[244px]"}`}>
           {isHub &&
           isSignedIn &&
           !card.fleet_managed &&
@@ -244,7 +251,7 @@ export function ProviderCard({
           </div>
 
           {!isActive ? (
-            <div className={`slot-signin ${isHub ? "" : "md:w-[116px]"}`}>
+            <div className={`slot-signin ${isHub ? "" : "md:w-[144px]"}`}>
               {isSignedIn && card.descriptor.supports_logout ? (
                 !uiState.isConfirmingLogout ? (
                   <Button
@@ -287,7 +294,7 @@ export function ProviderCard({
                     }
                   >
                     <LogInIcon size={14} />
-                    <span>Sign in</span>
+                    <span>{signInLabel}</span>
                     <ChevronDownIcon size={12} />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -308,7 +315,7 @@ export function ProviderCard({
                   onClick={() => onLogin(key, card.descriptor.default_method)}
                 >
                   <LogInIcon size={14} />
-                  Sign in
+                  {signInLabel}
                 </Button>
               )}
             </div>
@@ -408,8 +415,13 @@ export function ProviderCard({
           {session.status === "starting" ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-medium">
-                <Spinner />
-                <span>Preparing the sign-in page…</span>
+                <span className="shrink-0">
+                  <Spinner />
+                </span>
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span>Preparing the sign-in page…</span>
+                  {expiry}
+                </span>
               </div>
               <Button
                 type="button"
@@ -419,7 +431,7 @@ export function ProviderCard({
                 onClick={() => onCancelSession(key)}
               >
                 <XIcon size={14} />
-                Cancel {formatCountdown(session.expires_at, nowMs)}
+                Cancel
               </Button>
             </div>
           ) : null}
@@ -535,7 +547,7 @@ export function ProviderCard({
                       <div className="flex flex-wrap items-center gap-2">
                         <Button type="submit" disabled={isControlsDisabled || uiState.inputValue.trim().length === 0}>
                           <CheckIcon size={14} />
-                          Submit{isInputRequired ? ` ${formatCountdown(session.expires_at, nowMs)}` : ""}
+                          Submit
                         </Button>
                         {isInputRequired ? (
                           <Button
@@ -548,6 +560,7 @@ export function ProviderCard({
                             Cancel
                           </Button>
                         ) : null}
+                        {isInputRequired ? expiry : null}
                       </div>
                     </form>
                     {session.error ? (
@@ -562,9 +575,14 @@ export function ProviderCard({
 
               {!isInputRequired ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pl-7.5">
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Spinner />
-                    <span>Waiting for you to approve in the browser…</span>
+                  <div className="flex items-start gap-2 text-xs text-muted-foreground">
+                    <span className="shrink-0">
+                      <Spinner />
+                    </span>
+                    <span className="flex flex-wrap gap-x-2">
+                      <span>Waiting for you to approve in the browser…</span>
+                      {expiry}
+                    </span>
                   </div>
                   <Button
                     type="button"
@@ -574,7 +592,7 @@ export function ProviderCard({
                     onClick={() => onCancelSession(key)}
                   >
                     <XIcon size={14} />
-                    Cancel {formatCountdown(session.expires_at, nowMs)}
+                    Cancel
                   </Button>
                 </div>
               ) : null}
