@@ -101,9 +101,11 @@ export function SshPage({
   const [isLoading, setIsLoading] = useState(true);
   const [unlockTarget, setUnlockTarget] = useState<IUnlockTarget | null>(null);
   const [renameTarget, setRenameTarget] = useState<IRenameTarget | null>(null);
+  const [isRenameOpen, setIsRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [isSavingRename, setIsSavingRename] = useState(false);
   const [unloadTarget, setUnloadTarget] = useState<IUnloadTarget | null>(null);
+  const [isUnloadOpen, setIsUnloadOpen] = useState(false);
   const [isUnloading, setIsUnloading] = useState(false);
   const [pinRevision, setPinRevision] = useState(0);
   const [openOverrides, setOpenOverrides] = useState<Record<string, boolean>>({});
@@ -207,7 +209,7 @@ export function SshPage({
 
   async function handleSaveRename(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!renameTarget) {
+    if (!isRenameOpen || !renameTarget) {
       return;
     }
     setIsSavingRename(true);
@@ -217,7 +219,7 @@ export function SshPage({
           postSshName(isHub ? row.machine : null, renameTarget.fingerprint, renameValue.trim(), onUnauthorized),
         ),
       );
-      setRenameTarget(null);
+      setIsRenameOpen(false);
       await loadAll();
     } finally {
       setIsSavingRename(false);
@@ -225,13 +227,13 @@ export function SshPage({
   }
 
   async function handleConfirmUnload(): Promise<void> {
-    if (!unloadTarget) {
+    if (!isUnloadOpen || !unloadTarget) {
       return;
     }
     setIsUnloading(true);
     try {
       await postSshRemove(isHub ? unloadTarget.machine : null, unloadTarget.fingerprint, onUnauthorized);
-      setUnloadTarget(null);
+      setIsUnloadOpen(false);
       await loadAll();
     } finally {
       setIsUnloading(false);
@@ -298,6 +300,7 @@ export function SshPage({
                       variant="outline"
                       size="sm"
                       onClick={() => {
+                        setIsRenameOpen(true);
                         setRenameTarget({
                           fingerprint: group.fingerprint,
                           currentName: group.displayName,
@@ -379,13 +382,14 @@ export function SshPage({
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                onClick={() =>
+                                onClick={() => {
+                                  setIsUnloadOpen(true);
                                   setUnloadTarget({
                                     fingerprint: group.fingerprint,
                                     machine: row.machine,
                                     hostLabel: row.hostLabel,
-                                  })
-                                }
+                                  });
+                                }}
                               >
                                 <LockIcon size={14} />
                                 Unload
@@ -491,10 +495,10 @@ export function SshPage({
       ) : null}
 
       <Dialog
-        open={Boolean(renameTarget)}
+        open={isRenameOpen}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {
-            setRenameTarget(null);
+            setIsRenameOpen(false);
           }
         }}
       >
@@ -514,7 +518,7 @@ export function SshPage({
               <Input id="ssh-rename-input" maxLength={64} value={renameValue} onValueChange={setRenameValue} />
             </Field>
             <div className="flex items-center justify-end gap-2">
-              <Button type="button" variant="outline" disabled={isSavingRename} onClick={() => setRenameTarget(null)}>
+              <Button type="button" variant="outline" disabled={isSavingRename} onClick={() => setIsRenameOpen(false)}>
                 <XIcon size={14} />
                 Cancel
               </Button>
@@ -528,10 +532,10 @@ export function SshPage({
       </Dialog>
 
       <AlertDialog
-        open={Boolean(unloadTarget)}
+        open={isUnloadOpen}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {
-            setUnloadTarget(null);
+            setIsUnloadOpen(false);
           }
         }}
       >

@@ -64,6 +64,7 @@ export function TokensPage({
   const [uncopiedCommand, setUncopiedCommand] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<ICliTokenEntry | null>(null);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const loadTokens = useCallback(
@@ -132,13 +133,13 @@ export function TokensPage({
   }
 
   async function handleConfirmDelete(): Promise<void> {
-    if (!deleteTarget) {
+    if (!isDeleteOpen || !deleteTarget) {
       return;
     }
     setIsDeleting(true);
     try {
       await postRevokeToken(deleteTarget.id, onUnauthorized);
-      setDeleteTarget(null);
+      setIsDeleteOpen(false);
       await loadTokens();
     } catch (error) {
       if (error instanceof Error) {
@@ -340,7 +341,15 @@ export function TokensPage({
                             {scopeLabel} · expires {formatExpiryDate(token.expires_at)}
                           </div>
                         </div>
-                        <Button type="button" variant="destructive" size="sm" onClick={() => setDeleteTarget(token)}>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => {
+                            setDeleteTarget(token);
+                            setIsDeleteOpen(true);
+                          }}
+                        >
                           <Trash2Icon size={14} />
                           Delete
                         </Button>
@@ -355,10 +364,10 @@ export function TokensPage({
       </Card>
 
       <AlertDialog
-        open={Boolean(deleteTarget)}
+        open={isDeleteOpen}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {
-            setDeleteTarget(null);
+            setIsDeleteOpen(false);
           }
         }}
       >
