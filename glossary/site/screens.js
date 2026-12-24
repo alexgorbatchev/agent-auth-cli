@@ -1,0 +1,558 @@
+// Written by refresh.mjs from `screens` in captures.mjs.
+export const screens = [
+  {
+    "name": "One machine",
+    "file": "one-machine.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "H01",
+        "x": 216,
+        "y": 18,
+        "width": 372,
+        "height": 21
+      },
+      {
+        "code": "H02",
+        "x": 616,
+        "y": 16,
+        "width": 40,
+        "height": 23
+      },
+      {
+        "code": "H04",
+        "x": 664,
+        "y": 15,
+        "width": 206,
+        "height": 26
+      },
+      {
+        "code": "H05",
+        "x": 878,
+        "y": 15,
+        "width": 103,
+        "height": 26
+      },
+      {
+        "code": "P01",
+        "x": 217,
+        "y": 214,
+        "width": 846,
+        "height": 68
+      },
+      {
+        "code": "P02",
+        "x": 659,
+        "y": 295,
+        "width": 132,
+        "height": 43
+      },
+      {
+        "code": "M01",
+        "x": 659,
+        "y": 158,
+        "width": 84,
+        "height": 23
+      },
+      {
+        "code": "M02",
+        "x": 273,
+        "y": 231,
+        "width": 95,
+        "height": 20
+      }
+    ]
+  },
+  {
+    "name": "Account details and sign-out",
+    "file": "account-details-and-sign-out.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "P03",
+        "x": 233,
+        "y": 462,
+        "width": 814,
+        "height": 93
+      },
+      {
+        "code": "P06",
+        "x": 233,
+        "y": 282,
+        "width": 814,
+        "height": 100
+      }
+    ]
+  },
+  {
+    "name": "Sign-in with a one-time code",
+    "file": "sign-in-with-a-one-time-code.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "S01",
+        "x": 233,
+        "y": 145,
+        "width": 814,
+        "height": 222
+      },
+      {
+        "code": "S02",
+        "x": 278,
+        "y": 273,
+        "width": 754,
+        "height": 38
+      },
+      {
+        "code": "S05",
+        "x": 248,
+        "y": 323,
+        "width": 784,
+        "height": 30
+      }
+    ]
+  },
+  {
+    "name": "Sign-in with a pasted code",
+    "file": "sign-in-with-a-pasted-code.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "S03",
+        "x": 278,
+        "y": 273,
+        "width": 754,
+        "height": 28
+      },
+      {
+        "code": "S04",
+        "x": 278,
+        "y": 309,
+        "width": 754,
+        "height": 15
+      }
+    ]
+  },
+  {
+    "name": "SSH keys on one machine",
+    "file": "ssh-keys-on-one-machine.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "K05",
+        "x": 216,
+        "y": 170,
+        "width": 848,
+        "height": 153
+      }
+    ]
+  },
+  {
+    "name": "Fleet",
+    "file": "fleet.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "H01",
+        "x": 16,
+        "y": 18,
+        "width": 358,
+        "height": 21
+      },
+      {
+        "code": "H02",
+        "x": 716,
+        "y": 16,
+        "width": 40,
+        "height": 23
+      },
+      {
+        "code": "H04",
+        "x": 764,
+        "y": 15,
+        "width": 306,
+        "height": 26
+      },
+      {
+        "code": "H05",
+        "x": 1078,
+        "y": 15,
+        "width": 103,
+        "height": 26
+      },
+      {
+        "code": "F01",
+        "x": 337,
+        "y": 106,
+        "width": 607,
+        "height": 304
+      },
+      {
+        "code": "F02",
+        "x": 16,
+        "y": 77,
+        "width": 1248,
+        "height": 18
+      },
+      {
+        "code": "F03",
+        "x": 563,
+        "y": 106,
+        "width": 76,
+        "height": 80
+      },
+      {
+        "code": "F04",
+        "x": 348,
+        "y": 237,
+        "width": 128,
+        "height": 32
+      },
+      {
+        "code": "F05",
+        "x": 639,
+        "y": 231,
+        "width": 76,
+        "height": 45
+      },
+      {
+        "code": "F06",
+        "x": 791,
+        "y": 186,
+        "width": 76,
+        "height": 45
+      },
+      {
+        "code": "F07",
+        "x": 338,
+        "y": 366,
+        "width": 605,
+        "height": 44
+      },
+      {
+        "code": "F09",
+        "x": 16,
+        "y": 427,
+        "width": 1248,
+        "height": 134
+      }
+    ]
+  },
+  {
+    "name": "Fleet, one provider",
+    "file": "fleet-one-provider.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "F10",
+        "x": 16,
+        "y": 427,
+        "width": 1248,
+        "height": 330
+      }
+    ]
+  },
+  {
+    "name": "Fleet, sign-in queue",
+    "file": "fleet-sign-in-queue.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "F11",
+        "x": 33,
+        "y": 500,
+        "width": 1214,
+        "height": 44
+      }
+    ]
+  },
+  {
+    "name": "Fleet on a phone",
+    "file": "fleet-on-a-phone.webp",
+    "width": 390,
+    "height": 780,
+    "parts": [
+      {
+        "code": "H01",
+        "x": 16,
+        "y": 14,
+        "width": 174,
+        "height": 24
+      },
+      {
+        "code": "H02",
+        "x": 214,
+        "y": 14,
+        "width": 42,
+        "height": 24
+      },
+      {
+        "code": "H04",
+        "x": 16,
+        "y": 52,
+        "width": 358,
+        "height": 36
+      },
+      {
+        "code": "H05",
+        "x": 264,
+        "y": 8,
+        "width": 52,
+        "height": 36
+      },
+      {
+        "code": "F02",
+        "x": 16,
+        "y": 117,
+        "width": 358,
+        "height": 48
+      },
+      {
+        "code": "F03",
+        "x": 298,
+        "y": 200,
+        "width": 68,
+        "height": 82
+      },
+      {
+        "code": "F04",
+        "x": 28,
+        "y": 288,
+        "width": 123,
+        "height": 32
+      },
+      {
+        "code": "F08",
+        "x": 17,
+        "y": 176,
+        "width": 356,
+        "height": 24
+      },
+      {
+        "code": "F09",
+        "x": 16,
+        "y": 433,
+        "width": 358,
+        "height": 212
+      }
+    ]
+  },
+  {
+    "name": "Fleet sign-in",
+    "file": "fleet-sign-in.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "D01",
+        "x": 448,
+        "y": 253,
+        "width": 384,
+        "height": 295
+      }
+    ]
+  },
+  {
+    "name": "Share credentials",
+    "file": "share-credentials.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "D03",
+        "x": 448,
+        "y": 247,
+        "width": 384,
+        "height": 307
+      }
+    ]
+  },
+  {
+    "name": "Fleet upgrades",
+    "file": "fleet-upgrades.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "D05",
+        "x": 448,
+        "y": 188,
+        "width": 384,
+        "height": 423
+      }
+    ]
+  },
+  {
+    "name": "SSH keys",
+    "file": "ssh-keys.webp",
+    "width": 1280,
+    "height": 1000,
+    "parts": [
+      {
+        "code": "H01",
+        "x": 16,
+        "y": 18,
+        "width": 358,
+        "height": 21
+      },
+      {
+        "code": "H02",
+        "x": 716,
+        "y": 16,
+        "width": 40,
+        "height": 23
+      },
+      {
+        "code": "H04",
+        "x": 764,
+        "y": 15,
+        "width": 306,
+        "height": 26
+      },
+      {
+        "code": "H05",
+        "x": 1078,
+        "y": 15,
+        "width": 103,
+        "height": 26
+      },
+      {
+        "code": "K01",
+        "x": 304,
+        "y": 464,
+        "width": 672,
+        "height": 268
+      },
+      {
+        "code": "K02",
+        "x": 745,
+        "y": 686,
+        "width": 214,
+        "height": 26
+      },
+      {
+        "code": "K03",
+        "x": 304,
+        "y": 219,
+        "width": 672,
+        "height": 68
+      },
+      {
+        "code": "K04",
+        "x": 304,
+        "y": 748,
+        "width": 672,
+        "height": 191
+      }
+    ]
+  },
+  {
+    "name": "Unlock an SSH key",
+    "file": "unlock-an-ssh-key.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "K06",
+        "x": 448,
+        "y": 189,
+        "width": 384,
+        "height": 423
+      }
+    ]
+  },
+  {
+    "name": "CLI tokens",
+    "file": "cli-tokens.webp",
+    "width": 1280,
+    "height": 1000,
+    "parts": [
+      {
+        "code": "H01",
+        "x": 16,
+        "y": 18,
+        "width": 358,
+        "height": 21
+      },
+      {
+        "code": "H02",
+        "x": 716,
+        "y": 16,
+        "width": 40,
+        "height": 23
+      },
+      {
+        "code": "H04",
+        "x": 764,
+        "y": 15,
+        "width": 306,
+        "height": 26
+      },
+      {
+        "code": "H05",
+        "x": 1078,
+        "y": 15,
+        "width": 103,
+        "height": 26
+      },
+      {
+        "code": "T01",
+        "x": 304,
+        "y": 173,
+        "width": 672,
+        "height": 500
+      },
+      {
+        "code": "T02",
+        "x": 321,
+        "y": 397,
+        "width": 638,
+        "height": 85
+      },
+      {
+        "code": "T03",
+        "x": 321,
+        "y": 542,
+        "width": 638,
+        "height": 113
+      },
+      {
+        "code": "T04",
+        "x": 304,
+        "y": 688,
+        "width": 672,
+        "height": 149
+      }
+    ]
+  },
+  {
+    "name": "Access gate",
+    "file": "access-gate.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "E01",
+        "x": 432,
+        "y": 157,
+        "width": 416,
+        "height": 224
+      },
+      {
+        "code": "E02",
+        "x": 449,
+        "y": 296,
+        "width": 382,
+        "height": 68
+      }
+    ]
+  }
+];

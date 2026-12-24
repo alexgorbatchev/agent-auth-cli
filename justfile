@@ -23,7 +23,7 @@ glossary-setup:
 glossary *args: ui-build
     node glossary/refresh.mjs {{args}}
 
-# Check that glossary entries, captures and pictures agree, without a browser
+# Check without a browser that glossary entries, captures and pictures agree, and that no code changed since its picture
 glossary-check:
     node glossary/refresh.mjs --offline
 

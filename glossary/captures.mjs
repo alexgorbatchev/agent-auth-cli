@@ -2,7 +2,14 @@
 import { now } from "./scenes.mjs";
 
 const url = "http://127.0.0.1:47911";
-const web = (...names) => names.map((name) => `web/src/components/${name}.tsx`);
+const header = (line) => `web/src/components/DashboardHeader.tsx#${line}`;
+const provider = (line) => `web/src/components/ProviderCard.tsx#${line}`;
+const matrix = (line) => `web/src/components/HubMatrix.tsx#${line}`;
+const ssh = (line) => `web/src/components/SshPage.tsx#${line}`;
+const tokens = (line) => `web/src/components/TokensPage.tsx#${line}`;
+const dashboard = (line) => `web/src/components/DashboardApp.tsx#${line}`;
+const fleetSignIn = (line) => `web/src/components/FleetCodexDialog.tsx#${line}`;
+const fleetSync = (line) => `web/src/components/FleetSyncDialog.tsx#${line}`;
 const scene = (name, hash = "") => `/?scene=${name}${hash}`;
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const card = (title) => `[data-slot="card"]:has([data-slot="card-title"]:text-is("${title}"))`;
@@ -10,6 +17,8 @@ const card = (title) => `[data-slot="card"]:has([data-slot="card-title"]:text-is
 // The narrowest window that still puts a provider's status and buttons on one line.
 const narrow = { width: 780, height: 800 };
 const phone = { width: 390, height: 780 };
+// The header is the same on every page, so only the main screens mark its parts.
+const top = ["H01", "H02", "H04", "H05"];
 const dialog = '[role="dialog"]';
 const confirmation = '[role="alertdialog"]';
 
@@ -64,7 +73,7 @@ async function advance(step) {
 
 export default {
   url,
-  // Started when nothing answers at `url`, and stopped afterwards.
+  // Started for each refresh, and stopped afterwards.
   serve: ["node", "glossary/demo.mjs"],
 
   // The project. `serve` runs here and `source` paths start here.
@@ -73,127 +82,183 @@ export default {
   // Media files hold this many pixels for each pixel of `size` in site/entries.js.
   scale: 2,
 
+  // The dashboard's event stream never goes quiet, and the demo answers at once.
+  idle: 800,
+
+  // The look of every part: fonts, theme and the component library.
+  shared: ["web/src/styles.css", 'web/package.json#"@alexgorbatchev/shadcn"'],
+
   // Runs once per capture, before its page opens.
   async setup(page) {
     await page.clock.setFixedTime(now);
   },
 
+  // Whole windows for the Screens tab, with the entries that show there.
+  screens: {
+    "One machine": { path: scene("machine"), parts: [...top, "P01", "P02", "M01", "M02"] },
+    "Account details and sign-out": {
+      path: scene("machine"),
+      parts: ["P03", "P06"],
+      async prepare(page) {
+        await page.locator("#title-codex").click();
+        await page.locator('#card-claude [data-focus="logout"]').click();
+      },
+    },
+    "Sign-in with a one-time code": { path: scene("sign-in-code"), parts: ["S01", "S02", "S05"] },
+    "Sign-in with a pasted code": {
+      path: scene("sign-in-refused"),
+      parts: ["S03", "S04"],
+      prepare: (page) => page.locator("#card-claude form input").fill("made-up-code"),
+    },
+    "SSH keys on one machine": { path: scene("ssh"), parts: ["K05"] },
+    Fleet: {
+      path: scene("hub"),
+      parts: [...top, "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F09"],
+      prepare: (page) => page.locator("#cell-workstation--codex").click(),
+    },
+    "Fleet, one provider": {
+      path: scene("hub"),
+      parts: ["F10"],
+      prepare: (page) => page.locator("#col-codex").click(),
+    },
+    "Fleet, sign-in queue": { path: scene("hub"), parts: ["F11"], prepare: startQueue },
+    "Fleet on a phone": { path: scene("hub-wide"), viewport: phone, parts: [...top, "F02", "F03", "F04", "F08", "F09"] },
+    "Fleet sign-in": { path: scene("hub"), parts: ["D01"], prepare: openFleetSignIn },
+    "Share credentials": { path: scene("hub"), parts: ["D03"], prepare: openSharing },
+    "Fleet upgrades": {
+      path: scene("hub"),
+      parts: ["D05"],
+      prepare: (page) => page.locator("#upgrades").click(),
+    },
+    "SSH keys": {
+      path: scene("hub", "#ssh"),
+      viewport: { width: 1280, height: 1000 },
+      parts: [...top, "K01", "K02", "K03", "K04"],
+      prepare: (page) => button(page, "Agent sockets and trust").click(),
+    },
+    "Unlock an SSH key": { path: scene("hub", "#ssh"), parts: ["K06"], prepare: openUnlock },
+    "CLI tokens": {
+      path: scene("hub", "#tokens"),
+      viewport: { width: 1280, height: 1000 },
+      parts: [...top, "T01", "T02", "T03", "T04"],
+      prepare: createToken,
+    },
+    "Access gate": { path: scene("locked"), parts: ["E01", "E02"], prepare: tryLink },
+  },
+
   captures: {
-    H01: { source: web("DashboardHeader"), path: scene("signed-out"), target: "header div:has(> h1)", spotlight: true },
-    H02: { source: web("DashboardHeader"), path: scene("hub"), target: '#conn:has-text("Live")', spotlight: true },
+    H01: { source: header('<div className="order-1 mr-auto'), path: scene("signed-out"), target: "header div:has(> h1)", spotlight: true },
+    H02: { source: header('<ConnectionStatus'), path: scene("hub"), target: '#conn:has-text("Live")', spotlight: true },
     H03: {
-      source: web("DashboardHeader"),
+      source: header('<ConnectionStatus'),
       path: scene("disconnected"),
       target: '#conn:has-text("Reconnecting")',
       spotlight: true,
     },
     H04: {
-      source: web("DashboardHeader"),
+      source: header('<nav'),
       path: scene("hub", "#ssh"),
       target: 'nav[aria-label="Dashboard views"]',
       spotlight: true,
     },
-    H05: { source: web("DashboardHeader"), path: scene("signed-out"), target: "#check-all", spotlight: true },
+    H05: { source: header('<div className="order-3 flex'), path: scene("signed-out"), target: "#check-all", spotlight: true },
     H06: {
-      source: web("DashboardHeader"),
+      source: [header('const THEME_OPTIONS'), header('<DropdownMenuContent')],
       path: scene("signed-out"),
-      target: '[role="menu"]',
+      target: '[role="menu"]', spotlight: true,
       prepare: (page) => page.locator("#theme-toggle").click(),
     },
-    P01: { source: web("ProviderCard"), path: scene("machine"), target: "#card-claude", viewport: narrow, spotlight: true },
+    P01: { source: provider('<div className="grid grid-cols-1 items-center'), path: scene("machine"), target: "#card-claude", viewport: narrow, spotlight: true },
     P02: {
-      source: web("ProviderCard"),
+      source: provider('<div className="flex shrink-0 flex-col items-end'),
       path: scene("machine"),
       target: "#card-codex div:has(> .badge)",
       spotlight: true,
     },
     P03: {
-      source: web("ProviderCard"),
+      source: provider('<div id={`facts-'),
       path: scene("machine"),
-      target: "#card-codex",
+      target: "#facts-codex", spotlight: true,
       viewport: narrow,
       prepare: (page) => page.locator("#title-codex").click(),
     },
     P04: {
-      source: web("ProviderCard"),
+      source: [provider('<DropdownMenu>'), 'web/src/constants.ts#const METHOD_LABELS'],
       path: scene("signed-out"),
-      target: '[role="menu"]',
+      target: '[role="menu"]', spotlight: true,
       prepare: (page) => button(page, "Sign in method for Codex").click(),
     },
-    P05: { source: web("ProviderCard"), path: scene("check-failed"), target: "#card-aws", viewport: narrow },
+    P05: { source: provider('{report?.error &&'), path: scene("check-failed"), target: '#card-aws [role="alert"]', spotlight: true, viewport: narrow },
     P06: {
-      source: web("ProviderCard"),
+      source: provider('{uiState.isConfirmingLogout ? ('),
       path: scene("machine"),
-      target: "#card-claude .confirm",
+      target: "#card-claude .confirm", spotlight: true,
       viewport: narrow,
       prepare: (page) => page.locator('#card-claude [data-focus="logout"]').click(),
     },
-    S01: { source: web("ProviderCard"), path: scene("sign-in-code"), target: "#card-codex .panel", viewport: narrow },
-    S02: { source: web("ProviderCard"), path: scene("sign-in-code"), target: "#card-codex .code", spotlight: true },
-    S03: { source: web("ProviderCard"), path: scene("sign-in-paste"), target: "#card-claude form", viewport: narrow, spotlight: true },
+    S01: { source: provider('{session.status === "awaiting_input"'), path: scene("sign-in-code"), target: "#card-codex .panel", spotlight: true, viewport: narrow },
+    S02: { source: provider('{session.user_code ? ('), path: scene("sign-in-code"), target: '#card-codex div:has(> .code)', spotlight: true },
+    S03: { source: provider('<form onSubmit'), path: scene("sign-in-paste"), target: "#card-claude form", viewport: narrow, spotlight: true },
     S04: {
-      source: web("ProviderCard"),
+      source: provider('<p className="m-0 text-xs text-destructive">'),
       path: scene("sign-in-refused"),
-      target: "#card-claude div:has(> form)",
+      target: "#card-claude form + p", spotlight: true,
       viewport: narrow,
       prepare: (page) => page.locator("#card-claude form input").fill("made-up-code"),
     },
     S05: {
-      source: web("ProviderCard"),
+      source: provider('{!isInputRequired ? ('),
       path: scene("sign-in-code"),
       target: '#card-codex .panel div:has(> div > span > span:text("Waiting for you"))',
       viewport: narrow,
       spotlight: true,
     },
-    S06: { source: web("ProviderCard"), path: scene("sign-in-preparing"), target: "#card-codex", viewport: narrow },
-    S07: { source: web("ProviderCard"), path: scene("sign-in-finishing"), target: "#card-claude", viewport: narrow },
-    S08: { source: web("ProviderCard"), path: scene("sign-in-done"), target: "#card-codex", viewport: narrow },
-    S09: { source: web("ProviderCard"), path: scene("sign-in-expired"), target: "#card-codex", viewport: narrow },
-    F01: { source: web("HubMatrix"), path: scene("hub"), target: "#fleet-matrix", viewport: narrow },
-    F02: { source: web("HubMatrix"), path: scene("hub"), target: '#matrix-pane > [aria-hidden="true"]', viewport: narrow, spotlight: true },
-    F03: { source: web("HubMatrix", "ProviderMark"), path: scene("hub"), target: 'th[data-col="claude"]', spotlight: true },
-    F04: { source: web("HubMatrix"), path: scene("hub"), target: "#machine-workstation .host-pick", spotlight: true },
+    S06: { source: provider('{session.status === "starting"'), path: scene("sign-in-preparing"), target: '#card-codex .panel', spotlight: true, viewport: narrow },
+    S07: { source: provider('{session.status === "exchanging"'), path: scene("sign-in-finishing"), target: '#card-claude .panel', spotlight: true, viewport: narrow },
+    S08: { source: provider('{session.status === "authenticated"'), path: scene("sign-in-done"), target: '#card-codex .panel', spotlight: true, viewport: narrow },
+    S09: { source: provider('{session.status === "failed" ||'), path: scene("sign-in-expired"), target: '#card-codex .panel', spotlight: true, viewport: narrow },
+    F01: { source: matrix('<div className="matrix-card'), path: scene("hub"), target: "#fleet-matrix", spotlight: true, viewport: narrow },
+    F02: { source: matrix('<div id="matrix-pane"'), path: scene("hub"), target: '#matrix-pane > [aria-hidden="true"]', viewport: narrow, spotlight: true },
+    F03: { source: [matrix('<thead>'), 'web/src/components/ProviderMark.tsx'], path: scene("hub"), target: 'th[data-col="claude"]', spotlight: true },
+    F04: { source: [matrix('const rowDotKind'), matrix('const statusLine'), matrix('<span className="flex items-center gap-1.5 text-xs leading-4'), matrix('<span className="pl-3.5')], path: scene("hub"), target: "#machine-workstation .host-pick", spotlight: true },
     F05: {
-      source: web("HubMatrix"),
+      source: [matrix('isSelected ? "selected '), matrix('isRowSelected ? "row-selected ')],
       path: scene("hub"),
-      target: "td:has(> #cell-workstation--codex)",
+      target: "td:has(> #cell-workstation--codex)", spotlight: true,
       prepare: (page) => page.locator("#cell-workstation--codex").click(),
     },
-    F06: { source: web("HubMatrix"), path: scene("hub"), target: ".m-cell.empty", spotlight: true },
-    F07: { source: web("HubMatrix"), path: scene("hub"), target: "#machine-travel-laptop", viewport: narrow, spotlight: true },
-    F08: { source: web("HubMatrix"), path: scene("hub-wide"), target: ".matrix-hint", viewport: phone, spotlight: true },
+    F06: { source: matrix('if (!card) {'), path: scene("hub"), target: ".m-cell.empty", spotlight: true },
+    F07: { source: [matrix('row-offline '), matrix('function cellButtonStyleClass'), matrix('function hostDotStyleClass')], path: scene("hub"), target: "#machine-travel-laptop", viewport: narrow, spotlight: true },
+    F08: { source: [matrix('className="matrix-hint'), matrix('Scroll for more providers')], path: scene("hub-wide"), target: ".matrix-hint", viewport: phone, spotlight: true },
     F09: {
-      source: web("HubMatrix", "ProviderCard"),
+      source: [matrix('function renderMachineMeta'), matrix('<CardTitle>{hostLabelFor(activeMachine)}'), matrix('<div id="inspector-card-slot"')],
       path: scene("hub"),
-      target: "#inspector-pane",
+      target: "#inspector-pane", spotlight: true,
       viewport: narrow,
       prepare: (page) => page.locator("#cell-workstation--codex").click(),
     },
     F10: {
-      source: web("HubMatrix"),
+      source: matrix('<Card id={`provider-inspector-'),
       path: scene("hub"),
-      target: "#inspector-pane",
+      target: "#inspector-pane", spotlight: true,
       viewport: narrow,
       prepare: (page) => page.locator("#col-codex").click(),
     },
     F11: {
-      source: web("HubMatrix"),
+      source: matrix('{isQueueActiveOnCard && signInQueue ? ('),
       path: scene("hub"),
-      target: "#signin-queue-bar",
+      target: "#signin-queue-bar", spotlight: true,
       viewport: narrow,
-      async prepare(page) {
-        await page.locator("#col-remarkable").click();
-        await page.locator("#fleet-queue-col").click();
-      },
+      prepare: startQueue,
     },
     D01: {
-      source: web("FleetCodexDialog"),
+      source: fleetSignIn('{!job ? ('),
       path: scene("hub"),
       target: dialog,
       prepare: openFleetSignIn,
     },
     D02: {
-      source: web("FleetCodexDialog"),
+      source: [fleetSignIn('{job.user_code ? ('), fleetSignIn('{safeUrl ? ('), fleetSignIn('Waiting for approval…')],
       path: scene("hub"),
       target: `${dialog}:has(.code)`,
       async prepare(page) {
@@ -201,9 +266,9 @@ export default {
         await page.locator("#fleet-start").click();
       },
     },
-    D03: { source: web("FleetSyncDialog"), path: scene("hub"), target: dialog, prepare: openSharing },
+    D03: { source: [fleetSync('<DialogHeader>'), fleetSync('<span className="font-semibold text-foreground">Source:'), fleetSync('<div className="targets '), fleetSync('{isLease ? (')], path: scene("hub"), target: dialog, prepare: openSharing },
     D04: {
-      source: web("FleetSyncDialog"),
+      source: fleetSync('{Object.entries(result.results)'),
       path: scene("hub"),
       target: `${dialog}:has-text("failed:")`,
       async prepare(page) {
@@ -213,108 +278,102 @@ export default {
       },
     },
     D05: {
-      source: web("UpgradesDialog"),
+      source: 'web/src/components/UpgradesDialog.tsx#<DialogContent>',
       path: scene("hub"),
       target: `${dialog}:has-text("workstation")`,
       prepare: (page) => page.locator("#upgrades").click(),
     },
     D06: {
-      source: web("UpgradesDialog"),
+      source: 'web/src/components/UpgradesDialog.tsx#<SelectContent>',
       path: scene("hub"),
-      target: '[role="listbox"]',
+      target: '[role="listbox"]', spotlight: true,
       async prepare(page) {
         await page.locator("#upgrades").click();
         await page.getByLabel("Upgrade policy for dev-sandbox").click();
       },
     },
-    K01: { source: web("SshPage"), path: scene("hub", "#ssh"), target: '.ssh-card:has-text("Engineering")', viewport: narrow },
+    K01: { source: ssh('<article'), path: scene("hub", "#ssh"), target: '.ssh-card:has-text("Engineering")', spotlight: true, viewport: narrow },
     K02: {
-      source: web("SshPage"),
+      source: [ssh('<Badge variant={row.loaded'), ssh('{row.loaded ? (')],
       path: scene("hub", "#ssh"),
       target: '.ssh-host:has-text("Dev sandbox") > div:last-child',
       spotlight: true,
     },
     K03: {
-      source: ["web/src/components/SshPage.tsx", "web/src/ssh/sshTargets.ts"],
+      source: [ssh('{notices.map('), 'web/src/ssh/sshTargets.ts#export function sshTargets'],
       path: scene("hub", "#ssh"),
-      target: '#ssh-page [role="alert"]:has-text("SSH access is disabled")',
+      target: '#ssh-page [role="alert"]:has-text("SSH access is disabled")', spotlight: true,
       viewport: narrow,
     },
     K04: {
-      source: web("SshPage"),
+      source: ssh('{sockets.length > 0 ? ('),
       path: scene("hub", "#ssh"),
-      target: '#ssh-page [data-slot="card"]:has-text("Agent sockets and trust")',
+      target: '#ssh-page [data-slot="card"]:has-text("Agent sockets and trust")', spotlight: true,
       viewport: narrow,
       prepare: (page) => button(page, "Agent sockets and trust").click(),
     },
-    K05: { source: web("SshSummary"), path: scene("ssh"), target: '#ssh-summary:has-text("Engineering")', viewport: narrow },
-    K06: { source: web("SshUnlockDialog"), path: scene("hub", "#ssh"), target: dialog, prepare: openUnlock },
+    K05: { source: 'web/src/components/SshSummary.tsx#<section', path: scene("ssh"), target: '#ssh-summary:has-text("Engineering")', spotlight: true, viewport: narrow },
+    K06: { source: 'web/src/components/SshUnlockDialog.tsx#<DialogContent>', path: scene("hub", "#ssh"), target: dialog, prepare: openUnlock },
     K07: {
-      source: web("SshPage"),
+      source: ssh('<DialogContent>'),
       path: scene("hub", "#ssh"),
       target: dialog,
       prepare: (page) => page.locator(".ssh-card").first().getByRole("button", { name: "Rename" }).click(),
     },
     K08: {
-      source: web("SshPage"),
+      source: ssh('<AlertDialogContent>'),
       path: scene("hub", "#ssh"),
       target: confirmation,
       prepare: (page) => button(page, "Unload").first().click(),
     },
     T01: {
-      source: web("TokensPage"),
+      source: [tokens('<FieldGroup>'), tokens('{permissionDescription}</p>')],
       path: scene("hub", "#tokens"),
-      target: card("Create a token"),
+      target: card("Create a token"), spotlight: true,
       viewport: narrow,
       prepare: (page) => page.locator("#token-name").fill("Build runner"),
     },
     T02: {
-      source: web("TokensPage"),
+      source: [tokens('Example command</span>'), tokens('<code id="token-example"'), tokens('const exampleCommand')],
       path: scene("hub", "#tokens"),
       target: "div:has(> #token-example)",
       viewport: narrow,
       spotlight: true,
     },
     T03: {
-      source: web("TokensPage"),
+      source: tokens('{createdSecret ? ('),
       path: scene("hub", "#tokens"),
-      target: 'form div:has(> p:text("Save this token now"))',
+      target: 'form div:has(> p:text("Save this token now"))', spotlight: true,
       viewport: narrow,
-      async prepare(page) {
-        await page.locator("#token-name").fill("Build runner");
-        await button(page, "Create token").click();
-      },
+      prepare: createToken,
     },
     T04: {
-      source: web("TokensPage"),
+      source: [tokens('<span>Active tokens'), tokens('{({ tokens }) =>')],
       path: scene("hub", "#tokens"),
-      target: '#tokens-page [data-slot="card"]:has(.token)',
+      target: '#tokens-page [data-slot="card"]:has(.token)', spotlight: true,
       viewport: narrow,
     },
     T05: {
-      source: web("TokensPage"),
+      source: tokens('<AlertDialogContent>'),
       path: scene("hub", "#tokens"),
       target: confirmation,
       prepare: (page) => button(page, "Delete").first().click(),
     },
-    E01: { source: web("AccessGate"), path: scene("locked"), target: '[data-testid="AccessGate"]', viewport: narrow },
+    E01: { source: 'web/src/components/AccessGate.tsx#<Card>', path: scene("locked"), target: '[data-testid="AccessGate"] [data-slot="card"]', viewport: narrow },
     E02: {
-      source: web("AccessGate"),
+      source: ['web/src/components/AccessGate.tsx#<ErrorAlert', 'web/src/components/AccessGate.tsx#setErrorMessage("That link'],
       path: scene("locked"),
       target: "#gate-error",
       viewport: narrow,
       spotlight: true,
-      async prepare(page) {
-        await page.locator("#gate-input").fill("made-up-access-link");
-        await button(page, "Open").click();
-      },
+      prepare: tryLink,
     },
-    E03: { source: web("DashboardApp"), path: scene("no-providers"), target: "main", viewport: narrow },
-    E04: { source: web("DashboardApp"), path: scene("not-installed"), target: ".machine-note", viewport: narrow },
-    E05: { source: web("HubMatrix"), path: scene("hub-empty"), target: ".machine-note", viewport: narrow },
-    E06: { source: web("DashboardApp"), path: scene("load-failed"), target: 'main [role="alert"]', viewport: narrow },
+    E03: { source: [dashboard('<CardTitle>No providers enabled'), dashboard('<div className="machine-note ')], path: scene("no-providers"), target: card("No providers enabled"), spotlight: true, viewport: narrow },
+    E04: { source: dashboard('<p className="machine-note '), path: scene("not-installed"), target: ".machine-note", spotlight: true, viewport: narrow },
+    E05: { source: matrix('No machines enrolled yet.'), path: scene("hub-empty"), target: ".machine-note", spotlight: true, viewport: narrow },
+    E06: { source: dashboard('load the dashboard: '), path: scene("load-failed"), target: 'main [role="alert"]', spotlight: true, viewport: narrow },
     M01: {
-      source: web("ProviderCard", "HubMatrix"),
+      source: [provider('{summary.kind === "busy" ? <Spinner'), matrix('return <Spinner />')],
       path: scene("machine"),
       target: "#card-twg .badge",
       seconds: 2,
@@ -333,9 +392,9 @@ export default {
         }, moment),
     },
     M02: {
-      source: web("ProviderCard"),
+      source: provider('uiState.isExpanded ? "rotate-90"'),
       path: scene("signed-in"),
-      target: "#card-claude",
+      target: '#title-claude',
       viewport: narrow,
       poster: 0.5,
       ...interaction(3, [
@@ -344,7 +403,7 @@ export default {
       ]),
     },
     M03: {
-      source: web("SshPage"),
+      source: ssh('<DialogContent>'),
       path: scene("hub", "#ssh"),
       target: ".ssh-card >> nth=0",
       viewport: narrow,
@@ -355,7 +414,7 @@ export default {
       ]),
     },
     M04: {
-      source: web("DashboardApp"),
+      source: [dashboard('<Sonner />'), dashboard('toast.success(isHub')],
       path: scene("signed-out"),
       target: "body",
       // Small enough to show the message's corner of the window.
@@ -378,4 +437,19 @@ async function openSharing(page) {
 
 async function openUnlock(page) {
   await page.locator('.ssh-host:has-text("Build runner")').getByRole("button", { name: "Unlock" }).click();
+}
+
+async function startQueue(page) {
+  await page.locator("#col-remarkable").click();
+  await page.locator("#fleet-queue-col").click();
+}
+
+async function createToken(page) {
+  await page.locator("#token-name").fill("Build runner");
+  await button(page, "Create token").click();
+}
+
+async function tryLink(page) {
+  await page.locator("#gate-input").fill("made-up-access-link");
+  await button(page, "Open").click();
 }
