@@ -246,6 +246,11 @@ impl ProviderAdapter for Tool {
         limit: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
         let cmd = self.login(ctx)?;
+        if *self == Self::Aws {
+            // `aws login` refuses a profile that holds access keys, which is how a fleet lease
+            // is stored. Keys the user configured are not a lease and stay in place.
+            crate::dashboard::sync::clear_aws_lease(ctx)?;
+        }
         let stdin_mode = match self {
             Self::Docker | Self::Gcloud | Self::Fly => StdinMode::Pty,
             Self::Aws => StdinMode::Pipe,

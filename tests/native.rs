@@ -897,3 +897,44 @@ fn aws_stale_login_session_is_detected_and_logout_works() {
     assert_eq!(after["status"], "unauthenticated", "{after}");
     assert!(after["error"].is_null());
 }
+
+#[test]
+fn aws_login_replaces_a_fleet_lease_but_keeps_configured_keys() {
+    use sha2::{Digest, Sha256};
+
+    let fx = Fixture::new("aws", include_str!("fixtures/tools"));
+    let home = fx.0.path();
+    let credentials = home.join(".aws/credentials");
+    let marker = home.join(".config/agent-auth/leases/aws.json");
+    fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    let keys = "[prod]\naws_access_key_id = PRODKEY\n\n[default]\naws_access_key_id = ASIALEASED\n";
+    fs::write(&credentials, keys).unwrap();
+
+    // Without a lease record the keys belong to the user, so sign-in fails and leaves them.
+    let refused = fx.run(&["provider", "login", "aws"], None);
+    assert_eq!(
+        refused["error"]["reason"], "authorization_failed",
+        "{refused}"
+    );
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), keys);
+
+    // The same keys delivered by an expired lease no longer block sign-in.
+    let digest: [u8; 32] = Sha256::digest(keys.as_bytes()).into();
+    fs::write(
+        &marker,
+        serde_json::json!({"group": "fleet", "digest": digest, "session_expires_at": 1})
+            .to_string(),
+    )
+    .unwrap();
+    let id = fx.login("aws", "20");
+    assert!(!marker.exists());
+    let kept = fs::read_to_string(&credentials).unwrap();
+    assert!(kept.contains("PRODKEY") && !kept.contains("ASIALEASED"));
+    let done = fx.run(
+        &["session", "submit", &id, "--input-stdin"],
+        Some("4/alpha-test"),
+    );
+    assert_eq!(done["status"], "authenticated", "{done}");
+    fx.cleanup();
+}
