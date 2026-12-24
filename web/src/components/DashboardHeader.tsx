@@ -84,15 +84,19 @@ export function DashboardHeader({
       data-testid="DashboardHeader"
       className="sticky top-0 z-20 border-b border-border bg-background/90 backdrop-blur-sm"
     >
+      {/* Below 940px the views get a row of their own: a hub that is reconnecting would cover the title. */}
       <div
-        className={`mx-auto flex flex-wrap items-center gap-x-2 gap-y-2 px-4 py-2 sm:min-h-14 sm:flex-nowrap ${maxWidthClass}`}
+        className={`mx-auto flex flex-wrap items-center gap-x-2 gap-y-2 px-4 py-2 min-[940px]:min-h-14 min-[940px]:flex-nowrap ${maxWidthClass}`}
       >
-        <div className="order-1 mr-auto flex min-w-0 items-baseline gap-2">
-          <h1 className="m-0 shrink-0 text-base font-semibold tracking-tight">agent-auth</h1>
-          <span id="sub" className="truncate text-xs text-muted-foreground">
-            {version ? <span className="hidden sm:inline">v{version} · sign-in status for </span> : null}
-            {scopeLabel}
-          </span>
+        {/* From 640px the title line is cut short before it pushes the buttons onto another row. */}
+        <div className="order-1 mr-auto min-w-0 sm:grow sm:basis-40">
+          <div className="flex w-fit max-w-full items-baseline gap-2">
+            <h1 className="m-0 shrink-0 text-base font-semibold tracking-tight">agent-auth</h1>
+            <span id="sub" className="truncate text-xs text-muted-foreground">
+              {version ? <span className="hidden sm:inline">v{version} · sign-in status for </span> : null}
+              {scopeLabel}
+            </span>
+          </div>
         </div>
 
         {!isGated ? (
@@ -108,7 +112,7 @@ export function DashboardHeader({
 
             <nav
               aria-label="Dashboard views"
-              className="order-4 flex basis-full items-center gap-1.5 sm:order-3 sm:basis-auto sm:gap-2"
+              className="order-4 flex basis-full items-center gap-1.5 sm:gap-2 min-[940px]:order-3 min-[940px]:basis-auto"
             >
               <Button
                 id="ssh"
@@ -143,7 +147,7 @@ export function DashboardHeader({
           </>
         ) : null}
 
-        <div className="order-3 flex shrink-0 items-center gap-1.5 sm:order-4 sm:gap-2">
+        <div className="order-3 flex shrink-0 items-center gap-1.5 sm:gap-2 min-[940px]:order-4">
           {!isGated ? (
             <Button
               id="check-all"
