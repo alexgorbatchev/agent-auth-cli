@@ -14,6 +14,19 @@ ui-setup:
 ui-build:
     cd web && bun run build
 
+# Install what `just glossary` needs to photograph the dashboard
+glossary-setup:
+    cd glossary && bun install --frozen-lockfile
+    cd glossary && bunx playwright-core install chromium-headless-shell
+
+# Photograph the dashboard again for the interface glossary: every entry, or the given codes
+glossary *args: ui-build
+    node glossary/refresh.mjs {{args}}
+
+# Check that glossary entries, captures and pictures agree, without a browser
+glossary-check:
+    node glossary/refresh.mjs --offline
+
 # Format frontend dashboard UI sources
 ui-fmt:
     cd web && bun run fmt
@@ -88,7 +101,7 @@ test-affected base="main": ui-build
     targets=()
     while IFS= read -r file; do
         case "$file" in
-            README.md|AGENTS.md|LICENSE|.gitignore|.github/*)
+            README.md|AGENTS.md|LICENSE|.gitignore|.github/*|glossary/*|devhost.toml)
                 ;;
             skills/*)
                 run_skill=1
@@ -130,7 +143,7 @@ coverage: ui-build
     cargo llvm-cov --all-targets --locked --fail-under-lines 90 --fail-under-functions 90 --json --output-path .tmp/coverage-final.json
 
 # Validate without modifying files
-check: ui-check fmt-check lint test coverage
+check: ui-check glossary-check fmt-check lint test coverage
 
 # Build the release binary into bin/
 build: ui-build

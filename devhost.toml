@@ -1,0 +1,9 @@
+name = "agent-auth"
+
+[services.glossary]
+serve = "glossary/site"
+host = "agent-auth-glossary"
+primary = true
+
+[devtools]
+idleTimeout = "0s"

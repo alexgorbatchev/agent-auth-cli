@@ -17,6 +17,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v4
       - uses: taiki-e/install-action@cargo-llvm-cov
+      # `just check` reads the glossary's pictures with ffprobe, which the runner does not include.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: just setup
       - run: just check
 

@@ -20,8 +20,9 @@ Rust CLI producing the `agent-auth` binary for non-blocking, split-phase OAuth s
 - Coverage: `just coverage` (enforces >=90% line and function coverage)
 - Full read-only validation: `just check`
 - Retake README dashboard screenshots: `just screenshots` (needs `python3` and `agent-browser`; uses the offline stand-in providers in `scripts/screenshots/`). Retake them in the same change as any visible dashboard UI change.
+- Interface glossary: `just glossary [CODE...]` retakes its pictures (after `just glossary-setup`); `just glossary-check`, part of `just check`, verifies that entries, captures and pictures agree
 
-Development requires Rust 1.89+, `just`, `cargo-llvm-cov`, and the `llvm-tools-preview` component.
+Development requires Rust 1.89+, `just`, Bun, `cargo-llvm-cov`, the `llvm-tools-preview` component, and, for the glossary, Node 22+ and `ffmpeg` with `ffprobe`.
 
 ## Contracts
 
@@ -32,5 +33,6 @@ Development requires Rust 1.89+, `just`, `cargo-llvm-cov`, and the `llvm-tools-p
 - **Home folding**: Route every printed path and diagnostic message through `cli_command_kit::fold_home` / `fold_message` in both human and agent modes while keeping native paths for filesystem and subprocess calls.
 - **Secrets hygiene**: Never persist authorization codes or callback URLs to disk, session metadata, or logs. Strictly validate loopback callback URLs before local replay.
 - **Hub listener separation**: The hub's connector listener (`--connect-listen`) serves only `/connect` and `/health`. Never add page or API routes to it: deployments expose it to machines without the page's authenticating proxy.
+- **Interface glossary**: `glossary/` names the parts of the dashboard. A code such as `P03` in a request refers to its entry in `glossary/site/entries.js`. A change to the interface updates the glossary in the same commit: for a changed part, refresh its media with `just glossary CODE...` and correct its text; for a new part worth naming, add an entry and its capture; for a removed part, delete its entry, capture and media and add its code to `retired`. Codes are permanent and never reused. Pictures show only the made-up data in `glossary/scenes.mjs`; never point the captures at a real dashboard.
 - **Provider icons**: Every registered provider must have an embedded inline SVG icon in the dashboard UI (`LOGOS` in `src/dashboard/ui/index.html`), enforced by `tests/dashboard.rs` and verified in dashboard screenshots.
 - **Public repository hygiene**: Keep issue-tracker numbers, ticket text, and private internal hostnames out of commits, pull requests, and tracked files. Keep `bin/`, `.tmp/`, `.state/`, and `.cache/` ignored. Preserve MIT attribution to `Alex Gorbatchev`.

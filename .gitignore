@@ -7,4 +7,6 @@
 *.sqlite-shm
 /dist
 /web/node_modules
+/glossary/node_modules
+/glossary/site/.glossary-*
 /src/dashboard/ui/dist
