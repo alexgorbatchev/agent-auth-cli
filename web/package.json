@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#bbc0d8e456b66dd39d15f2058bf1897940d5ce83",
-    "@storybook/react": "^10.3.1",
+    "@storybook/react": "^11.1.0",
     "@types/bun": "latest",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
