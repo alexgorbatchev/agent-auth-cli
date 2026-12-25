@@ -39,18 +39,20 @@ KEY
         *) exit 2;;
     esac
     expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$work/checksums.txt")
-    [[ $expected =~ ^[a-f0-9]{64}$ ]]
+    # Bash 3.2 does not apply errexit to a failed [[ ... ]] condition.
+    [[ $expected =~ ^[a-f0-9]{64}$ ]] || exit 1
     fetch "$asset"
     actual=$(openssl dgst -sha256 -r "$work/$asset" | awk '{print $1}')
-    [[ $actual == "$expected" ]]
+    [[ $actual == "$expected" ]] || exit 1
     if [[ $1 == image ]]; then
         digest=$(cat "$work/$asset")
-        [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+        [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
         echo "$digest"
     else
         tar -xzOf "$work/$asset" agent-auth >"$work/agent-auth"
         chmod 700 "$work/agent-auth"
-        [[ $("$work/agent-auth" --version) == "$version" ]]
+        reported=$("$work/agent-auth" --version)
+        [[ $reported == "$version" ]] || exit 1
         install -m 700 "$work/agent-auth" "$3"
     fi
 )

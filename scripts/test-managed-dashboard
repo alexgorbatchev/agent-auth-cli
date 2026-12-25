@@ -32,12 +32,18 @@ case $(uname -m) in x86_64) arch=amd64;; *) arch=arm64;; esac
 asset=agent-auth_9.8.7_${os}_${arch}.tar.gz
 tar czf "$asset" agent-auth
 printf 'sha256:%064d\n' 0 >image-9.8.7.txt
-shasum -a 256 "$asset" image-9.8.7.txt >checksums.txt
+printf 'invalid\n' >image-9.8.8.txt
+other_asset=agent-auth_9.8.8_${os}_${arch}.tar.gz
+cp "$asset" "$other_asset"
+shasum -a 256 "$asset" "$other_asset" image-9.8.7.txt image-9.8.8.txt >checksums.txt
 openssl dgst -sha256 -sign key -out checksums.sig checksums.txt
 ./supervisor image 9.8.7 | grep -q '^sha256:'
 echo corrupt >>image-9.8.7.txt
 if ./supervisor image 9.8.7; then exit 1; fi
+if ./supervisor image 9.8.8; then exit 1; fi
 if ./supervisor binary 9.8.8 bad; then exit 1; fi
+if ./supervisor binary 9.8.9 bad; then exit 1; fi
+test ! -e bad
 cat >old <<'OLD'
 #!/bin/bash
 dir=$AGENT_AUTH_UPGRADE_DIR
@@ -66,9 +72,9 @@ for mode in broken healthy; do
         rm rolled broken
     else
         cmp current agent-auth
-        [[ ! -f current.previous ]]
+        test ! -f current.previous
     fi
 done
 echo invalid >>checksums.txt
 if ./supervisor binary 9.8.7 bad 2>/dev/null; then exit 1; fi
-[[ ! -e bad ]]
+test ! -e bad
