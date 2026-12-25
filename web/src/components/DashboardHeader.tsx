@@ -86,11 +86,11 @@ export function DashboardHeader({
     >
       {/* Below 940px the views get a row of their own: a hub that is reconnecting would cover the title. */}
       <div
-        className={`mx-auto flex flex-wrap items-center gap-x-2 gap-y-2 px-4 py-2 min-[940px]:min-h-14 min-[940px]:flex-nowrap ${maxWidthClass}`}
+        className={`mx-auto flex flex-wrap items-center gap-x-1.5 gap-y-2 px-3 py-2 sm:gap-x-2 sm:px-4 min-[940px]:min-h-14 min-[940px]:flex-nowrap ${maxWidthClass}`}
       >
-        {/* From 640px the title line is cut short before it pushes the buttons onto another row. */}
-        <div className="order-1 mr-auto min-w-0 sm:grow sm:basis-40">
-          <div className="flex w-fit max-w-full items-baseline gap-2">
+        {/* The title line is cut short before it pushes the buttons onto another row. */}
+        <div className="order-1 mr-auto min-w-0 grow basis-32 sm:basis-40">
+          <div className="flex w-fit max-w-full items-baseline gap-1 sm:gap-2">
             <h1 className="m-0 shrink-0 text-base font-semibold tracking-tight">agent-auth</h1>
             <span id="sub" className="truncate text-xs text-muted-foreground">
               {version ? <span className="hidden sm:inline">v{version} · sign-in status for </span> : null}
