@@ -2655,7 +2655,7 @@ fn fake_owner(path: &Path) {
     write_executable(path, br#"#!/usr/bin/env python3
 import os,sys,json,base64,time
 assert os.environ["NO_BROWSER"]=="1"
-assert os.environ["CODEX_HOME"]==os.path.join(os.getcwd(),".codex")
+assert os.path.realpath(os.environ["CODEX_HOME"])==os.path.join(os.getcwd(),".codex")
 for line in sys.stdin:
     msg=json.loads(line)
     method=msg["method"]

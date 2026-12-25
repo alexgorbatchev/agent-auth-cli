@@ -869,7 +869,19 @@ fn import_claude(
 mod tests {
     use super::*;
     use crate::sandbox::Sandbox;
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
+
+    fn fake_aws(dir: &Path) -> PathBuf {
+        let bin = dir.join("fake-aws");
+        fs::write(
+            &bin,
+            "#!/bin/sh\n[ \"$*\" = 'sts get-caller-identity --output json' ] || exit 1\necho '{}'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
 
     fn test_ctx(dir: &Path, bin: &Path) -> ProviderContext {
         ProviderContext {
@@ -900,7 +912,7 @@ mod tests {
     async fn portable_file_providers_roundtrip_without_clobbering_host_state() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
-        let bin = PathBuf::from("/bin/true");
+        let bin = src.path().join("unused");
         let src_ctx = test_ctx(src.path(), &bin);
         let dst_ctx = test_ctx(dst.path(), &bin);
 
@@ -981,7 +993,7 @@ mod tests {
     async fn lease_providers_strip_refresh_tokens_and_respect_local_override() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
-        let bin = PathBuf::from("/bin/true");
+        let bin = fake_aws(src.path());
         let src_ctx = test_ctx(src.path(), &bin);
         let dst_ctx = test_ctx(dst.path(), &bin);
 
@@ -1104,7 +1116,7 @@ mod tests {
 
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
-        let bin = PathBuf::from("/bin/true");
+        let bin = fake_aws(src.path());
         let src_ctx = test_ctx(src.path(), &bin);
         let dst_ctx = test_ctx(dst.path(), &bin);
         let now = OffsetDateTime::now_utc().unix_timestamp();
@@ -1203,7 +1215,6 @@ mod tests {
 
     #[tokio::test]
     async fn cli_backed_providers_export_and_import() {
-        use std::os::unix::fs::PermissionsExt;
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
 
