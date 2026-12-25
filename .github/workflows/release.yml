@@ -54,7 +54,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build dashboard UI
         run: cd web && bun install --frozen-lockfile && bun run build
-      - name: Build release archive
+      - name: Build and test release archive
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -69,6 +69,16 @@ jobs:
           cp src/dashboard/ui/fonts/LICENSE.txt "$stage/LICENSE-MapleMono.txt"
           archive="agent-auth_${version}_${{ matrix.asset_os }}_${{ matrix.asset_arch }}.tar.gz"
           tar -C "$stage" -czf "$archive" agent-auth LICENSE LICENSE-MapleMono.txt managed-dashboard
+          # Exercise the packaged executable with only offline tools on PATH.
+          probe=$(mktemp -d)
+          trap 'rm -rf "$probe"' EXIT
+          tar -xzf "$archive" -C "$probe"
+          test "$("$probe/agent-auth" --version)" = "$version"
+          cp scripts/screenshots/fake-gh "$probe/gh"
+          ln -s gh "$probe/issue-tracker"
+          touch "$probe/.github"
+          env -i AGENT=1 HOME="$probe" PATH="$probe" "$probe/agent-auth" provider status issue-tracker >"$probe/report"
+          grep -Fx 'status:authenticated' "$probe/report"
           shasum -a 256 "$archive" > "${archive}.sha256" 2>/dev/null || sha256sum "$archive" > "${archive}.sha256"
       - uses: actions/upload-artifact@v4
         with:
