@@ -14,6 +14,7 @@ type Story = StoryObj<typeof meta>;
 const Default: Story = {
   args: {
     machines: fixture_hubMachines,
+    providerIds: ["codex"],
     hasCodexFleet: true,
     selectedKey: "workstation--codex",
     selectedMachine: "workstation",

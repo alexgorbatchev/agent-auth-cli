@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io and AWS. Includes SSH agent identity management, CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Issue Tracker CLI, Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io and AWS. Includes SSH agent identity management, CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-24 06:36
+  last_modified: 2026-12-25 07:35
   status: current
 ---
 
@@ -44,7 +44,9 @@ Provider rules:
   then wait. Never request tokens or accept terms for the user. Get explicit approval before sign-out:
   it removes the profile and all its local tokens.
 - `gh`: relay the URL and device code, then wait. Respect the machine's GitHub host and token
-  environment; never request a user token.
+  environment. Never request a user token.
+- `issue-tracker`: check the [selected GitHub account](references/providers.md#issue-tracker) and
+  `project` scope separately from `gh`. Relay the device link and code, then wait.
 - `remarkable`: get explicit consent before replacing credentials. Use a fresh code per machine,
   submit it through stdin, and never copy device tokens.
 

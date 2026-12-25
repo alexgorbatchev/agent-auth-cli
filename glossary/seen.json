@@ -34,7 +34,7 @@
     "web/src/components/DashboardApp.tsx#<div className=\"machine-note ": "d7929c947ad8"
   },
   "E04": {
-    "web/src/components/DashboardApp.tsx#<p className=\"machine-note ": "90ac6c05918a"
+    "web/src/components/DashboardApp.tsx#<p className=\"machine-note rounded-lg": "90ac6c05918a"
   },
   "E05": {
     "web/src/components/HubMatrix.tsx#No machines enrolled yet.": "5aa283c0f275"
@@ -42,14 +42,18 @@
   "E06": {
     "web/src/components/DashboardApp.tsx#load the dashboard: ": "56d3cefe9901"
   },
+  "E07": {
+    "web/src/components/DashboardApp.tsx#const noMatches =": "9bc023c433d3",
+    "web/src/components/DashboardApp.tsx#const hasNoMatches =": "2f9371b0847d"
+  },
   "F01": {
-    "web/src/components/HubMatrix.tsx#<div className=\"matrix-card": "8b89e1af5e4d"
+    "web/src/components/HubMatrix.tsx#<div className=\"matrix-card": "e85748f93b51"
   },
   "F02": {
-    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "1ea97f64b37e"
+    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "5565a1e7144c"
   },
   "F03": {
-    "web/src/components/HubMatrix.tsx#<thead>": "2d979ff4efc6",
+    "web/src/components/HubMatrix.tsx#<thead>": "bd6106bcd797",
     "web/src/components/ProviderMark.tsx": "2b59a3fa28b3"
   },
   "F04": {
@@ -145,7 +149,7 @@
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
-    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "0adc5462b337"
+    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "440e68bf57cc"
   },
   "P02": {
     "web/src/components/ProviderCard.tsx#<div className=\"flex shrink-0 flex-col items-end": "ec15518ef295"
@@ -162,6 +166,12 @@
   },
   "P06": {
     "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "8e6cb180d5c7"
+  },
+  "P07": {
+    "web/src/components/ProviderFilter.tsx": "758e56961cfa",
+    "web/src/lib/filterProviders.ts": "b19d600bf61a",
+    "web/src/components/DashboardApp.tsx#<ProviderFilter": "88d664905fc0",
+    "web/src/lib/providerIcons.ts#\"issue-tracker\":": "c588797618ef"
   },
   "S01": {
     "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "52f00457576c"

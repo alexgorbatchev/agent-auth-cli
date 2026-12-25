@@ -10,6 +10,7 @@
 set -euo pipefail
 unset SSH_AUTH_SOCK SSH_CONNECTION SSH_CLIENT AGENT_AUTH_SSH_SOCKET
 export GH_HOST=github.com
+unset GH_TOKEN GITHUB_TOKEN ISSUE_TRACKER_ACCOUNT ISSUE_TRACKER_AGENT_ACCOUNT
 unset TWG_PROFILE TWG_TOKEN TWG_OAUTH_ACCESS_TOKEN TWG_AGENT_DEFAULTS
 unset GOOGLE_WORKSPACE_CLI_TOKEN GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE CLOUDSDK_AUTH_ACCESS_TOKEN CLOUDSDK_AUTH_ACCESS_TOKEN_FILE CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE
 unset DOCKER_CONFIG DOCKER_AUTH_CONFIG NPM_TOKEN NODE_AUTH_TOKEN VERCEL_TOKEN AMP_API_KEY FLY_API_TOKEN FLY_ACCESS_TOKEN
@@ -131,7 +132,7 @@ start_machine() {
   HOME="$dir/home" AGENT_AUTH_SSH_SOCKET="$socket" AGENT= "$bin" --runtime-dir "$dir/rt" dashboard serve --config "$dir/config.toml" --listen "127.0.0.1:$port" --home "$dir/home" \
     --provider-bin "codex=$here/fake-codex" --provider-bin "claude=$here/fake-claude" \
     --provider-bin "remarkable=$here/fake-remarkable" \
-    --provider-bin "gh=$here/fake-gh" \
+    --provider-bin "gh=$here/fake-gh" --provider-bin "issue-tracker=$here/fake-gh" \
     --provider-bin "twg=$here/fake-twg" \
     --provider-bin "agy=$here/fake-agy" "$@" >"$dir/serve.log" 2>&1 &
   last_pid=$!
@@ -224,17 +225,36 @@ stop_servers
 all_tools() {
   signed_in_mix "$1"
   touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws}
-  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws"]' >"$1/../config.toml"
+  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","issue-tracker","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws"]' >"$1/../config.toml"
 }
 start_machine workstation all_tools
-all_cards='document.querySelectorAll(".card").length === 14 && !document.querySelector(".badge.busy")'
+all_cards='document.querySelectorAll(".card").length === 15 && !document.querySelector(".badge.busy")'
 open_page "$dashboard_url" dark 960 720 "$all_cards"
 check_provider_icons
 shot providers-dark
+ab press /
+ab wait --fn 'document.activeElement.id === "provider-filter"'
+ab fill '#provider-filter' 'istrk'
+ab wait --fn 'document.querySelectorAll(".card").length === 1 && document.querySelector("#card-issue-tracker")?.textContent.includes("dana")'
+ab click '#card-issue-tracker .slot-signin button'
+ab wait --fn 'document.querySelector("#card-issue-tracker .code")?.textContent === "ABCD-1234"'
+ab eval 'window.scrollTo(0,0)'
+ab wait 300
+shot provider-filter-dark
+ab fill '#provider-filter' 'no-match'
+ab wait --fn 'document.querySelector(".machine-note")?.textContent.includes("No providers match") && !document.querySelector(".card") && !document.querySelector("#check-all").disabled'
+ab press Escape
+ab wait --fn 'document.querySelectorAll(".card").length === 15 && !!document.querySelector("#card-issue-tracker .code")'
+ab eval '[...document.querySelectorAll("#card-issue-tracker button")].find(b=>b.textContent.trim()==="Cancel").click()'
+ab wait --fn '!document.querySelector("#card-issue-tracker .code")'
 open_page "$dashboard_url" light 390 844 "$all_cards"
 check_provider_icons
 ab eval 'if (document.documentElement.scrollWidth > innerWidth) throw new Error("horizontal overflow");'
 shot_viewport providers-phone
+ab fill '#provider-filter' 'Goo'
+ab wait --fn 'document.querySelectorAll(".card").length === 2 && !!document.querySelector("#card-gcloud") && !!document.querySelector("#card-gws")'
+ab click 'button[aria-label="Clear provider filter"]'
+ab wait --fn 'document.activeElement.id === "provider-filter" && document.querySelectorAll(".card").length === 15'
 stop_servers
 
 fly_and_vercel() {
@@ -255,6 +275,7 @@ stop_servers
 no_providers() { printf '%s\n' '[dashboard]' 'providers = []' >"$1/../config.toml"; }
 start_machine workstation no_providers
 open_page "$dashboard_url" dark 960 720 '!!document.querySelector(".machine-note") && document.querySelector("#check-all").disabled'
+ab eval 'if (document.querySelector("#provider-filter")) throw new Error("empty dashboard shows filter")'
 shot dashboard-empty
 stop_servers
 
@@ -274,6 +295,9 @@ ab wait --fn 'document.querySelector("#card-twg .code")?.textContent === "AB12-C
 ab eval "window.scrollTo(0, 0)"
 ab wait 300
 shot sign-in-dark
+ab click '#card-remarkable input[type=password]'
+ab press /
+ab eval 'if (document.activeElement.type !== "password" || document.querySelector("#provider-filter").value) throw new Error("filter stole sign-in input")'
 # A browser that refuses the clipboard must leave the sign-in link readable for a manual copy.
 ab eval 'navigator.clipboard.writeText = () => Promise.reject(new Error("refused")); [...document.querySelectorAll("#card-codex button")].find(b=>b.textContent.trim()==="Copy link").click()'
 ab wait --fn '!!document.querySelector("#card-codex [data-copy-status=failed]") && [...document.querySelectorAll("#card-codex code")].some(c=>c.textContent === document.querySelector("#card-codex a[target=_blank]").getAttribute("href"))'
@@ -283,7 +307,11 @@ stop_servers
 ssh-keygen -q -t ed25519 -N fixture -C demo -f "$work/shared"
 shared_fp="$(ssh-keygen -lf "$work/shared.pub" | cut -d' ' -f2)"
 start_hub workstation build-server laptop dev-sandbox home-server mac-mini preview-runner qa-runner work-laptop gpu-worker
-start_machine workstation all_signed_in --display-name "Desktop" --hub "$connect_url" --hub-token-file "$work/workstation.token"
+fleet_workstation() {
+  all_signed_in "$1"
+  printf '%s\n' '[dashboard]' 'providers = ["codex", "claude", "agy", "remarkable", "gh", "issue-tracker", "twg"]' >"$1/../config.toml"
+}
+start_machine workstation fleet_workstation --display-name "Desktop" --hub "$connect_url" --hub-token-file "$work/workstation.token"
 start_machine build-server codex_only --display-name "Build runner" --hub "$connect_url" --hub-token-file "$work/build-server.token"
 start_machine laptop signed_in_mix --display-name "Travel laptop" --hub "$connect_url" --hub-token-file "$work/laptop.token"
 laptop_pid="$last_pid"
@@ -291,12 +319,20 @@ for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac m
   name="${entry%%:*}"
   start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
 done
-hub_cards='document.querySelectorAll("#fleet-matrix .cell-btn").length === 60 && !document.querySelector("#fleet-matrix .cell-btn.busy")'
+hub_cards='document.querySelectorAll("#fleet-matrix .cell-btn").length === 61 && !document.querySelector("#fleet-matrix .cell-btn.busy")'
 open_page "$hub_url" dark 1280 820 "$hub_cards"
 stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn 'document.querySelector("#machine-laptop")?.textContent.includes("Offline")'
 ab wait 300
 shot hub-dark
+ab click '#cell-build-server--gh'
+ab fill '#provider-filter' 'IsTrk'
+ab wait --fn 'document.querySelectorAll(".th-id").length === 1 && !!document.querySelector("#col-issue-tracker") && !!document.querySelector("#card-workstation--issue-tracker")'
+ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr").length !== 10 || !document.querySelector("#machine-workstation").textContent.includes("7/7")) throw new Error("filter changed host totals")'
+ab fill '#provider-filter' 'no-match'
+ab wait --fn '!!document.querySelector(".machine-note") && !document.querySelector("#inspector-pane")'
+ab press Escape
+ab wait --fn '!!document.querySelector("#card-build-server--gh") && document.querySelectorAll(".th-id").length === 7'
 ab click '#ssh'
 ab wait --fn 'document.querySelectorAll("#ssh-page .ssh-host strong").length === 4'
 shot_viewport ssh-dark

@@ -975,6 +975,10 @@ async fn auth_none_allows_every_request_on_loopback() {
 
 fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .env_remove("ISSUE_TRACKER_ACCOUNT")
+        .env_remove("ISSUE_TRACKER_AGENT_ACCOUNT")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
         .env_remove("VERCEL_TOKEN")
         .env_remove("DOCKER_CONFIG")
         .env_remove("AMP_API_KEY")
@@ -1023,7 +1027,15 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
         ])
         .args(
             [
-                "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws",
+                "issue-tracker",
+                "gws",
+                "gcloud",
+                "docker",
+                "npm",
+                "vercel",
+                "amp",
+                "fly",
+                "aws",
             ]
             .into_iter()
             .flat_map(|name| {
@@ -1090,6 +1102,7 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
             "agy",
             "remarkable",
             "gh",
+            "issue-tracker",
             "twg",
             "gws",
             "gcloud",
@@ -1113,7 +1126,7 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
     assert!(read_ids(&hosted).await.is_empty());
     assert_eq!(fx.status_calls(), before);
     fs::write(&default, "[dashboard]\nproviders = ['*']").unwrap();
-    assert_eq!(read_ids(&hosted).await.len(), 14);
+    assert_eq!(read_ids(&hosted).await.len(), 15);
     fs::write(
         &default,
         "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",
@@ -2487,6 +2500,7 @@ async fn dashboard_ui_hides_uninstalled_providers_and_handles_empty_states() {
         .await
         .unwrap();
     assert_eq!(hub_js.status(), StatusCode::OK);
+    assert!(hub_js.text().await.unwrap().contains("Filter providers"));
     let hub_css = hub
         .server
         .http
@@ -2495,6 +2509,7 @@ async fn dashboard_ui_hides_uninstalled_providers_and_handles_empty_states() {
         .await
         .unwrap();
     assert_eq!(hub_css.status(), StatusCode::OK);
+    assert!(!hub_css.bytes().await.unwrap().is_empty());
     hub.server.stop().await;
 
     let fx = Fixture::new();
@@ -3011,10 +3026,22 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
     let fx = Fixture::new();
     let hub = start_hub(vec![enrolled("box", MACHINE_TOKEN)], AuthMode::None, None).await;
     let tools = [
-        "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws",
+        "issue-tracker",
+        "gws",
+        "gcloud",
+        "docker",
+        "npm",
+        "vercel",
+        "amp",
+        "fly",
+        "aws",
     ];
     for name in tools {
-        write_executable(&fx.root.join(name), include_bytes!("fixtures/tools"));
+        let script: &[u8] = match name {
+            "issue-tracker" => include_bytes!("fixtures/issue-tracker-gh"),
+            _ => include_bytes!("fixtures/tools"),
+        };
+        write_executable(&fx.root.join(name), script);
     }
     let token = fx.root.join("connect-token");
     fs::write(&token, MACHINE_TOKEN).unwrap();
@@ -3067,6 +3094,21 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
         provider(m, "vercel")["check"]["report"]["account"]["login"] == "dana"
     })
     .await;
+
+    let (status, snap) = hub
+        .server
+        .post("/api/machines/box/providers/issue-tracker/login", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{snap}");
+    assert_eq!(snap["user_code"], "A1B2-C3D4");
+    fs::write(fx.home.join("status"), r#"{"hosts":{"github.com":[{"active":true,"login":"dana","state":"success","scopes":"project","token":"SECRET"}]}}"#).unwrap();
+    fs::write(fx.home.join("done"), "").unwrap();
+    let approved = wait_machine(&hub.server, "box", |m| {
+        provider(m, "issue-tracker")["check"]["report"]["account"]["login"] == "dana"
+    })
+    .await;
+    assert_eq!(provider(&approved, "issue-tracker")["sync_mode"], "none");
+    assert!(!approved.to_string().contains("SECRET"));
     drop(machine);
     hub.server.stop().await;
     fx.reap_sessions().await;
@@ -3080,6 +3122,7 @@ fn every_registered_provider_has_an_embedded_svg_icon() {
         let id = adapter.id();
         let entry = logos
             .split_once(&format!("{id}:"))
+            .or_else(|| logos.split_once(&format!(r#""{id}":"#)))
             .map(|(_, rest)| rest.trim_start());
         assert!(
             entry.is_some_and(|rest| rest.starts_with("'<svg ") || rest.starts_with("\"<svg ")),

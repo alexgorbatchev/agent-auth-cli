@@ -1,4 +1,4 @@
-`agent-auth` lets agents and developers start a CLI sign-in, hand the approval link to a user and finish later. It returns consistent results across 14 providers and keeps the local browser closed.
+`agent-auth` lets agents and developers start a CLI sign-in, hand the approval link to a user and finish later. It returns consistent results across 15 providers and keeps the local browser closed.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Hosted dashboards require a [per-machine provider list](#web-dashboard).
 
@@ -7,8 +7,8 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - **[SSH keys](#ssh-keys)** groups matching identities across machines. Enter a passphrase once to unlock the selected agents and retry individual failures.
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
-- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 14 providers.
-- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `twg`, `docker`, `vercel` and `amp`), while also supporting interactive OAuth code or callback-URL submission.
+- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 15 providers.
+- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `issue-tracker`, `twg`, `docker`, `vercel` and `amp`), while also supporting interactive OAuth code or callback-URL submission.
 - **Live status, usage, and cleanup:** Reports provider login status and normalized rate-limit quotas where supported, auto-expires abandoned sessions after their TTL, and terminates child process groups cleanly on completion or cancellation.
 
 # How It Works
@@ -53,6 +53,7 @@ agent-auth --version
 - [Google Workspace, Google Cloud, Docker Hub, npm, Vercel, Amp and Fly.io](#cloud-and-developer-tools) use their respective CLI binaries on `PATH`.
 - [Atlassian Teamwork Graph CLI](#atlassian-teamwork-graph-cli) (`twg` on `PATH`) for device login, account verification and profile removal.
 - [GitHub CLI](https://cli.github.com/) (`gh` on `PATH`) with support for `auth status --active --json hosts --no-refresh` and device login.
+- [Issue Tracker CLI](#issue-tracker-cli) needs both `issue-tracker` and `gh` on `PATH`.
 - reMarkable CLI (`remarkable` on `PATH`) — required for cloud status and device pairing.
 - [Codex CLI](https://developers.openai.com/codex/cli) (`codex` on `PATH`) — required for `codex` provider status, logout, device-code login, and OAuth login.
 - [Claude Code](https://code.claude.com/docs/en/quickstart) (`claude` on `PATH`) — required for `claude` provider status, logout, and OAuth login.
@@ -108,6 +109,14 @@ Run `agent-auth provider status gh` for the active account. The result includes 
 
 Run `agent-auth provider login gh` to start device authorization. Give the user the verification URL and one-time code, then call `agent-auth session wait <id>`. Enter the code on GitHub only. The worker runs `gh auth login --web --skip-ssh-key` without a terminal or Git protocol override and verifies the active account on the challenge host. A controlling environment token must be unset on the target machine before interactive login. The broker never requests a token, switches unrelated accounts or offers usage and logout for this provider.
 
+## Issue Tracker CLI
+
+Run `agent-auth provider status issue-tracker` to check the GitHub.com account Issue Tracker uses. A regular GitHub sign-in can lack the `project` scope needed to update boards. The check requires that exact scope. It does not read issues or test access to any particular board.
+
+Run `agent-auth provider login issue-tracker` to grant access. Enter the device code on GitHub, then run `agent-auth session wait <id>` with the returned session ID. This refreshes the active GitHub CLI login or creates one on first use. The worker verifies the account and scope after approval.
+
+Issue Tracker can select a stored login with `account` in its configuration or `ISSUE_TRACKER_ACCOUNT`. In agent mode, `agent_account` or `ISSUE_TRACKER_AGENT_ACCOUNT` takes priority. Environment settings override their corresponding file settings. If a different login is active, select the intended account with `gh auth switch --hostname github.com --user <login>` before refreshing. Without a named account, an environment token can control GitHub CLI. Update or unset it on the target machine before signing in.
+
 ## reMarkable
 
 Run `agent-auth provider status remarkable` on the target machine. Missing or rejected credentials give `unauthenticated`. Cloud failures are errors.
@@ -150,11 +159,13 @@ Save a selection in `~/.config/agent-auth/config.toml` (or `$XDG_CONFIG_HOME/age
 providers = ["codex", "claude", "gh"]
 ```
 
-Choose names from `agent-auth provider list`. Use `["*"]` to enable all registered providers (uninstalled CLIs stay hidden until installed). The alias `antigravity` selects `agy`. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to an explicit selection. Local commands ignore this file.
+Choose names from `agent-auth provider list`. Use `["*"]` to enable all registered providers (uninstalled CLIs stay hidden until installed). The aliases `antigravity` and `issue-tracker-cli` select `agy` and `issue-tracker` respectively. For a service with its own configuration, use `agent-auth dashboard serve --config /path/to/config.toml`. Restart to apply edits. Unknown names, malformed configuration and missing explicit files stop startup. Installing a CLI or passing `--provider-bin` never adds it to an explicit selection. Local commands ignore this file.
 
 Each installed, enabled provider has a row with status and actions. Select a signed-in provider’s name to [expand account details](docs/screenshots/dashboard-details-dark.png). Sign-ins use the same workers as the local CLI. The dashboard and hub can see and control CLI-started sessions only for enabled providers.
 
-![Dashboard showing all 14 CLI providers](docs/screenshots/providers-dark.png)
+Press `/` or select **Filter providers** to narrow the list or the fleet columns. Type letters in order, such as [`istrk` for Issue Tracker](docs/screenshots/provider-filter-dark.png). Each word can match a name, command or alias, and the closest matches appear first. Press Escape or use the clear button to show everything again. Filtering leaves sign-ins, **Check all** and machine totals unchanged.
+
+![Dashboard showing all 15 CLI providers](docs/screenshots/providers-dark.png)
 
 See [all providers on a phone](docs/screenshots/providers-phone.png) and [Vercel and Fly.io sign-in](docs/screenshots/providers-sign-in.png).
 

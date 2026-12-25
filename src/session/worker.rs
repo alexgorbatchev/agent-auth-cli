@@ -5,12 +5,11 @@ use crate::{
         AuthMethod, SCHEMA_VERSION, SessionSnapshot, SessionState, StartupAck, WorkerRequest,
         WorkerResponse, now_rfc3339, rfc3339_after,
     },
-    providers::{LoginCommand, ProviderContext, ProviderRegistry},
+    providers::{LoginCommand, ProviderRegistry},
     sandbox::Sandbox,
     session::store::{self, SessionMeta},
 };
 use std::{
-    collections::BTreeMap,
     fs,
     io::Write as _,
     os::unix::fs::PermissionsExt,
@@ -193,19 +192,15 @@ pub async fn run_worker_inner(
     }
 
     let sandbox = Arc::new(Sandbox::new_in(&args.runtime_dir, &args.session_id)?);
-    let mut ctx = ProviderContext {
-        binary: process::require_binary(
-            provider.id(),
-            args.provider_bin.as_deref(),
-            provider.binary_name(),
-        )?,
-        home: args.home.clone(),
-        extra_env: BTreeMap::new(),
-        claude_console: args.claude_console,
-        claude_sso: args.claude_sso,
-        claude_email: args.claude_email.clone(),
+    let mut ctx = registry.build_context(
+        provider.as_ref(),
+        args.provider_bin.as_deref(),
+        args.home.clone(),
         sandbox,
-    };
+    )?;
+    ctx.claude_console = args.claude_console;
+    ctx.claude_sso = args.claude_sso;
+    ctx.claude_email = args.claude_email.clone();
     if let Ok(log) = std::env::var("AGENT_AUTH_NOOP_OPENER_LOG") {
         ctx.extra_env
             .insert("AGENT_AUTH_NOOP_OPENER_LOG".into(), log);

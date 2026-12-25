@@ -1,6 +1,6 @@
 ---
 created_on: 2026-12-20 18:50
-last_modified: 2026-12-21 09:01
+last_modified: 2026-12-25 07:35
 status: current
 ---
 
@@ -98,6 +98,10 @@ Unknown JSON-RPC methods (`-32601`), malformed JSON (`-32700`), invalid request 
 | `provider_usage` | read-only | — | `provider`, `timeout_secs` (15), `home`, `provider_bin` | Fetches normalized quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`, `plan`, `extra_usage`) for one or all installed providers. |
 | `provider_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`), `ttl_secs` (900), `start_timeout_secs` (20), `home`, `provider_bin`, `console`, `sso`, `email` | Starts a detached non-blocking sign-in worker without opening a browser; returns `SessionSnapshot` (`session_id`, `auth_url`, optional `user_code`, `expected_input`, `expires_at`). |
 | `provider_logout` | destructive | `provider` | `timeout_secs` (15), `home`, `provider_bin` | Signs out using the provider's native logout command. |
+
+For `issue-tracker` (alias `issue-tracker-cli`), discovery requires both Issue Tracker and GitHub CLI. A `provider_bin` override selects the `gh` executable. `provider_status` checks the selected GitHub.com login for the `project` scope without reading issues. A stored login missing that scope reports `unauthenticated` with reason `access_denied`. An environment token missing that scope reports `credential_conflict`.
+
+`provider_login` requests the scope through GitHub device approval. It can update the active stored credential and refuses to switch a different active login or replace a controlling environment token. Relay the URL and code and call `session_wait` to verify the grant. The [account selection rules](../README.md#issue-tracker-cli) apply on the target machine. Usage, logout and fleet sync are unsupported for this provider.
 
 ### Local Sessions and Dashboard
 

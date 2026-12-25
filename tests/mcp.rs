@@ -7,6 +7,7 @@ use agent_auth_cli::{
         machines::{self, MachineEntry},
     },
     mcp::{McpConfig, handle_line, serve_io},
+    providers::ProviderRegistry,
 };
 use cli_command_kit::Mode;
 use common::write_executable;
@@ -302,8 +303,21 @@ async fn mcp_local_provider_and_session_lifecycle() {
     let codex_bin = write_fake_codex(tmp.path());
     let claude_bin = write_fake_claude(tmp.path());
     let mut cfg = test_config(tmp.path());
+    // The unnamed status and usage calls below must never run installed tools.
+    for provider in ProviderRegistry::new().all() {
+        cfg.provider_bins
+            .insert(provider.id().into(), tmp.path().join("missing"));
+    }
     cfg.provider_bins.insert("codex".into(), codex_bin);
     cfg.provider_bins.insert("claude".into(), claude_bin);
+    // Always exercise the named-account path, even with inherited account overrides.
+    let tracker = tmp.path().join("home/.config/issue-tracker");
+    fs::create_dir_all(&tracker).unwrap();
+    fs::write(tracker.join("config.toml"), "account = 'offline'").unwrap();
+    fs::write(tmp.path().join("home/named"), "").unwrap();
+    let helper = tmp.path().join("fake-gh");
+    write_exec(&helper, include_str!("fixtures/issue-tracker-gh"));
+    cfg.provider_bins.insert("issue-tracker".into(), helper);
 
     // 1. provider_list
     let list = call_tool(&cfg, "provider_list", json!({})).await;
@@ -421,13 +435,34 @@ async fn mcp_local_provider_and_session_lifecycle() {
     assert_eq!(bad_doc["isError"], json!(true));
 
     // 8b. All-providers status and usage scans (omitting `provider`)
+    let tracker = call_tool(
+        &cfg,
+        "provider_status",
+        json!({"provider": "issue-tracker-cli"}),
+    )
+    .await;
+    assert_eq!(
+        tracker["structuredContent"]["provider"], "issue-tracker",
+        "{tracker}"
+    );
+    assert_eq!(tracker["structuredContent"]["status"], "unauthenticated");
     let all_status = call_tool(&cfg, "provider_status", json!({})).await;
     assert_ne!(all_status["isError"], json!(true));
-    assert!(all_status["structuredContent"]["providers"].is_array());
+    let reports = all_status["structuredContent"]["providers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(reports.len(), 3);
+    assert!(reports.contains(&tracker["structuredContent"]));
 
     let all_usage = call_tool(&cfg, "provider_usage", json!({})).await;
     assert_ne!(all_usage["isError"], json!(true));
-    assert!(all_usage["structuredContent"]["providers"].is_array());
+    assert_eq!(
+        all_usage["structuredContent"]["providers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
 
     // 9. Error cases: unsupported usage/logout, provider_bin without provider, validation errors
     let bad_usage = call_tool(&cfg, "provider_usage", json!({"provider": "gh"})).await;

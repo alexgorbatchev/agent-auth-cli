@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-21 09:01
+last_modified: 2026-12-25 07:35
 status: current
 ---
 
@@ -10,7 +10,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 - `agent-auth`: root command; prints help when no subcommand is given.
 - `agent-auth provider`: provider command group.
-- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`), their default and supported methods, usage and logout support, and whether each binary is on `PATH`.
+- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`, `issue-tracker`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`), their default and supported methods, usage and logout support, and whether their required binaries are on `PATH`.
 - `agent-auth provider status [name]`: inspect authentication status for one provider or all installed providers when `[name]` is omitted.
 - `agent-auth provider usage [name]`: fetch normalized usage and rate-limit quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`) for one provider or all installed providers when `[name]` is omitted.
 - `agent-auth provider login <name>`: launch a detached per-session worker, wait for the provider auth URL (and optional user code), print the session snapshot, and exit immediately.
@@ -79,7 +79,7 @@ Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` befor
 
 | Flag | Type | Default | Commands | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `--provider-bin <path>` | path | unset; resolved from `PATH` | `provider status`, `provider usage`, `provider login`, `provider logout` | Explicit provider executable path (requires naming `[name]` for `provider status` and `provider usage`) |
+| `--provider-bin <path>` | path | unset; resolved from `PATH` | `provider status`, `provider usage`, `provider login`, `provider logout` | Explicit provider executable path (requires naming `[name]` for `provider status` and `provider usage`). For `issue-tracker`, supply the path to `gh`. |
 | `--home <dir>` | path | unset; inherits native home | `provider status`, `provider usage`, `provider login`, `provider logout` | Override provider home directory (`HOME`, XDG vars, and `CODEX_HOME`) |
 | `--timeout <sec>` | uint64 | 15 | `provider status`, `provider usage`, `provider logout` | Timeout in seconds for status, usage, or logout |
 | `--method <name>` | string | auto | `provider login` | Auth method (`auto`, `device`, `oauth` or `pairing`); `auto` selects `device` when supported |
@@ -108,7 +108,7 @@ Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` befor
 | `--auth <mode>` | string | `token` | `dashboard serve` | `token` requires the access token; `none` allows every request and is refused unless `--listen` is loopback |
 | `--token-file <path>` | path | unset; fresh token per start | `dashboard serve` | Read the token from this file, creating it (`0600`) with a fresh random token when missing, so the token survives restarts |
 | `--home <dir>` | path | unset; inherits native home | `dashboard serve` | Provider home directory for every status check, sign-in, and sign-out the dashboard runs |
-| `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `dashboard serve` | Provider executable override for one provider (`codex`, `claude`, `agy`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, or alias `antigravity`); repeat for each provider |
+| `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `dashboard serve` | Provider executable override for one provider (`codex`, `claude`, `agy`, `remarkable`, `gh`, `issue-tracker`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, or aliases `antigravity` and `issue-tracker-cli`). Repeat for each provider. Use `issue-tracker=/path/to/gh` for Issue Tracker. |
 | `--hub <url>` | value (https URL; http on loopback) | unset | `dashboard serve` | Hub connector address to connect to; requires `--hub-token-file` |
 | `--display-name <name>` | string, 1–80 characters, trimmed, no control characters | enrolled name | `dashboard serve` | Human-readable hub label; requires `--hub`; does not change routing or credentials |
 | `--hub-token-file <path>` | path | unset | `dashboard serve` | This machine's hub token from `dashboard enroll`; requires `--hub` |
@@ -138,7 +138,7 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `POST /api/access` `{"token":"..."}`: exchanges the token for an `HttpOnly`, `SameSite=Strict` cookie (`204`); wrong token `401 dashboard_unauthorized`. With `--auth none` always `204`.
 - Every other `/api/*` request without a valid cookie: `401 dashboard_unauthorized`.
 - Every `POST` needs `Content-Type: application/json` and, when an `Origin` header is present, an origin equal to `http://<listen>` or the `--public-url` origin; otherwise `403 dashboard_forbidden_origin`.
-- `GET /api/dashboard`: `{"schema_version":1,"dashboard":{"version","auth","started_at"},"providers":[ProviderCard...]}` for enabled providers in registry order (`codex`, `claude`, `agy`, `remarkable`, `gh`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`).
+- `GET /api/dashboard`: `{"schema_version":1,"dashboard":{"version","auth","started_at"},"providers":[ProviderCard...]}` for enabled providers in registry order (`codex`, `claude`, `agy`, `remarkable`, `gh`, `issue-tracker`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`).
 - `ProviderCard`: `{"schema_version":1,"descriptor":ProviderDescriptor,"check":{"state":"idle"|"checking","checked_at":RFC3339|null,"report":ProviderStatusReport|null},"session":SessionSnapshot|null,"logout":{"state":"idle"|"running","error":ErrorDetail|null}}`. `session` is the newest non-terminal sign-in for the provider from any client, else the last terminal one until dismissed.
 - `POST /api/providers/{id}/check` `{}`: `202 ProviderCard`; coalesces onto an in-flight check. When `descriptor.available` is `false`, no probe runs and any stale check state is cleared.
 - `POST /api/check` `{}`: `202 {"schema_version":1,"providers":[ProviderCard...]}`; checks every enabled, available provider concurrently and skips uninstalled binaries.
@@ -148,7 +148,7 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `POST /api/sessions/{id}/dismiss` `{}`: `204`; clears a terminal snapshot from its card (`409 session_active` while the session is still active, `404 session_not_found` otherwise).
 - `POST /api/providers/{id}/logout` `{}`: `202 ProviderCard`; `409 unsupported_operation` when `supports_logout` is `false`.
 - `GET /api/events`: Server-Sent Events; each change opens with a `: connected` comment, then emits `event: provider` with `data: ProviderCard` (check start/finish, session transitions from any client, logout start/finish) and a `: keepalive` comment every 15 seconds. Clients refetch `GET /api/dashboard` on (re)connect.
-- Provider ids accept aliases (`antigravity` → `agy`); responses use the canonical id. Automatic checks run only once at start, after a sign-in reaches `authenticated`, and after a logout finishes.
+- Provider ids accept aliases (`antigravity` → `agy`, `issue-tracker-cli` → `issue-tracker`); responses use the canonical id. Automatic checks run only once at start, after a sign-in reaches `authenticated`, and after a logout finishes.
 
 ## Hub API
 
@@ -206,6 +206,7 @@ MCP tools exposed by `agent-auth mcp serve`:
 - `XDG_CONFIG_HOME` selects the dashboard configuration directory when absolute. Otherwise the default is `~/.config`.
 - `REMARKABLE_CONFIG` selects the native credentials file on the machine running `remarkable`. It takes precedence over home-based discovery.
 - `TWG_SITE` selects a site hostname and `TWG_PROFILE` selects an existing Atlassian login. Set them on the target host. A site alone is insufficient for logout. `TWG_CONFIG_DIR` remains native. `TWG_TOKEN` and `TWG_OAUTH_ACCESS_TOKEN` block login and logout. The worker unsets `TWG_AGENT_DEFAULTS` and uses `TWG_PLAIN_TUI=1` for device login to decline the browser prompt.
+- `ISSUE_TRACKER_ACCOUNT` and `ISSUE_TRACKER_AGENT_ACCOUNT` override the corresponding [Issue Tracker account settings](providers.md#issue-tracker).
 - `GH_HOST` and `GH_CONFIG_DIR` select the GitHub host and native configuration. GitHub CLI honors `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`. Do not supply these through session input. The worker overrides `GH_BROWSER` with the no-op opener, disables terminal prompts and update checks, and removes `GH_DEBUG`.
 
 - `AGENT`: `1`, `true`, or `yes` (case-insensitive) enables compact `key:value` agent output and the agent help skill alert.

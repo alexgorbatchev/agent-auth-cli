@@ -34,7 +34,6 @@ import {
   cellSummaryFor,
   compareAlpha,
   DEFAULT_CARD_UI_STATE,
-  displayNameFor,
   extractAccessToken,
   hostLabelFor,
   isSessionActive,
@@ -50,12 +49,14 @@ import type {
   ISshKeyEntry,
   LoginMethod,
 } from "../types";
+import { filterProviders } from "../lib/filterProviders";
 import { AccessGate } from "./AccessGate";
 import { DashboardHeader } from "./DashboardHeader";
 import { FleetCodexDialog } from "./FleetCodexDialog";
 import { FleetSyncDialog } from "./FleetSyncDialog";
 import { HubMatrix } from "./HubMatrix";
 import { ProviderCard } from "./ProviderCard";
+import { ProviderFilter } from "./ProviderFilter";
 import { canShowHostSsh } from "../ssh/canShowHostSsh";
 import { SshPage } from "./SshPage";
 import { SshSummary } from "./SshSummary";
@@ -153,6 +154,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   const [sshFilterMachine, setSshFilterMachine] = useState<string | null>(initialRoute.sshFilterMachine);
   const scrollPositionsRef = useRef<Record<string, number>>({});
 
+  const [providerQuery, setProviderQuery] = useState("");
   const [machineCards, setMachineCards] = useState<IProviderCard[]>([]);
   const [isLocalSshEnabled, setIsLocalSshEnabled] = useState(false);
   const [machines, setMachines] = useState<IMachineView[]>([]);
@@ -336,6 +338,17 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     };
   }, [boot]);
 
+  const { ids: providerIds, total: providerCount } = filterProviders(
+    (isHub ? machines.flatMap((machine) => machine.providers) : machineCards).map((card) => card.descriptor),
+    providerQuery,
+    isHub,
+  );
+  const hasNoMatches = providerCount > 0 && providerIds.length === 0;
+  const isVisible = (card: IProviderCard): boolean =>
+    card.descriptor.available && providerIds.includes(card.descriptor.id);
+  const compareProviders = (left: IProviderCard, right: IProviderCard): number =>
+    providerIds.indexOf(left.descriptor.id) - providerIds.indexOf(right.descriptor.id);
+
   // Derive effective selection in hub mode without synchronous setState in effects.
   const sortedHubMachines = isHub
     ? [...machines].sort(
@@ -348,13 +361,8 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   let effectiveSelectedKey = selectedKey;
 
   if (isHub && sortedHubMachines.length > 0) {
-    if (
-      effectiveSelectedProvider &&
-      !sortedHubMachines.some((machine) =>
-        machine.providers.some((card) => card.descriptor.id === effectiveSelectedProvider && card.descriptor.available),
-      )
-    ) {
-      effectiveSelectedProvider = null;
+    if (effectiveSelectedProvider && !providerIds.includes(effectiveSelectedProvider)) {
+      effectiveSelectedProvider = providerQuery.trim() ? (providerIds[0] ?? null) : null;
     }
 
     if (!effectiveSelectedProvider) {
@@ -368,7 +376,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         const host = sortedHubMachines.find((machine) => machine.name === effectiveSelectedMachine);
         const prefix = `${effectiveSelectedMachine}--`;
         const pid = effectiveSelectedKey.startsWith(prefix) ? effectiveSelectedKey.slice(prefix.length) : "";
-        return Boolean(host?.providers.some((card) => card.descriptor.id === pid && card.descriptor.available));
+        return Boolean(host?.providers.some((card) => card.descriptor.id === pid && isVisible(card)));
       })();
 
       if (!hasValidMachine || (effectiveSelectedKey !== null && !hasValidKey)) {
@@ -378,7 +386,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
             continue;
           }
           for (const card of machine.providers) {
-            if (card.descriptor.available && cellSummaryFor(card, true).hasTrouble) {
+            if (isVisible(card) && cellSummaryFor(card, true).hasTrouble) {
               attentionCells.push({
                 machine: machine.name,
                 pid: card.descriptor.id,
@@ -389,7 +397,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         }
         attentionCells.sort(
           (left, right) =>
-            compareAlpha(left.pid, right.pid) ||
+            providerIds.indexOf(left.pid) - providerIds.indexOf(right.pid) ||
             compareAlpha(left.hostLabel, right.hostLabel) ||
             compareAlpha(left.machine, right.machine),
         );
@@ -399,13 +407,10 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
           effectiveSelectedKey = cardKeyFor(firstAttention.machine, firstAttention.pid);
         } else {
           const firstHost =
-            sortedHubMachines.find((machine) => machine.providers.some((card) => card.descriptor.available)) ??
-            sortedHubMachines[0];
+            sortedHubMachines.find((machine) => machine.providers.some(isVisible)) ?? sortedHubMachines[0];
           if (firstHost) {
             effectiveSelectedMachine = firstHost.name;
-            const firstProvider = [...firstHost.providers]
-              .filter((card) => card.descriptor.available)
-              .sort((left, right) => compareAlpha(left.descriptor.id, right.descriptor.id))[0];
+            const firstProvider = firstHost.providers.filter(isVisible).sort(compareProviders)[0];
             effectiveSelectedKey = firstProvider ? cardKeyFor(firstHost.name, firstProvider.descriptor.id) : null;
           }
         }
@@ -416,7 +421,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   // Load the inline SSH summary only for a selected host or the local machine.
   const activeSshTarget: IActiveSshTarget = isHub
     ? (() => {
-        if (effectiveSelectedProvider || !effectiveSelectedMachine) {
+        if (hasNoMatches || effectiveSelectedProvider || !effectiveSelectedMachine) {
           return { shouldFetch: false, apiMachine: null };
         }
         const host = machines.find((item) => item.name === effectiveSelectedMachine);
@@ -427,7 +432,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
       })()
     : { shouldFetch: isLocalSshEnabled, apiMachine: null };
 
-  const refreshInlineSsh = useCallback(async (): Promise<void> => {
+  async function refreshInlineSsh(): Promise<void> {
     if (!activeSshTarget.shouldFetch) {
       return;
     }
@@ -440,7 +445,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     } finally {
       setIsSshLoading(false);
     }
-  }, [activeSshTarget.shouldFetch, activeSshTarget.apiMachine, handleUnauthorized]);
+  }
 
   useEffect(() => {
     if (!(activePage === "main" && !isGated && isLoaded && activeSshTarget.shouldFetch)) {
@@ -632,13 +637,13 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     navigateTo(activePage === "tokens" ? "main" : "tokens", null);
   }
 
-  const availableMachineCards = [...machineCards]
-    .filter((card) => card.descriptor.available)
-    .sort(
-      (left, right) =>
-        compareAlpha(displayNameFor(left.descriptor.id), displayNameFor(right.descriptor.id)) ||
-        compareAlpha(left.descriptor.id, right.descriptor.id),
-    );
+  const visibleMachineCards = machineCards.filter(isVisible).sort(compareProviders);
+  const showProviderFilter = !isGated && isLoaded && !loadError && activePage === "main" && providerCount > 0;
+  const noMatches = (
+    <p className="machine-note m-0 rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+      No providers match this filter.
+    </p>
+  );
 
   const sampleMachine = machines.find((machine) => machine.state === "online")?.name ?? machines[0]?.name ?? "NAME";
 
@@ -676,7 +681,17 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         onCheckAll={() => void handleCheckAll()}
       />
 
-      <main className={`mx-auto px-4 py-5 ${maxWidthClass}`}>
+      <main className={`mx-auto px-4 ${showProviderFilter ? "py-3 sm:py-5" : "py-5"} ${maxWidthClass}`}>
+        {showProviderFilter ? (
+          <div className="mb-3">
+            <ProviderFilter
+              query={providerQuery}
+              count={providerIds.length}
+              total={providerCount}
+              onQueryChange={setProviderQuery}
+            />
+          </div>
+        ) : null}
         {isGated ? (
           <AccessGate
             isHub={isHub}
@@ -715,9 +730,12 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
             onClearFilter={() => navigateTo("ssh", null)}
             onUnauthorized={handleUnauthorized}
           />
+        ) : isHub && hasNoMatches ? (
+          noMatches
         ) : isHub ? (
           <HubMatrix
             machines={machines}
+            providerIds={providerIds}
             hasCodexFleet={hasCodexFleet}
             selectedKey={effectiveSelectedKey}
             selectedMachine={effectiveSelectedMachine}
@@ -745,9 +763,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
                 setSelectedKey(null);
                 return;
               }
-              const firstAvail = host?.providers
-                .filter((card) => card.descriptor.available)
-                .sort((left, right) => compareAlpha(left.descriptor.id, right.descriptor.id))[0];
+              const firstAvail = host?.providers.filter(isVisible).sort(compareProviders)[0];
               setSelectedKey(firstAvail ? cardKeyFor(machine, firstAvail.descriptor.id) : null);
             }}
             onSelectProvider={(pid) => {
@@ -826,13 +842,15 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
                   </div>
                 </CardContent>
               </Card>
-            ) : availableMachineCards.length === 0 ? (
+            ) : hasNoMatches ? (
+              noMatches
+            ) : providerCount === 0 ? (
               <p className="machine-note rounded-lg border border-dashed border-border p-4 text-xs text-muted-foreground">
                 None of the enabled CLIs are installed on this machine.
               </p>
             ) : (
               <div className="overflow-hidden rounded-lg border border-border bg-card">
-                {availableMachineCards.map((card) => {
+                {visibleMachineCards.map((card) => {
                   const key = card.descriptor.id;
                   return (
                     <ProviderCard

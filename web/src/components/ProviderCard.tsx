@@ -163,7 +163,7 @@ export function ProviderCard({
       aria-labelledby={`title-${key}`}
       className={`card flex flex-col gap-3 border-b border-border bg-card last:border-b-0 ${isHub ? "px-0 py-1" : "px-4 py-3"} ${isStale ? "stale border-dashed" : ""}`}
     >
-      <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="grid grid-cols-1 items-center gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:gap-3">
         <div className="flex items-center gap-3">
           <ProviderMark providerId={pid} size="md" />
           <div className="mr-auto min-w-0">

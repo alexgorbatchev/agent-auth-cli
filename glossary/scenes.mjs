@@ -18,6 +18,7 @@ const abilities = {
   fly: { methods: ["oauth"], sync: "portable" },
   gcloud: { methods: ["oauth"] },
   gh: { methods: ["device"], sync: "portable" },
+  "issue-tracker": { methods: ["device"] },
   npm: { methods: ["oauth"], sync: "portable" },
   remarkable: { methods: ["pairing"] },
   twg: { methods: ["device"], logout: true },
@@ -29,6 +30,7 @@ const accounts = {
   claude: { email: "dana@example.com", plan: "max", workspace: "Acme", auth_method: "claudeai" },
   codex: { email: "dana@example.com", plan: "pro", workspace: "Acme", auth_method: "chatgpt" },
   gh: { login: "dana", host: "github.com", auth_method: "keyring" },
+  "issue-tracker": { login: "dana", host: "github.com", auth_method: "GitHub CLI" },
   remarkable: { auth_method: "Device pairing" },
   twg: { email: "dana@example.com", auth_method: "Atlassian TWG" },
 };
@@ -166,7 +168,7 @@ const fleet = [
     "Build runner",
     row({ agy: "out", claude: "out", codex: "out", remarkable: "none", twg: "out" }),
   ),
-  machine("workstation", "Desktop", row()),
+  machine("workstation", "Desktop", [...row(), card("issue-tracker")]),
   machine(
     "dev-sandbox",
     "Dev sandbox",
@@ -237,6 +239,7 @@ export const scenes = {
     card("claude"),
     card("codex"),
     card("gh"),
+    card("issue-tracker"),
     card("agy", "out"),
     card("remarkable", "out"),
     card("twg", "checking"),

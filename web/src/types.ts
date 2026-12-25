@@ -82,6 +82,7 @@ export interface ILogoutState {
 
 export interface IProviderDescriptor {
   id: string;
+  aliases?: string[];
   available: boolean;
   default_method: AuthMethod;
   supported_methods: AuthMethod[];

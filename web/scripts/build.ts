@@ -16,6 +16,7 @@ const result = await Bun.build({
   target: "browser",
   format: "esm",
   minify: true,
+  banner: `/*! fzf\n${await Bun.file(path.join(WEB_ROOT, "node_modules/fzf/license.txt")).text()} */`,
   sourcemap: "none",
   reactCompiler: true,
   external: ["/fonts/*"],

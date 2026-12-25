@@ -77,6 +77,9 @@ pub trait ProviderAdapter: Send + Sync {
         &[]
     }
     fn binary_name(&self) -> &'static str;
+    fn require_binary(&self, explicit: Option<&Path>) -> Result<PathBuf> {
+        process::require_binary(self.id(), explicit, self.binary_name())
+    }
     fn default_method(&self) -> AuthMethod;
     fn supported_methods(&self) -> &'static [AuthMethod];
     fn supports_logout(&self) -> bool {
@@ -91,7 +94,7 @@ pub trait ProviderAdapter: Send + Sync {
             id: self.id().to_owned(),
             aliases: self.aliases().iter().map(|a| (*a).to_owned()).collect(),
             binary: self.binary_name().to_owned(),
-            available: process::resolve_binary(explicit, self.binary_name()).is_some(),
+            available: self.require_binary(explicit).is_ok(),
             default_method: self.default_method(),
             supported_methods: self.supported_methods().to_vec(),
             supports_logout: self.supports_logout(),
@@ -211,6 +214,7 @@ impl ProviderRegistry {
                 Arc::new(agy::AgyProvider),
                 Arc::new(remarkable::RemarkableProvider),
                 Arc::new(gh::GhProvider),
+                Arc::new(gh::IssueTrackerProvider),
                 Arc::new(twg::TwgProvider),
                 Arc::new(tools::Tool::Gws),
                 Arc::new(tools::Tool::Gcloud),
@@ -273,7 +277,7 @@ impl ProviderRegistry {
         home: Option<PathBuf>,
         sandbox: Arc<Sandbox>,
     ) -> Result<ProviderContext> {
-        let binary = process::require_binary(provider.id(), explicit_bin, provider.binary_name())?;
+        let binary = provider.require_binary(explicit_bin)?;
         Ok(ProviderContext {
             binary,
             home,
@@ -492,7 +496,7 @@ mod tests {
     #[test]
     fn registry_resolves_providers_and_methods() {
         let reg = ProviderRegistry::default();
-        assert_eq!(reg.all().len(), 14);
+        assert_eq!(reg.all().len(), 15);
         assert!(take_pipe::<u8>(None, "stdout").is_err());
         assert!(required_json_str(&serde_json::json!({}), "loginId", "codex").is_err());
         let codex = reg.get("CODEX").unwrap();

@@ -903,7 +903,15 @@ mod tests {
         for p in ["aws", "claude"] {
             assert_eq!(sync_mode(p), SyncMode::Lease, "{p}");
         }
-        for p in ["codex", "agy", "gcloud", "gws", "remarkable", "twg"] {
+        for p in [
+            "codex",
+            "agy",
+            "gcloud",
+            "gws",
+            "issue-tracker",
+            "remarkable",
+            "twg",
+        ] {
             assert_eq!(sync_mode(p), SyncMode::None, "{p}");
         }
     }

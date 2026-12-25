@@ -57,6 +57,7 @@ interface IProviderHostEntry {
 
 export interface IHubMatrixProps {
   machines: IMachineView[];
+  providerIds: string[];
   hasCodexFleet: boolean;
   selectedKey: string | null;
   selectedMachine: string | null;
@@ -166,6 +167,7 @@ function hostDotStyleClass(kind: CellStatusKind): string {
 
 export function HubMatrix({
   machines,
+  providerIds,
   hasCodexFleet,
   selectedKey,
   selectedMachine,
@@ -206,19 +208,14 @@ export function HubMatrix({
     (left, right) => compareAlpha(hostLabelFor(left), hostLabelFor(right)) || compareAlpha(left.name, right.name),
   );
 
-  const providerIdSet = new Set<string>();
   const providerSyncMode = new Map<string, string>();
   for (const machine of sortedMachines) {
     for (const card of machine.providers) {
-      if (card.descriptor.available) {
-        providerIdSet.add(card.descriptor.id);
-        if (card.sync_mode !== "none") {
-          providerSyncMode.set(card.descriptor.id, card.sync_mode);
-        }
+      if (card.descriptor.available && card.sync_mode !== "none") {
+        providerSyncMode.set(card.descriptor.id, card.sync_mode);
       }
     }
   }
-  const providerIds = [...providerIdSet].sort(compareAlpha);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -231,8 +228,13 @@ export function HubMatrix({
     updateOverflow();
     const observer = new ResizeObserver(updateOverflow);
     observer.observe(element);
+    // Different matches can have the same count but wider column labels.
+    const table = element.querySelector("table");
+    if (table) {
+      observer.observe(table);
+    }
     return () => observer.disconnect();
-  }, [providerIds.length, sortedMachines.length]);
+  }, [sortedMachines.length]);
 
   const activeMachine = selectedMachine
     ? (sortedMachines.find((machine) => machine.name === selectedMachine) ?? null)
@@ -374,7 +376,7 @@ export function HubMatrix({
                                 >
                                   <Badge variant={fleetTag === "sync" ? "success" : "secondary"}>{fleetTag}</Badge>
                                   <ProviderMark providerId={pid} size="sm" />
-                                  <span className="th-id max-w-[74px] truncate">{pid}</span>
+                                  <span className="th-id whitespace-nowrap">{pid}</span>
                                 </TooltipTrigger>
                                 <TooltipContent>{fleetTagDescription}</TooltipContent>
                               </Tooltip>
@@ -388,7 +390,7 @@ export function HubMatrix({
                                 className="flex w-full flex-col items-center gap-1 rounded px-0.5 py-1 hover:bg-primary/10"
                               >
                                 <ProviderMark providerId={pid} size="sm" />
-                                <span className="th-id max-w-[74px] truncate">{pid}</span>
+                                <span className="th-id whitespace-nowrap">{pid}</span>
                               </button>
                             )}
                           </th>

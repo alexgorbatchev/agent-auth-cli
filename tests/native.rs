@@ -384,6 +384,202 @@ esac
     fx.cleanup();
 }
 
+const TRACKER_GH: &str = include_str!("fixtures/issue-tracker-gh");
+
+fn tracker() -> Fixture {
+    let fx = Fixture::new("gh", TRACKER_GH);
+    write_executable(&fx.0.path().join("issue-tracker"), "#!/bin/sh\nexit 1\n");
+    fx
+}
+
+const PROJECT_ACCOUNTS: &str = r#"{"hosts":{"github.com":[
+    {"active":true,"state":"success","login":"octo","scopes":"repo, project, gist","tokenSource":"keyring","token":"SECRET"},
+    {"active":false,"state":"success","login":"bot","scopes":"project","tokenSource":"keyring"}
+]}}"#;
+
+#[test]
+fn issue_tracker_discovery_requires_both_tools_or_an_explicit_auth_helper() {
+    let fx = Fixture::new("gh", TRACKER_GH);
+    let list = || {
+        fx.run(&["provider", "list"], None)["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "issue-tracker")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(list()["available"], false);
+    let status = ["provider", "status", "issue-tracker"];
+    assert_eq!(fx.run(&status, None)["error"]["code"], "provider_not_found");
+    let helper = fx.0.path().join("gh");
+    assert_eq!(
+        fx.run(
+            &[
+                "provider",
+                "status",
+                "issue-tracker-cli",
+                "--provider-bin",
+                helper.to_str().unwrap()
+            ],
+            None
+        )["status"],
+        "unauthenticated"
+    );
+    write_executable(&fx.0.path().join("issue-tracker"), "#!/bin/sh\nexit 1\n");
+    let descriptor = list();
+    assert_eq!(descriptor["available"], true);
+    assert_eq!(descriptor["binary"], "gh");
+    assert_eq!(
+        descriptor["supported_methods"],
+        serde_json::json!(["device"])
+    );
+    assert_eq!(descriptor["supports_logout"], false);
+    assert_eq!(descriptor["supports_usage"], false);
+    fs::remove_file(helper).unwrap();
+    assert_eq!(list()["available"], false);
+    assert_eq!(fx.run(&status, None)["error"]["code"], "provider_not_found");
+}
+
+#[test]
+fn issue_tracker_requires_project_scope_and_checks_the_selected_account() {
+    let fx = tracker();
+    let file = fx.0.path().join("status");
+    let status = || fx.run(&["provider", "status", "issue-tracker"], None);
+    assert_eq!(status()["status"], "unauthenticated");
+    for data in [
+        PROJECT_ACCOUNTS.replace("repo, project, gist", "read:project"),
+        PROJECT_ACCOUNTS.replace("repo, project, gist", "repo, projects"),
+        PROJECT_ACCOUNTS.replace("repo, project, gist", ""),
+        PROJECT_ACCOUNTS.replace(r#""scopes":"repo, project, gist","#, ""),
+    ] {
+        fs::write(&file, data).unwrap();
+        let row = status();
+        assert_eq!(row["status"], "unauthenticated", "{row}");
+        assert_eq!(row["error"]["reason"], "access_denied");
+        assert!(row["account"].is_null());
+    }
+    fs::write(&file, PROJECT_ACCOUNTS).unwrap();
+    let row = status();
+    assert_eq!(row["provider"], "issue-tracker");
+    assert_eq!(row["account"]["login"], "octo");
+    assert_eq!(row["account"]["host"], "github.com");
+    let config = fx.0.path().join(".config/issue-tracker");
+    fs::create_dir_all(&config).unwrap();
+    let path = config.join("config.toml");
+    fs::write(&path, "Account = 'octo'\nagent_account = 'BOT'").unwrap();
+    fs::write(fx.0.path().join("named"), "").unwrap();
+    assert_eq!(status()["account"]["login"], "octo");
+    let configured = |user: &str| {
+        let out = fx
+            .cmd()
+            .env("AGENT", "1")
+            .env("GH_HOST", "git.example.com")
+            .env("GH_TOKEN", "SECRET")
+            .env("GITHUB_TOKEN", "SECRET")
+            .env("ISSUE_TRACKER_AGENT_ACCOUNT", user)
+            .args(["--json", "provider", "status", "issue-tracker"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(configured("")["account"]["login"], "bot");
+    assert_eq!(configured("octo")["account"]["login"], "octo");
+    assert_eq!(configured("nobody")["status"], "unauthenticated");
+    // Issue Tracker applies every case-insensitive setting in TOML table order.
+    fs::write(&path, "Account = 'octo'\naccount = 'bot'").unwrap();
+    assert_eq!(status()["account"]["login"], "bot");
+    let err = fx.run(&["provider", "login", "issue-tracker"], None);
+    assert_eq!(err["error"]["reason"], "credential_conflict", "{err}");
+    assert!(!fx.0.path().join("flow").exists());
+    fx.cleanup();
+    for invalid in [
+        "account = ['SECRET']",
+        "Account = 'octo'\naccount = ['SECRET']",
+        "SECRET =",
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert_eq!(status()["error"]["reason"], "configuration");
+    }
+}
+
+#[test]
+fn issue_tracker_login_and_refresh_verify_project_access_after_approval() {
+    let fx = tracker();
+    let file = fx.0.path().join("status");
+    let done = fx.0.path().join("done");
+    let flow = fx.0.path().join("flow");
+    fx.controls("issue-tracker");
+    let id = fx.login("issue-tracker", "15");
+    let snap = fx.run(&["session", "status", &id], None);
+    assert_eq!(snap["provider"], "issue-tracker");
+    assert_eq!(snap["auth_url"], "https://github.com/login/device");
+    assert_eq!(snap["user_code"], "A1B2-C3D4");
+    assert_eq!(fs::read_to_string(&flow).unwrap(), "login\n");
+    fs::write(&file, PROJECT_ACCOUNTS.replace("project", "read:project")).unwrap();
+    fs::write(&done, "").unwrap();
+    let wait = |id: &str| fx.run(&["session", "wait", id], None);
+    assert_eq!(wait(&id)["error"]["reason"], "verification_failed");
+    fx.cleanup();
+    fs::remove_file(&done).unwrap();
+    let id = fx.login("issue-tracker", "15");
+    assert_eq!(fs::read_to_string(&flow).unwrap(), "refresh\n");
+    fs::write(&file, PROJECT_ACCOUNTS).unwrap();
+    fs::write(&done, "").unwrap();
+    let result = wait(&id);
+    assert_eq!(result["status"], "authenticated", "{result}");
+    assert_eq!(result["account"]["login"], "octo");
+    fx.cleanup();
+
+    // A concurrent switch of the active gh account must not validate a refresh.
+    fs::remove_file(&done).unwrap();
+    let id = fx.login("issue-tracker", "15");
+    fs::write(&file, PROJECT_ACCOUNTS.replace("octo", "other")).unwrap();
+    fs::write(&done, "").unwrap();
+    assert_eq!(wait(&id)["error"]["reason"], "verification_failed");
+    fx.cleanup();
+}
+
+#[test]
+fn issue_tracker_rejects_ambiguous_github_status_before_login_and_during_checks() {
+    let fx = tracker();
+    for data in [
+        PROJECT_ACCOUNTS.replace(r#""active":true"#, r#""active":false"#),
+        PROJECT_ACCOUNTS.replace(r#""active":false"#, r#""active":true"#),
+        PROJECT_ACCOUNTS.replace(r#""login":"octo""#, r#""login":"""#),
+        PROJECT_ACCOUNTS.replace("github.com", "other.example.com"),
+        PROJECT_ACCOUNTS.replace(r#""state":"success""#, r#""state":"unknown""#),
+    ] {
+        fs::write(fx.0.path().join("status"), data).unwrap();
+        let result = fx.run(&["provider", "login", "issue-tracker"], None);
+        if let Some(id) = result["session_id"].as_str() {
+            fx.run(&["session", "cancel", id], None);
+        }
+        fx.cleanup();
+        assert_eq!(result["error"]["reason"], "invalid_response", "{result}");
+        assert!(!fx.0.path().join("flow").exists());
+        let status = fx.run(&["provider", "status", "issue-tracker"], None);
+        assert_eq!(status["error"]["reason"], "invalid_response", "{status}");
+    }
+}
+
+#[test]
+fn issue_tracker_does_not_replace_an_environment_token() {
+    let fx = tracker();
+    let file = fx.0.path().join("status");
+    let env = PROJECT_ACCOUNTS.replace("keyring", "GH_TOKEN");
+    fs::write(&file, &env).unwrap();
+    let status = || fx.run(&["provider", "status", "issue-tracker"], None);
+    assert_eq!(status()["account"]["credential_type"], "environment_token");
+    fs::write(&file, env.replace("project", "read:project")).unwrap();
+    assert_eq!(status()["error"]["reason"], "credential_conflict");
+    let err = fx.run(&["provider", "login", "issue-tracker"], None);
+    assert_eq!(err["error"]["reason"], "credential_conflict");
+    assert!(!fx.0.path().join("flow").exists());
+    fx.cleanup();
+}
+
 const TWG: &str = include_str!("fixtures/twg");
 
 #[test]

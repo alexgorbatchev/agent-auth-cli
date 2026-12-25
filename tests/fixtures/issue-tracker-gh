@@ -1,0 +1,18 @@
+#!/bin/sh
+[ "$GH_BROWSER" = "$BROWSER" ] && [ "$NO_BROWSER" = 1 ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 3
+[ "$GH_HOST" = github.com ] || exit 4
+echo SECRET >&2
+case "$*" in
+  "auth status --active --json hosts --no-refresh --hostname github.com")
+    [ ! -f "$HOME/named" ] || exit 5 ;;
+  "auth status --json hosts --no-refresh --hostname github.com")
+    [ -f "$HOME/named" ] && [ -z "$GH_TOKEN$GITHUB_TOKEN" ] || exit 6 ;;
+  "auth login --web --skip-ssh-key --hostname github.com --scopes project"|"auth refresh --hostname github.com --scopes project")
+    echo "$2" > "$HOME/flow"
+    echo '! First copy your one-time code: A1B2-C3D4' >&2
+    echo 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
+    while [ ! -f "$HOME/done" ]; do /bin/sleep 0.05; done
+    exit 0 ;;
+  *) exit 7 ;;
+esac
+if [ -f "$HOME/status" ]; then /bin/cat "$HOME/status"; else echo '{"hosts":{}}'; fi

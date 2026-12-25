@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-20 07:45
+last_modified: 2026-12-25 07:35
 status: current
 ---
 
@@ -50,6 +50,14 @@ Share the activation URL and code with the user. Confirm the code only on `auth.
 Run `agent-auth provider status gh` for the active account. The result includes `account.host`, `account.login` and `account.auth_method` (GitHub CLI or environment token). Status uses `gh auth status --active --json hosts --no-refresh`. No account means signed out. Invalid credentials, connectivity problems and unsupported CLI versions return errors. Set `GH_HOST` on the target machine to select a host explicitly. Otherwise the sole reported host or `github.com` is used for status. Native configuration, including `GH_CONFIG_DIR`, and token environment variables remain in effect.
 
 Run `agent-auth provider login gh` to start device authorization. Give the user the verification URL and one-time code, then call `agent-auth session wait <id>`. Enter the code on GitHub only. The worker runs `gh auth login --web --skip-ssh-key` without a terminal or Git protocol override and verifies the active account on the challenge host. A controlling environment token must be unset on the target machine before interactive login. The broker never requests a token, switches unrelated accounts or offers usage and logout for this provider.
+
+### `issue-tracker`
+
+Discovery requires both `issue-tracker` and `gh`. An explicit binary override selects `gh` directly. Check `agent-auth provider status issue-tracker` on the target machine. It verifies the GitHub.com login and the exact `project` scope without reading tickets. A stored token with only `read:project` reports `unauthenticated` with reason `access_denied`.
+
+Use the same agent mode as the intended Issue Tracker command. In `$XDG_CONFIG_HOME/issue-tracker/config.toml` (default `~/.config/issue-tracker/config.toml`), `account` selects a stored login. In agent mode a nonempty `agent_account` takes priority. A named account ignores `GH_TOKEN` and `GITHUB_TOKEN`. Otherwise GitHub CLI selects the active account, including environment credentials.
+
+Run `agent-auth provider login issue-tracker` to request device approval. This refreshes the active GitHub credential or signs in for the first time. Approval must use the intended account. On `credential_conflict`, have the user select that account with `gh auth switch` or update the controlling environment token on the target. Never ask for the token. Wait for verification before reporting success. Usage, logout and fleet sync are unsupported.
 
 ### `remarkable`
 

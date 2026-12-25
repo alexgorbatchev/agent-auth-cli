@@ -4,6 +4,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   agy: "Antigravity",
   remarkable: "reMarkable",
   gh: "GitHub CLI",
+  "issue-tracker": "Issue Tracker",
   twg: "Atlassian TWG",
   gws: "Google Workspace",
   gcloud: "Google Cloud",

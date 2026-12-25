@@ -13,6 +13,7 @@ const fleetSync = (line) => `web/src/components/FleetSyncDialog.tsx#${line}`;
 const scene = (name, hash = "") => `/?scene=${name}${hash}`;
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const card = (title) => `[data-slot="card"]:has([data-slot="card-title"]:text-is("${title}"))`;
+const filterBy = (query) => (page) => page.locator("#provider-filter").fill(query);
 
 // The narrowest window that still puts a provider's status and buttons on one line.
 const narrow = { width: 780, height: 800 };
@@ -95,7 +96,9 @@ export default {
 
   // Whole windows for the Screens tab, with the entries that show there.
   screens: {
-    "One machine": { path: scene("machine"), parts: [...top, "P01", "P02", "M01", "M02"] },
+    "One machine": { path: scene("machine"), parts: [...top, "P01", "P02", "P07", "M01", "M02"] },
+    "Filtered providers": { path: scene("machine"), viewport: phone, parts: ["P07"], prepare: filterBy("istrk") },
+    "No matching providers": { path: scene("machine"), viewport: phone, parts: ["P07", "E07"], prepare: filterBy("xyz") },
     "Account details and sign-out": {
       path: scene("machine"),
       parts: ["P03", "P06"],
@@ -113,7 +116,7 @@ export default {
     "SSH keys on one machine": { path: scene("ssh"), parts: ["K05"] },
     Fleet: {
       path: scene("hub"),
-      parts: [...top, "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F09"],
+      parts: [...top, "P07", "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F09"],
       prepare: (page) => page.locator("#cell-workstation--codex").click(),
     },
     "Fleet, one provider": {
@@ -122,7 +125,7 @@ export default {
       prepare: (page) => page.locator("#col-codex").click(),
     },
     "Fleet, sign-in queue": { path: scene("hub"), parts: ["F11"], prepare: startQueue },
-    "Fleet on a phone": { path: scene("hub-wide"), viewport: phone, parts: [...top, "F02", "F03", "F04", "F08", "F09"] },
+    "Fleet on a phone": { path: scene("hub-wide"), viewport: phone, parts: [...top, "P07", "F02", "F03", "F04", "F08", "F09"] },
     "Fleet sign-in": { path: scene("hub"), parts: ["D01"], prepare: openFleetSignIn },
     "Share credentials": { path: scene("hub"), parts: ["D03"], prepare: openSharing },
     "Fleet upgrades": {
@@ -196,6 +199,13 @@ export default {
       viewport: narrow,
       prepare: (page) => page.locator('#card-claude [data-focus="logout"]').click(),
     },
+    P07: {
+      source: ["web/src/components/ProviderFilter.tsx", "web/src/lib/filterProviders.ts", dashboard("<ProviderFilter"), 'web/src/lib/providerIcons.ts#"issue-tracker":'],
+      path: scene("machine"),
+      target: '[data-testid="ProviderFilter"]', spotlight: true,
+      viewport: phone,
+      prepare: filterBy("istrk"),
+    },
     S01: { source: provider('{session.status === "awaiting_input"'), path: scene("sign-in-code"), target: "#card-codex .panel", spotlight: true, viewport: narrow },
     S02: { source: provider('{session.user_code ? ('), path: scene("sign-in-code"), target: '#card-codex div:has(> .code)', spotlight: true },
     S03: { source: provider('<form onSubmit'), path: scene("sign-in-paste"), target: "#card-claude form", viewport: narrow, spotlight: true },
@@ -227,7 +237,7 @@ export default {
       target: "td:has(> #cell-workstation--codex)", spotlight: true,
       prepare: (page) => page.locator("#cell-workstation--codex").click(),
     },
-    F06: { source: matrix('if (!card) {'), path: scene("hub"), target: ".m-cell.empty", spotlight: true },
+    F06: { source: matrix('if (!card) {'), path: scene("hub"), target: '#machine-build-server .m-cell.empty[data-col="remarkable"]', spotlight: true },
     F07: { source: [matrix('row-offline '), matrix('function cellButtonStyleClass'), matrix('function hostDotStyleClass')], path: scene("hub"), target: "#machine-travel-laptop", viewport: narrow, spotlight: true },
     F08: { source: [matrix('className="matrix-hint'), matrix('Scroll for more providers')], path: scene("hub-wide"), target: ".matrix-hint", viewport: phone, spotlight: true },
     F09: {
@@ -369,9 +379,14 @@ export default {
       prepare: tryLink,
     },
     E03: { source: [dashboard('<CardTitle>No providers enabled'), dashboard('<div className="machine-note ')], path: scene("no-providers"), target: card("No providers enabled"), spotlight: true, viewport: narrow },
-    E04: { source: dashboard('<p className="machine-note '), path: scene("not-installed"), target: ".machine-note", spotlight: true, viewport: narrow },
+    E04: { source: dashboard('<p className="machine-note rounded-lg'), path: scene("not-installed"), target: ".machine-note", spotlight: true, viewport: narrow },
     E05: { source: matrix('No machines enrolled yet.'), path: scene("hub-empty"), target: ".machine-note", spotlight: true, viewport: narrow },
     E06: { source: dashboard('load the dashboard: '), path: scene("load-failed"), target: 'main [role="alert"]', spotlight: true, viewport: narrow },
+    E07: {
+      source: [dashboard("const noMatches ="), dashboard("const hasNoMatches =")],
+      path: scene("machine"), target: ".machine-note", spotlight: true, viewport: phone,
+      prepare: filterBy("xyz"),
+    },
     M01: {
       source: [provider('{summary.kind === "busy" ? <Spinner'), matrix('return <Spinner />')],
       path: scene("machine"),

@@ -89,7 +89,7 @@ export const entries = [
     description: "One tool with its mark, account, status and buttons. A single dashboard stacks one row for each installed tool.",
     adjustments: [
       ["Density", "Account and time have a line of their own below name and status; everything could fit on one line."],
-      ["Order", "By name; providers that need attention could come first."],
+      ["Order", "Rows start in name order and the closest matches come first when filtering. Providers that need attention could come first."],
     ],
     keywords: "card tool list item codex claude github account",
   },
@@ -142,6 +142,16 @@ export const entries = [
       ["Button order", "“Keep signed in” comes first; “Sign out” could."],
     ],
     keywords: "logout log out warning confirm are you sure",
+  },
+  {
+    code: "P07",
+    name: "Provider filter",
+    description: "The search box above the provider rows or fleet columns. Type letters in order, like “istrk” for Issue Tracker, and the count shows how many providers match.",
+    adjustments: [
+      ["Matching", "Each word can match a name, command or alias. The filter could require whole words."],
+      ["Shortcuts", "Press / to focus the box and Escape to clear it. Escape could also move focus to the list."],
+    ],
+    keywords: "search find fuzzy fzf narrow results slash clear issue tracker",
   },
   {
     code: "S01",
@@ -233,7 +243,7 @@ export const entries = [
   {
     code: "F01",
     name: "Fleet matrix",
-    description: "The hub's main view: a row for each machine, a column for each provider, and a colored status where they meet.",
+    description: "The hub shows a row for each machine and a colored status under each provider. Filtering hides columns and keeps the machine totals unchanged.",
     adjustments: [
       ["Orientation", "Machines are rows and providers columns; they could be swapped."],
       ["Order", "By name; machines that need attention could come first."],
@@ -577,6 +587,15 @@ export const entries = [
       ["Recovery", "The page has to be reloaded; it could have a “Try again” button."],
     ],
     keywords: "error alert couldn't load broken server",
+  },
+  {
+    code: "E07",
+    name: "No matching providers",
+    description: "A dashed box replaces the provider rows or fleet matrix when the filter matches nothing. Clear the filter to bring them back.",
+    adjustments: [
+      ["Recovery", "The clear button is in the filter. The message could also offer a button to show all providers."],
+    ],
+    keywords: "empty search zero results no matches filter",
   },
   {
     code: "M01",
