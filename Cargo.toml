@@ -10,6 +10,11 @@ description = "Non-blocking sign-in for command-line tools"
 name = "agent-auth"
 path = "src/main.rs"
 
+[features]
+default = ["dashboard-page"]
+# Embed the dashboard bundle that `just ui-build` generates. Library consumers turn it off.
+dashboard-page = []
+
 [dependencies]
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }

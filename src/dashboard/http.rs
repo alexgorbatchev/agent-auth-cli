@@ -36,9 +36,19 @@ where
     )
 }
 
+#[cfg(feature = "dashboard-page")]
 const INDEX_HTML: &str = include_str!("ui/dist/index.html");
+#[cfg(feature = "dashboard-page")]
 const APP_JS: &str = include_str!("ui/dist/assets/app.js");
+#[cfg(feature = "dashboard-page")]
 const APP_CSS: &str = include_str!("ui/dist/assets/app.css");
+/// Crates that use this one as a library build from a checkout without the generated bundle.
+#[cfg(not(feature = "dashboard-page"))]
+const INDEX_HTML: &str = "<!doctype html><title>agent-auth</title><body>This build does not include the dashboard page.</body>";
+#[cfg(not(feature = "dashboard-page"))]
+const APP_JS: &str = "";
+#[cfg(not(feature = "dashboard-page"))]
+const APP_CSS: &str = "";
 const FAVICON_SVG: &str = include_str!("ui/favicon.svg");
 const FAVICON_ICO: &[u8] = include_bytes!("ui/favicon.ico");
 /// Maple Mono 7.9 (SIL Open Font License 1.1, see `ui/fonts/LICENSE.txt`), one file per weight.

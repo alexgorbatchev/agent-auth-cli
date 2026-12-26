@@ -74,6 +74,10 @@ fmt-check:
 lint: ui-build
     cargo clippy --all-targets --locked -- -D warnings
 
+# Compile the library the way dependent crates do, without the generated dashboard bundle
+library-check:
+    cargo check --lib --no-default-features --locked
+
 # Run the full test suite and doctests
 test: ui-build
     cargo test --all-targets --locked
@@ -143,7 +147,7 @@ coverage: ui-build
     cargo llvm-cov --all-targets --locked --fail-under-lines 90 --fail-under-functions 90 --json --output-path .tmp/coverage-final.json
 
 # Validate without modifying files
-check: ui-check glossary-check fmt-check lint test coverage
+check: library-check ui-check glossary-check fmt-check lint test coverage
 
 # Build the release binary into bin/
 build: ui-build

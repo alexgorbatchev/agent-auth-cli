@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-20 18:50
+last_modified: 2026-12-25 16:43
 status: current
 ---
 
@@ -18,6 +18,7 @@ Rust CLI producing the `agent-auth` binary for non-blocking, split-phase OAuth s
 - Lint: `just lint` (`cargo clippy --all-targets --locked -- -D warnings`)
 - Test: `just test`; affected tests only: `just test-affected`
 - Coverage: `just coverage` (enforces >=90% line and function coverage)
+- Library build without the generated dashboard bundle: `just library-check`; it runs first in `just check`, before anything builds the bundle, so CI proves a clean checkout compiles
 - Full read-only validation: `just check`
 - Retake README dashboard screenshots: `just screenshots` (needs `python3` and `agent-browser`; uses the offline stand-in providers in `scripts/screenshots/`). Retake them in the same change as any visible dashboard UI change.
 - Interface glossary: `just glossary [CODE...]` retakes its pictures (after `just glossary-setup`); `just glossary-check`, part of `just check`, also names the entries whose code changed since their picture
@@ -34,5 +35,6 @@ Development requires Rust 1.89+, `just`, Bun, `cargo-llvm-cov`, the `llvm-tools-
 - **Secrets hygiene**: Never persist authorization codes or callback URLs to disk, session metadata, or logs. Strictly validate loopback callback URLs before local replay.
 - **Hub listener separation**: The hub's connector listener (`--connect-listen`) serves only `/connect` and `/health`. Never add page or API routes to it: deployments expose it to machines without the page's authenticating proxy.
 - **Interface glossary**: Codes such as `P03` refer to entries in `glossary/site/entries.js`; `glossary/captures.mjs` names their source. In the same commit as an interface change, run `just glossary CODE...` for the changed parts, look at the new pictures and correct the text. Give a new part an entry and a capture. For a removed part, delete its entry, capture and media, and add its code to `retired`. Never renumber or reuse a code. Pictures show only the made-up data in `glossary/scenes.mjs`; never point the captures at a real dashboard. The files listed in `glossary/tool.json` belong to the glossary tool; don't edit them here.
+- **Library consumers**: Other crates use the provider probes by Git revision with `default-features = false`. Keep everything that needs `src/dashboard/ui/dist` behind the `dashboard-page` feature.
 - **Provider icons**: Every registered provider must have an embedded inline SVG icon in the dashboard UI (`LOGOS` in `src/dashboard/ui/index.html`), enforced by `tests/dashboard.rs` and verified in dashboard screenshots.
 - **Public repository hygiene**: Keep issue-tracker numbers, ticket text, and private internal hostnames out of commits, pull requests, and tracked files. Keep `bin/`, `.tmp/`, `.state/`, and `.cache/` ignored. Preserve MIT attribution to `Alex Gorbatchev`.
