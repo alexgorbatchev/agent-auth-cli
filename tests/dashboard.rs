@@ -976,6 +976,36 @@ async fn auth_none_allows_every_request_on_loopback() {
     server.stop().await;
 }
 
+/// Two TLS backends in one build make the connection to an `https://` hub panic.
+#[test]
+fn serve_starts_a_tls_handshake_with_an_https_hub() {
+    use std::io::Read;
+    let fx = Fixture::new();
+    let hub = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}", hub.local_addr().unwrap());
+    let token = fx.root.join("hub-token");
+    fs::write(&token, MACHINE_TOKEN).unwrap();
+    let (mut child, _) = spawn_serve(
+        &fx,
+        &["--hub", &url, "--hub-token-file", token.to_str().unwrap()],
+    );
+    let (mut socket, _) = hub.accept().unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut first = [0];
+    let read = socket.read(&mut first);
+    let _ = child.kill();
+    let _ = child.wait();
+    const TLS_HANDSHAKE_RECORD: u8 = 0x16;
+    assert_eq!(
+        read.unwrap(),
+        1,
+        "the dashboard hung up before the handshake"
+    );
+    assert_eq!(first[0], TLS_HANDSHAKE_RECORD);
+}
+
 fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
         .env_remove("ISSUE_TRACKER_ACCOUNT")
