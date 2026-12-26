@@ -164,7 +164,7 @@ Requires hub administrator access (`url` + `dashboard_token_file`).
 | `fleet_codex_start` | write | `machines` | `url`, `dashboard_token_file` | Starts a Codex fleet device-code approval on the hub for eligible signed-out machines. |
 | `fleet_codex_status` | read-only | `id` | `url`, `dashboard_token_file` | Polls a Codex fleet approval job's status, challenge, and per-machine delivery results. |
 | `fleet_codex_cancel` | destructive | `id` | `url`, `dashboard_token_file` | Cancels a pending Codex fleet approval job. |
-| `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`amp`, `docker`, `fly`, `gh`, `npm`, `vercel`) or leases rotating short-lived credentials (`aws`, `claude`) from `source` to `targets` in memory over the hub WebSocket. |
+| `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`amp`, `docker`, `fly`, `gh`, `npm`) or leases rotating short-lived credentials (`aws`, `claude`, `vercel`) from `source` to `targets` in memory over the hub WebSocket. |
 
 ### Embedded Skill Documentation
 

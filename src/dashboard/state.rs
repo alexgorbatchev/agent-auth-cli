@@ -207,10 +207,9 @@ impl Dashboard {
             .flatten()
             .and_then(|ctx| super::lease::home(&ctx));
         let sync_mode = super::sync::sync_mode(id);
-        let sync_leased = (sync_mode == super::sync::SyncMode::Lease && descriptor.available)
-            .then(|| self.settings.provider_home.clone().or_else(dirs::home_dir))
-            .flatten()
-            .is_some_and(|home| super::sync::is_lease_managed(id, &home));
+        let sync_leased = sync_mode == super::sync::SyncMode::Lease
+            && descriptor.available
+            && super::sync::is_lease_managed(id, self.settings.provider_home.as_deref());
         ProviderCard {
             fleet_capable: fleet_home.is_some(),
             fleet_managed: fleet_home

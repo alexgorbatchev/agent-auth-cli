@@ -64,6 +64,7 @@ impl Tool {
                     "not logged in",
                     "no credentials found",
                     "not authenticated",
+                    "specified token is not valid",
                 ],
                 Self::Fly => &[
                     "not logged in",

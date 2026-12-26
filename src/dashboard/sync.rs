@@ -1,7 +1,7 @@
 //! Portable credential export/import and owner-backed short-lived leasing for fleet sync.
 //!
 //! Credentials flow only over the authenticated hub<->machine WebSocket (`HubMessage`) and are
-//! never written to hub disk or logs. Rotating providers (`aws`, `claude`) export only short-lived
+//! never written to hub disk or logs. Rotating providers (`aws`, `claude`, `vercel`) export only short-lived
 //! access credentials; the source machine retains its refresh token and renews targets centrally.
 use crate::{
     error::{AuthError, Result},
@@ -31,8 +31,8 @@ pub enum SyncMode {
 
 pub fn sync_mode(provider: &str) -> SyncMode {
     match provider {
-        "amp" | "docker" | "fly" | "gh" | "npm" | "vercel" => SyncMode::Portable,
-        "aws" | "claude" => SyncMode::Lease,
+        "amp" | "docker" | "fly" | "gh" | "npm" => SyncMode::Portable,
+        "aws" | "claude" | "vercel" => SyncMode::Lease,
         _ => SyncMode::None,
     }
 }
@@ -109,15 +109,20 @@ fn req_str<'a>(val: &'a Value, key: &str) -> Result<&'a str> {
     Err(bad(format!("missing or invalid {key}")))
 }
 
-fn home_dir(ctx: &ProviderContext) -> Result<PathBuf> {
-    if let Some(h) = ctx.home.clone().or_else(dirs::home_dir) {
+fn resolve_home(home: Option<&Path>) -> Result<PathBuf> {
+    if let Some(h) = home.map(Path::to_path_buf).or_else(dirs::home_dir) {
         return Ok(h);
     }
     Err(bad("cannot locate home directory"))
 }
 
-fn xdg_dir(ctx: &ProviderContext, var: &str, fallback_rel: &str) -> Result<PathBuf> {
-    if ctx.home.is_none()
+fn home_dir(ctx: &ProviderContext) -> Result<PathBuf> {
+    resolve_home(ctx.home.as_deref())
+}
+
+/// `home` is the configured provider home; without one, the process environment applies.
+fn xdg_dir(home: Option<&Path>, var: &str, fallback_rel: &str) -> Result<PathBuf> {
+    if home.is_none()
         && let Some(val) = std::env::var_os(var)
     {
         let p = PathBuf::from(val);
@@ -125,7 +130,7 @@ fn xdg_dir(ctx: &ProviderContext, var: &str, fallback_rel: &str) -> Result<PathB
             return Ok(p);
         }
     }
-    Ok(home_dir(ctx)?.join(fallback_rel))
+    Ok(resolve_home(home)?.join(fallback_rel))
 }
 
 fn lease_marker_path(home: &Path, provider: &str) -> PathBuf {
@@ -154,19 +159,33 @@ fn write_marker(
     save(&path, &body)
 }
 
-pub fn is_lease_managed(provider: &str, home: &Path) -> bool {
-    if sync_mode(provider) != SyncMode::Lease {
-        return false;
-    }
-    let Some(marker) = read_marker(home, provider) else {
-        return false;
-    };
-    let current = match provider {
-        "aws" => fs::read(home.join(".aws/credentials")).ok(),
-        "claude" => fs::read(home.join(".claude/.credentials.json")).ok(),
+/// What a lease marker covers: the credential file, or only the token for Vercel, whose CLI
+/// rewrites the rest of its file to cache the account name.
+fn leased_content(provider: &str, home: Option<&Path>) -> Option<Vec<u8>> {
+    match provider {
+        "aws" => fs::read(resolve_home(home).ok()?.join(".aws/credentials")).ok(),
+        "claude" => fs::read(resolve_home(home).ok()?.join(".claude/.credentials.json")).ok(),
+        "vercel" => {
+            let data: Value =
+                serde_json::from_slice(&fs::read(vercel_dir(home).ok()?.join("auth.json")).ok()?)
+                    .ok()?;
+            Some(data.get("token")?.as_str()?.as_bytes().to_vec())
+        }
         _ => None,
-    };
-    current.is_some_and(|bytes| digest(&bytes) == marker.digest)
+    }
+}
+
+/// Whether the provider's current credential is one a lease installed. `home` is the configured
+/// provider home, if any.
+pub fn is_lease_managed(provider: &str, home: Option<&Path>) -> bool {
+    let marker = resolve_home(home)
+        .ok()
+        .and_then(|dir| read_marker(&dir, provider));
+    marker.is_some_and(|marker| holds_marked_content(provider, home, &marker))
+}
+
+fn holds_marked_content(provider: &str, home: Option<&Path>, marker: &LeaseMarker) -> bool {
+    leased_content(provider, home).is_some_and(|bytes| digest(&bytes) == marker.digest)
 }
 
 pub(crate) fn aws_lease_session_expires_at(home: &Path) -> Option<i64> {
@@ -180,7 +199,7 @@ pub(crate) fn aws_lease_session_expires_at(home: &Path) -> Option<i64> {
 
 pub(crate) fn clear_aws_lease(ctx: &ProviderContext) -> Result<()> {
     let home = home_dir(ctx)?;
-    if !is_lease_managed("aws", &home) {
+    if !is_lease_managed("aws", ctx.home.as_deref()) {
         return Ok(());
     }
     let creds_path = home.join(".aws/credentials");
@@ -196,17 +215,13 @@ pub(crate) fn clear_aws_lease(ctx: &ProviderContext) -> Result<()> {
     Ok(())
 }
 
-fn check_lease_guard(home: &Path, provider: &str, group: &str, target_file: &Path) -> bool {
-    let Some(marker) = read_marker(home, provider) else {
-        return false;
-    };
-    if marker.group != group {
-        return false;
-    }
-    let Ok(existing) = fs::read(target_file) else {
-        return false;
-    };
-    digest(&existing) == marker.digest
+/// Whether a renewal for `group` may replace the credential on this machine.
+fn may_renew(ctx: &ProviderContext, provider: &str, group: Option<&str>) -> Result<bool> {
+    let marker = read_marker(&home_dir(ctx)?, provider);
+    Ok(marker.is_some_and(|marker| {
+        Some(marker.group.as_str()) == group
+            && holds_marked_content(provider, ctx.home.as_deref(), &marker)
+    }))
 }
 
 fn cmd_for(ctx: &ProviderContext) -> Command {
@@ -260,7 +275,7 @@ pub async fn export_credential(provider: &str, ctx: &ProviderContext) -> Result<
         "gh" => export_gh(ctx).await,
         "amp" => export_amp(ctx),
         "npm" => export_npm(ctx),
-        "vercel" => export_vercel(ctx),
+        "vercel" => export_vercel(ctx).await,
         "fly" => export_fly(ctx),
         "docker" => export_docker(ctx).await,
         "aws" => export_aws(ctx).await,
@@ -291,7 +306,7 @@ async fn export_gh(ctx: &ProviderContext) -> Result<CredentialBundle> {
 }
 
 fn amp_secrets_path(ctx: &ProviderContext) -> Result<PathBuf> {
-    Ok(xdg_dir(ctx, "XDG_DATA_HOME", ".local/share")?.join("amp/secrets.json"))
+    Ok(xdg_dir(ctx.home.as_deref(), "XDG_DATA_HOME", ".local/share")?.join("amp/secrets.json"))
 }
 
 fn export_amp(ctx: &ProviderContext) -> Result<CredentialBundle> {
@@ -335,29 +350,48 @@ fn export_npm(ctx: &ProviderContext) -> Result<CredentialBundle> {
     })
 }
 
-fn vercel_auth_path(ctx: &ProviderContext) -> Result<PathBuf> {
+fn vercel_dir(home: Option<&Path>) -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        Ok(home_dir(ctx)?.join("Library/Application Support/com.vercel.cli/auth.json"))
+        Ok(resolve_home(home)?.join("Library/Application Support/com.vercel.cli"))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(xdg_dir(ctx, "XDG_DATA_HOME", ".local/share")?.join("com.vercel.cli/auth.json"))
+        Ok(xdg_dir(home, "XDG_DATA_HOME", ".local/share")?.join("com.vercel.cli"))
     }
 }
 
-fn export_vercel(ctx: &ProviderContext) -> Result<CredentialBundle> {
-    let path = vercel_auth_path(ctx)?;
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return Err(bad("no Vercel credentials found"));
+async fn export_vercel(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    // The CLI renews an expired token when it runs. Check the saved login, not an override.
+    let mut cmd = cmd_for(ctx);
+    cmd.arg("whoami").env("CI", "1").env_remove("VERCEL_TOKEN");
+    run_capture(cmd, None).await?;
+
+    let dir = vercel_dir(ctx.home.as_deref())?;
+    let read = |name: &str| -> Option<Value> {
+        serde_json::from_slice(&fs::read(dir.join(name)).ok()?).ok()
     };
-    let data: Value = serde_json::from_str(&raw)?;
-    let token = req_str(&data, "token")?;
+    if read("config.json").is_some_and(|config| config["dpopLogin"] == true) {
+        return Err(bad(
+            "this Vercel sign-in is bound to its machine and cannot be shared",
+        ));
+    }
+    let Some(auth) = read("auth.json") else {
+        return Err(bad("no Vercel file credentials found on source host"));
+    };
+    let token = req_str(&auth, "token")?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let expires_at = match auth.get("expiresAt").and_then(Value::as_i64) {
+        Some(exp) if exp <= now => return Err(bad("Vercel access token is expired")),
+        Some(exp) => exp,
+        // Classic tokens carry no expiry. Look again daily in case the source signs in anew.
+        None => now + 24 * 60 * 60,
+    };
     Ok(CredentialBundle {
         provider: "vercel".into(),
-        mode: SyncMode::Portable,
+        mode: SyncMode::Lease,
         payload: json!({ "token": token }),
-        expires_at: None,
+        expires_at: Some(expires_at),
     })
 }
 
@@ -617,7 +651,7 @@ pub async fn import_credential(
         "gh" => import_gh(bundle, ctx).await.map(|()| true),
         "amp" => import_amp(bundle, ctx).map(|()| true),
         "npm" => import_npm(bundle, ctx).map(|()| true),
-        "vercel" => import_vercel(bundle, ctx).map(|()| true),
+        "vercel" => import_vercel(bundle, ctx, group, renew),
         "fly" => import_fly(bundle, ctx).map(|()| true),
         "docker" => import_docker(bundle, ctx).await.map(|()| true),
         "aws" => import_aws(bundle, ctx, group, renew),
@@ -693,16 +727,25 @@ fn import_npm(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
     save(&path, text.as_bytes())
 }
 
-fn import_vercel(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+fn import_vercel(
+    bundle: &CredentialBundle,
+    ctx: &ProviderContext,
+    group: Option<&str>,
+    renew: bool,
+) -> Result<bool> {
+    if renew && !may_renew(ctx, "vercel", group)? {
+        return Ok(false);
+    }
     let token = req_str(&bundle.payload, "token")?;
-    let path = vercel_auth_path(ctx)?;
-    let mut existing = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
-        .unwrap_or_default();
-    existing.insert("token".into(), json!(token));
-    let body = serde_json::to_vec_pretty(&existing)?;
-    save(&path, &body)
+    // Store the token alone. With an expiry and no refresh token, the CLI deletes the login once
+    // it expires, before a renewal can arrive. With either one left from an earlier login, a new
+    // sign-in here would revoke the source's session.
+    let body = serde_json::to_vec_pretty(&json!({ "token": token }))?;
+    save(&vercel_dir(ctx.home.as_deref())?.join("auth.json"), &body)?;
+    if let Some(g) = group {
+        write_marker(&home_dir(ctx)?, "vercel", g, token.as_bytes(), None)?;
+    }
+    Ok(true)
 }
 
 fn import_fly(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
@@ -811,13 +854,8 @@ fn import_aws(
 ) -> Result<bool> {
     let home = home_dir(ctx)?;
     let creds_path = home.join(".aws/credentials");
-    if renew {
-        let Some(g) = group else {
-            return Ok(false);
-        };
-        if !check_lease_guard(&home, "aws", g, &creds_path) {
-            return Ok(false);
-        }
+    if renew && !may_renew(ctx, "aws", group)? {
+        return Ok(false);
     }
     let key_id = req_str(&bundle.payload, "access_key_id")?;
     let secret = req_str(&bundle.payload, "secret_access_key")?;
@@ -850,13 +888,8 @@ fn import_claude(
 ) -> Result<bool> {
     let home = home_dir(ctx)?;
     let creds_path = home.join(".claude/.credentials.json");
-    if renew {
-        let Some(g) = group else {
-            return Ok(false);
-        };
-        if !check_lease_guard(&home, "claude", g, &creds_path) {
-            return Ok(false);
-        }
+    if renew && !may_renew(ctx, "claude", group)? {
+        return Ok(false);
     }
     let Some(incoming) = bundle
         .payload
@@ -910,10 +943,10 @@ mod tests {
 
     #[test]
     fn sync_mode_classifies_all_providers() {
-        for p in ["amp", "docker", "fly", "gh", "npm", "vercel"] {
+        for p in ["amp", "docker", "fly", "gh", "npm"] {
             assert_eq!(sync_mode(p), SyncMode::Portable, "{p}");
         }
-        for p in ["aws", "claude"] {
+        for p in ["aws", "claude", "vercel"] {
             assert_eq!(sync_mode(p), SyncMode::Lease, "{p}");
         }
         for p in [
@@ -980,7 +1013,7 @@ mod tests {
         assert!(dst_npm.contains("//registry.npmjs.org/:_authToken=npm-tok-1"));
         assert!(!dst_npm.contains("=old"));
 
-        // amp & vercel
+        // amp
         save(
             &amp_secrets_path(&src_ctx).unwrap(),
             br#"{"apiKey@https://ampcode.com/":"amp-key-1"}"#,
@@ -995,21 +1028,109 @@ mod tests {
                 .unwrap()
                 .contains("amp-key-1")
         );
+    }
 
+    /// Like the real CLI, `whoami` replaces an expired login with a renewed one.
+    fn fake_vercel(home: &Path) -> PathBuf {
+        let bin = home.join("fake-vercel");
+        let dir = vercel_dir(Some(home)).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+[ "$*" = whoami ] || exit 1
+cd '{}' || exit 1
+[ ! -f renewed.json ] || mv renewed.json auth.json
+"#,
+            dir.display()
+        );
+        fs::write(&bin, script).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    #[tokio::test]
+    async fn vercel_leases_only_the_token_and_renews_until_a_local_sign_in() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let bin = fake_vercel(src.path());
+        let src_ctx = test_ctx(src.path(), &bin);
+        let dst_ctx = test_ctx(dst.path(), &bin);
+        let src_dir = vercel_dir(Some(src.path())).unwrap();
+        let dst_auth = vercel_dir(Some(dst.path())).unwrap().join("auth.json");
+        let read_dst =
+            || -> Value { serde_json::from_slice(&fs::read(&dst_auth).unwrap()).unwrap() };
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let login = |token: &str, exp: i64| {
+            serde_json::to_vec(
+                &json!({"token": token, "refreshToken": "v-refresh", "expiresAt": exp}),
+            )
+            .unwrap()
+        };
+
+        assert!(export_credential("vercel", &src_ctx).await.is_err());
+
+        // An expired source login is leased only once its CLI has renewed it.
+        save(&src_dir.join("auth.json"), &login("v-old", now - 5)).unwrap();
+        let err = export_credential("vercel", &src_ctx).await.unwrap_err();
+        assert!(err.to_string().contains("expired"), "{err}");
+        save(&src_dir.join("renewed.json"), &login("v-tok-1", now + 3600)).unwrap();
+        let bundle = export_credential("vercel", &src_ctx).await.unwrap();
+        assert_eq!(bundle.mode, SyncMode::Lease);
+        assert_eq!(bundle.expires_at, Some(now + 3600));
+        assert!(!bundle.payload.to_string().contains("v-refresh"));
+
+        // Nothing of an earlier login survives beside the leased token.
+        save(&dst_auth, &login("v-earlier", now - 100)).unwrap();
+        assert!(
+            import_credential(&bundle, &dst_ctx, Some("grp"), false)
+                .await
+                .unwrap()
+        );
+        assert_eq!(read_dst(), json!({"token": "v-tok-1"}));
+        assert!(is_lease_managed("vercel", Some(dst.path())));
+
+        // The CLI caching the account name does not end the lease.
         save(
-            &vercel_auth_path(&src_ctx).unwrap(),
-            br#"{"token":"v-tok-1"}"#,
+            &dst_auth,
+            br#"{"token":"v-tok-1","userId":"u1","cachedUser":{"id":"u1"}}"#,
         )
         .unwrap();
-        let v_bundle = export_credential("vercel", &src_ctx).await.unwrap();
-        import_credential(&v_bundle, &dst_ctx, None, false)
-            .await
-            .unwrap();
+        assert!(is_lease_managed("vercel", Some(dst.path())));
+        let mut renewed = bundle.clone();
+        renewed.payload = json!({"token": "v-tok-2"});
         assert!(
-            fs::read_to_string(vercel_auth_path(&dst_ctx).unwrap())
+            !import_credential(&renewed, &dst_ctx, Some("other"), true)
+                .await
                 .unwrap()
-                .contains("v-tok-1")
         );
+        assert!(
+            !import_credential(&renewed, &dst_ctx, None, true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(read_dst(), json!({"token": "v-tok-2"}));
+
+        // A local sign-in does.
+        save(&dst_auth, &login("v-local", now + 3600)).unwrap();
+        assert!(!is_lease_managed("vercel", Some(dst.path())));
+        assert!(
+            !import_credential(&bundle, &dst_ctx, Some("grp"), true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(read_dst()["token"], "v-local");
+
+        // A classic token has no expiry; a sign-in bound to its machine cannot be copied.
+        save(&src_dir.join("auth.json"), br#"{"token":"classic"}"#).unwrap();
+        let classic = export_credential("vercel", &src_ctx).await.unwrap();
+        assert!(classic.expires_at.is_some_and(|exp| exp > now + 3600));
+        save(&src_dir.join("config.json"), br#"{"dpopLogin":true}"#).unwrap();
+        let err = export_credential("vercel", &src_ctx).await.unwrap_err();
+        assert!(err.to_string().contains("bound to its machine"), "{err}");
     }
 
     #[tokio::test]
@@ -1050,7 +1171,7 @@ mod tests {
         import_credential(&claude_bundle, &dst_ctx, Some("grp1"), false)
             .await
             .unwrap();
-        assert!(is_lease_managed("claude", dst.path()));
+        assert!(is_lease_managed("claude", Some(dst.path())));
         let dst_cl = fs::read_to_string(dst.path().join(".claude/.credentials.json")).unwrap();
         assert!(dst_cl.contains("cl-access-1"));
         assert!(dst_cl.contains("\"local\":\"keep\"") || dst_cl.contains("\"local\": \"keep\""));
@@ -1067,7 +1188,7 @@ mod tests {
             b"{\"local\":true}",
         )
         .unwrap();
-        assert!(!is_lease_managed("claude", dst.path()));
+        assert!(!is_lease_managed("claude", Some(dst.path())));
         assert!(
             !import_credential(&claude_bundle, &dst_ctx, Some("grp1"), true)
                 .await
@@ -1106,7 +1227,7 @@ mod tests {
                 .await
                 .unwrap()
         );
-        assert!(is_lease_managed("aws", dst.path()));
+        assert!(is_lease_managed("aws", Some(dst.path())));
         let dst_aws = fs::read_to_string(dst.path().join(".aws/credentials")).unwrap();
         assert!(dst_aws.contains("[prod]"));
         assert!(dst_aws.contains("PRODKEY"));
@@ -1124,7 +1245,7 @@ mod tests {
 
         // AWS lease cleanup removes [default] and lease marker while preserving non-default profiles
         clear_aws_lease(&dst_ctx).unwrap();
-        assert!(!is_lease_managed("aws", dst.path()));
+        assert!(!is_lease_managed("aws", Some(dst.path())));
         let after_clear = fs::read_to_string(dst.path().join(".aws/credentials")).unwrap();
         assert!(after_clear.contains("[prod]"));
         assert!(after_clear.contains("PRODKEY"));

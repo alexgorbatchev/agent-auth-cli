@@ -22,7 +22,7 @@ const abilities = {
   npm: { methods: ["oauth"], sync: "portable" },
   remarkable: { methods: ["pairing"] },
   twg: { methods: ["device"], logout: true },
-  vercel: { methods: ["device"], sync: "portable" },
+  vercel: { methods: ["device"], sync: "lease" },
 };
 
 const accounts = {

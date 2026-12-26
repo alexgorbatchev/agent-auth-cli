@@ -1,8 +1,8 @@
 //! Hub-coordinated credential sync and owner-backed short-lived leasing.
 //!
-//! Portable providers (`amp`, `docker`, `fly`, `gh`, `npm`, `vercel`) are exported from a signed-in
+//! Portable providers (`amp`, `docker`, `fly`, `gh`, `npm`) are exported from a signed-in
 //! source host and imported on selected target hosts in memory over the enrolled WebSocket.
-//! Rotating providers (`aws`, `claude`) persist only lease group membership (never secrets) so the
+//! Rotating providers (`aws`, `claude`, `vercel`) persist only lease group membership (never secrets) so the
 //! hub can request fresh short-lived access bundles from the source host before expiry and push
 //! renewals to leased targets.
 use super::{Hub, HubMessage, HubState, lock, log_action};
@@ -132,6 +132,8 @@ fn renewal_lead_secs(provider: &str) -> i64 {
     match provider {
         "aws" => 180,
         "claude" => 1200,
+        // The Vercel CLI renews a token only once it has expired.
+        "vercel" => -5,
         _ => 300,
     }
 }
