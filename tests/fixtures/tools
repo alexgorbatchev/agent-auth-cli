@@ -21,6 +21,7 @@ case "$tool $*" in
   "amp account list --json")
     if [ -f "$logged" ]; then echo '{"accounts":[{"active":false,"email":"wrong@example.com"},{"active":true,"email":"dana@example.com"}]}'; else echo '{"accounts":[]}'; fi ;;
   "fly auth whoami")
+    if [ -f "$HOME/no-login-date" ]; then echo 'Error: your flyctl session has expired. Run `fly auth login` to log in again' >&2; exit 1; fi
     [ -f "$logged" ] || { echo 'No access token available' >&2; exit 1; }; echo dana@example.com ;;
   "aws sts get-caller-identity --output json")
     [ -f "$logged" ] || { echo 'aws: [ERROR]: An error occurred (NoCredentials): Unable to locate credentials.' >&2; exit 253; }

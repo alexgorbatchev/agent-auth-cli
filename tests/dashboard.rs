@@ -3174,6 +3174,11 @@ async fn fleet_credential_sync_portable_and_owner_lease() {
             path,
             r#"#!/bin/sh
 if grep -q "access_token: fly-live-tok" "$HOME/.fly/config.yml" 2>/dev/null; then
+  # Like the real CLI, refuse a saved token that has no login date.
+  if ! grep -q "^last_login: 2" "$HOME/.fly/config.yml"; then
+    printf 'Error: your flyctl session has expired. Run `fly auth login` to log in again\n' >&2
+    exit 1
+  fi
   printf '{"email":"fly@example.test"}\n'
   exit 0
 fi
@@ -3206,7 +3211,7 @@ exit 1
     fs::create_dir_all(first.home.join(".fly")).unwrap();
     fs::write(
         first.home.join(".fly/config.yml"),
-        "access_token: fly-live-tok\nwire_guard_state:\n  peer: source-only\n",
+        "access_token: fly-live-tok\nlast_login: 2026-01-02T03:04:05Z\nwire_guard_state:\n  peer: source-only\n",
     )
     .unwrap();
     fs::create_dir_all(second.home.join(".fly")).unwrap();

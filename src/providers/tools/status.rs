@@ -73,6 +73,7 @@ impl Tool {
                     "not authenticated",
                     "you must be authenticated",
                     "no auth token",
+                    "session has expired",
                 ],
                 Self::Aws => &[
                     "unable to locate credentials",

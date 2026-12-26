@@ -361,22 +361,33 @@ fn export_vercel(ctx: &ProviderContext) -> Result<CredentialBundle> {
     })
 }
 
+/// Top-level scalar from the Fly.io config, without its quotes.
+fn fly_value(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let rest = line.strip_prefix(key)?.strip_prefix(':')?.trim();
+        let unquoted = rest.trim_matches(|c| c == '"' || c == '\'');
+        (!unquoted.is_empty()).then(|| unquoted.to_owned())
+    })
+}
+
 fn export_fly(ctx: &ProviderContext) -> Result<CredentialBundle> {
     let path = home_dir(ctx)?.join(".fly/config.yml");
     let Ok(text) = fs::read_to_string(&path) else {
         return Err(bad("no Fly.io credentials found"));
     };
-    let Some(token) = text.lines().find_map(|line| {
-        let rest = line.strip_prefix("access_token:")?.trim();
-        let unquoted = rest.trim_matches(|c| c == '"' || c == '\'');
-        (!unquoted.is_empty()).then(|| unquoted.to_owned())
-    }) else {
+    let Some(token) = fly_value(&text, "access_token") else {
         return Err(bad("no Fly.io access_token found"));
     };
+    let mut payload = json!({ "access_token": token });
+    // The CLI treats a saved token without a login date as expired. Keep the source's date, so
+    // the copy expires when the original sign-in does.
+    if let Some(date) = fly_value(&text, "last_login") {
+        payload["last_login"] = json!(date);
+    }
     Ok(CredentialBundle {
         provider: "fly".into(),
         mode: SyncMode::Portable,
-        payload: json!({ "access_token": token }),
+        payload,
         expires_at: None,
     })
 }
@@ -695,24 +706,26 @@ fn import_vercel(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()>
 }
 
 fn import_fly(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
-    let token = req_str(&bundle.payload, "access_token")?;
+    let mut fields = vec![("access_token", req_str(&bundle.payload, "access_token")?)];
+    if bundle.payload.get("last_login").is_some() {
+        fields.push(("last_login", req_str(&bundle.payload, "last_login")?));
+    }
     let path = home_dir(ctx)?.join(".fly/config.yml");
     let existing = fs::read_to_string(&path).unwrap_or_default();
-    let mut replaced = false;
-    let mut out = Vec::new();
+    let mut text = String::new();
+    for (key, value) in &fields {
+        text.push_str(&format!("{key}: {value}\n"));
+    }
     for line in existing.lines() {
-        if line.starts_with("access_token:") {
-            out.push(format!("access_token: {token}"));
-            replaced = true;
-        } else {
-            out.push(line.to_owned());
+        let replaced = fields.iter().any(|(key, _)| {
+            line.strip_prefix(key)
+                .is_some_and(|rest| rest.starts_with(':'))
+        });
+        if !replaced {
+            text.push_str(line);
+            text.push('\n');
         }
     }
-    if !replaced {
-        out.insert(0, format!("access_token: {token}"));
-    }
-    let mut text = out.join("\n");
-    text.push('\n');
     save(&path, text.as_bytes())
 }
 
@@ -924,15 +937,15 @@ mod tests {
         let src_ctx = test_ctx(src.path(), &bin);
         let dst_ctx = test_ctx(dst.path(), &bin);
 
-        // Fly: preserves target wire_guard_state
+        // Fly: carries the login date its CLI requires, preserves target wire_guard_state
         save(
             &src.path().join(".fly/config.yml"),
-            b"access_token: test-token\nwire_guard_state:\n  peer: source-only\n",
+            b"access_token: test-token\nlast_login: 2026-01-02T03:04:05.6-08:00\nwire_guard_state:\n  peer: source-only\n",
         )
         .unwrap();
         save(
             &dst.path().join(".fly/config.yml"),
-            b"access_token: old-token\nwire_guard_state:\n  peer: target-keep\n",
+            b"access_token: old-token\nlast_login: 2020-01-01T00:00:00Z\nwire_guard_state:\n  peer: target-keep\n",
         )
         .unwrap();
         let fly_bundle = export_credential("fly", &src_ctx).await.unwrap();
@@ -942,6 +955,8 @@ mod tests {
             .unwrap();
         let dst_fly = fs::read_to_string(dst.path().join(".fly/config.yml")).unwrap();
         assert!(dst_fly.contains("access_token: test-token"));
+        assert!(dst_fly.contains("last_login: 2026-01-02T03:04:05.6-08:00"));
+        assert!(!dst_fly.contains("2020-01-01"));
         assert!(dst_fly.contains("peer: target-keep"));
         assert!(!dst_fly.contains("source-only"));
 

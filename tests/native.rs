@@ -760,6 +760,14 @@ fn native_web_logins_verify_the_target_cli_and_keep_codes_private() {
 }
 
 #[test]
+fn an_expired_fly_session_is_signed_out() {
+    let fx = Fixture::new("fly", TOOLS);
+    fs::write(fx.0.path().join("no-login-date"), "").unwrap();
+    let result = fx.run(&["provider", "status", "fly"], None);
+    assert_eq!(result["status"], "unauthenticated", "{result}");
+}
+
+#[test]
 fn workspace_replays_only_this_sessions_callback() {
     use std::{io::Read, net::TcpListener};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
