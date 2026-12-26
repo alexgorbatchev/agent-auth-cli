@@ -32,6 +32,9 @@ fn write_fake_codex(dir: &Path) -> PathBuf {
 import json, os, sys, threading
 
 state_dir = os.environ.get("CODEX_HOME") or os.path.join(os.environ["HOME"], ".codex")
+# Codex refuses to start when CODEX_HOME names a missing directory.
+if "CODEX_HOME" in os.environ and not os.path.isdir(state_dir):
+    sys.exit("CODEX_HOME does not exist")
 os.makedirs(state_dir, exist_ok=True)
 auth_file = os.path.join(state_dir, "auth.json")
 delay_file = os.path.join(state_dir, "device_delay")

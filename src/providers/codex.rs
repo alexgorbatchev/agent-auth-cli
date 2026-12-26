@@ -13,7 +13,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+use std::{fs::DirBuilder, os::unix::fs::DirBuilderExt, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
@@ -31,6 +31,17 @@ struct AppServerClient {
     next_id: u64,
 }
 
+/// Point Codex at the context's home. Codex creates its default directory itself, but refuses to
+/// start when `CODEX_HOME` names a missing one.
+fn apply_codex_home(ctx: &ProviderContext, cmd: &mut Command) -> Result<()> {
+    if let Some(home) = &ctx.home {
+        let dir = home.join(".codex");
+        DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        cmd.env("CODEX_HOME", dir);
+    }
+    Ok(())
+}
+
 impl AppServerClient {
     async fn spawn(ctx: &ProviderContext) -> Result<Self> {
         let mut cmd = Command::new(&ctx.binary);
@@ -40,9 +51,7 @@ impl AppServerClient {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         ctx.apply_env(&mut cmd);
-        if let Some(home) = &ctx.home {
-            cmd.env("CODEX_HOME", home.join(".codex"));
-        }
+        apply_codex_home(ctx, &mut cmd)?;
         if ctx.extra_env.contains_key("AGENT_AUTH_FLEET_OWNER") {
             cmd.current_dir(ctx.home.as_ref().expect("broker has a private home"));
             for key in [
@@ -422,9 +431,7 @@ impl ProviderAdapter for CodexProvider {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         ctx.apply_env(&mut cmd);
-        if let Some(home) = &ctx.home {
-            cmd.env("CODEX_HOME", home.join(".codex"));
-        }
+        apply_codex_home(ctx, &mut cmd)?;
         process::configure_process_group(&mut cmd);
         let child = cmd.spawn().map_err(|e| super::launch_failed("codex", e))?;
         let pid = child.id();

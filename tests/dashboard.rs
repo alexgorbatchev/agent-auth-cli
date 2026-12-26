@@ -84,6 +84,9 @@ if sys.argv[1:2] != ["app-server"]:
     sys.exit(2)
 
 state_dir = os.environ.get("CODEX_HOME") or os.path.join(os.environ["HOME"], ".codex")
+# Codex refuses to start when CODEX_HOME names a missing directory.
+if "CODEX_HOME" in os.environ and not os.path.isdir(state_dir):
+    sys.exit("CODEX_HOME does not exist")
 auth_file = os.path.join(state_dir, "auth.json")
 
 for raw in sys.stdin:
@@ -2671,6 +2674,7 @@ fn fake_owner(path: &Path) {
 import os,sys,json,base64,time
 assert os.environ["NO_BROWSER"]=="1"
 assert os.path.realpath(os.environ["CODEX_HOME"])==os.path.join(os.getcwd(),".codex")
+if not os.path.isdir(os.environ["CODEX_HOME"]): sys.exit("CODEX_HOME does not exist")
 for line in sys.stdin:
     msg=json.loads(line)
     method=msg["method"]

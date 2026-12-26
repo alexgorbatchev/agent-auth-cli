@@ -7,7 +7,7 @@ use crate::{
         lease::Grant,
         tokens::{Tokens, save},
     },
-    error::Result,
+    error::{AuthError, Result},
     process,
     protocol::{AuthMethod, ProviderAuthState},
     providers::{
@@ -155,6 +155,11 @@ fn unavailable() -> ApiError {
         "Check the hub's Codex installation and writable state directory.",
     )
 }
+/// The page shows general advice, so the hub's log has to name the cause.
+fn log_failure(step: &str, error: &AuthError) {
+    let cause = error.to_detail(dirs::home_dir().as_deref()).message;
+    eprintln!("[hub] Codex fleet sign-in could not {step}: {cause}");
+}
 fn conflict() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
@@ -235,13 +240,17 @@ pub(super) async fn start(
         let login = CodexProvider
             .start_session(AuthMethod::Device, &ctx, Duration::from_secs(20))
             .await?;
-        Ok::<_, crate::error::AuthError>((ctx, login))
+        Ok::<_, AuthError>((ctx, login))
     }
     .await;
-    let Ok((ctx, login)) = result else {
-        lock(&job).finish("failed");
-        let _ = fs::remove_dir_all(home);
-        return Err(unavailable());
+    let (ctx, login) = match result {
+        Ok(started) => started,
+        Err(e) => {
+            log_failure("start", &e);
+            lock(&job).finish("failed");
+            let _ = fs::remove_dir_all(home);
+            return Err(unavailable());
+        }
     };
     log_action(&state, &headers, &input.machines.join(","), "fleet/codex");
     let view = {
@@ -361,7 +370,11 @@ async fn maintain(
         }
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         if refresh && current.as_ref().is_none_or(|(exp, _)| *exp <= now + 300) {
-            let refreshed = codex::fleet_access(&ctx).await.ok().and_then(|access| {
+            let access = codex::fleet_access(&ctx).await;
+            if let (Some(_), Err(e)) = (&initial, &access) {
+                log_failure("finish", e);
+            }
+            let refreshed = access.ok().and_then(|access| {
                 let grant = Grant {
                     group: id.clone(),
                     access,
