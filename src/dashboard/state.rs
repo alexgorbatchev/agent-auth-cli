@@ -358,7 +358,15 @@ impl Dashboard {
 
     async fn run_status(&self, adapter: &dyn ProviderAdapter) -> Option<ProviderStatusReport> {
         let result = match self.context(adapter) {
-            Ok(ctx) => adapter.status(&ctx, CHECK_TIMEOUT).await,
+            Ok(ctx) => {
+                let result = adapter.status(&ctx, CHECK_TIMEOUT).await;
+                if adapter.id() == "gh"
+                    && let Ok(report) = &result
+                {
+                    super::sync::settle_gh_lease(&ctx, report.status).await;
+                }
+                result
+            }
             Err(err) => Err(err),
         };
         match result {

@@ -17,7 +17,7 @@ const abilities = {
   docker: { methods: ["device"], sync: "portable" },
   fly: { methods: ["oauth"], sync: "portable" },
   gcloud: { methods: ["oauth"] },
-  gh: { methods: ["device"], sync: "portable" },
+  gh: { methods: ["device"], sync: "lease" },
   "issue-tracker": { methods: ["device"] },
   npm: { methods: ["oauth"], sync: "portable" },
   remarkable: { methods: ["pairing"] },

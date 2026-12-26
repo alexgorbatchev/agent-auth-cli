@@ -1,8 +1,8 @@
 //! Hub-coordinated credential sync and owner-backed short-lived leasing.
 //!
-//! Portable providers (`amp`, `docker`, `fly`, `gh`, `npm`) are exported from a signed-in
+//! Portable providers (`amp`, `docker`, `fly`, `npm`) are exported from a signed-in
 //! source host and imported on selected target hosts in memory over the enrolled WebSocket.
-//! Rotating providers (`aws`, `claude`, `vercel`) persist only lease group membership (never secrets) so the
+//! Rotating providers (`aws`, `claude`, `gh`, `vercel`) persist only lease group membership (never secrets) so the
 //! hub can request fresh short-lived access bundles from the source host before expiry and push
 //! renewals to leased targets.
 use super::{Hub, HubMessage, HubState, lock, log_action};
@@ -24,6 +24,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -82,7 +83,12 @@ impl SyncBroker {
                 let _ = fs::remove_file(&path);
                 continue;
             }
-            self.spawn(maintain_lease(hub.clone(), self.root.clone(), group, None));
+            self.spawn(maintain_lease(
+                hub.clone(),
+                self.root.clone(),
+                group.clone(),
+                Delivery::new(&group.provider, None),
+            ));
         }
         Ok(())
     }
@@ -131,7 +137,10 @@ fn error_message(body: &Value, status: u16) -> String {
 fn renewal_lead_secs(provider: &str) -> i64 {
     match provider {
         "aws" => 180,
-        "claude" => 1200,
+        // The source renews Claude and GitHub logins this close to expiry, not before. GitHub
+        // ends the old token at once, so ask as soon as the source would renew it.
+        "claude" => 295,
+        "gh" => 595,
         // The Vercel CLI renews a token only once it has expired.
         "vercel" => -5,
         _ => 300,
@@ -348,11 +357,12 @@ pub(super) async fn sync_credentials(
         };
         let _ = store::ensure_runtime_dir(&state.sync.root);
         if save(&group_path(&state.sync.root, &id), &group).is_ok() {
+            let delivery = Delivery::new(&group.provider, Some(&bundle));
             state.sync.spawn(maintain_lease(
                 state.hub.clone(),
                 state.sync.root.clone(),
                 group,
-                bundle.expires_at,
+                delivery,
             ));
             Some(id)
         } else {
@@ -372,18 +382,115 @@ pub(super) async fn sync_credentials(
     }))
 }
 
+fn now_secs() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
+}
+
+/// Delay before asking again after `failures` attempts in a row went wrong.
+fn retry_delay_secs(failures: u32) -> i64 {
+    (60 << failures.saturating_sub(1).min(3)).min(300)
+}
+
+/// Identifies a credential without keeping it.
+fn seal(bundle: &CredentialBundle) -> [u8; 32] {
+    Sha256::digest(bundle.payload.to_string()).into()
+}
+
+/// What the hub knows about delivering a lease. Holds no secrets.
+struct Delivery {
+    lead: i64,
+    expires_at: Option<i64>,
+    current: Option<[u8; 32]>,
+    /// The source is not asked for a due renewal before this time.
+    ask_after: i64,
+    ask_failures: u32,
+    /// Members without the current credential: when to try next, and failures so far.
+    waiting: BTreeMap<String, (i64, u32)>,
+}
+
+impl Delivery {
+    /// `delivered` is the credential every member already holds, if any.
+    fn new(provider: &str, delivered: Option<&CredentialBundle>) -> Self {
+        Self {
+            lead: renewal_lead_secs(provider),
+            expires_at: delivered.and_then(|bundle| bundle.expires_at),
+            current: delivered.map(seal),
+            ask_after: 0,
+            ask_failures: 0,
+            waiting: BTreeMap::new(),
+        }
+    }
+
+    fn renewal_due(&self, now: i64) -> bool {
+        now >= self.ask_after && self.expires_at.is_none_or(|exp| now >= exp - self.lead)
+    }
+
+    /// Members to deliver to now: online, without the current credential, and not backing off.
+    fn ready(&self, now: i64, online: &[String]) -> Vec<String> {
+        self.waiting
+            .iter()
+            .filter(|(name, (after, _))| now >= *after && online.contains(name))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    fn source_failed(&mut self, now: i64) {
+        self.ask_failures += 1;
+        self.ask_after = now + retry_delay_secs(self.ask_failures);
+        for (after, _) in self.waiting.values_mut() {
+            *after = (*after).max(self.ask_after);
+        }
+    }
+
+    /// The source may still hold the same credential when it is not ready to renew.
+    fn source_answered<'a>(
+        &mut self,
+        now: i64,
+        bundle: &CredentialBundle,
+        members: impl Iterator<Item = &'a String>,
+    ) {
+        self.ask_failures = 0;
+        self.ask_after = now + 60;
+        self.expires_at = bundle.expires_at;
+        let seal = seal(bundle);
+        if self.current != Some(seal) {
+            self.current = Some(seal);
+            self.waiting = members.map(|name| (name.clone(), (0, 0))).collect();
+        }
+    }
+
+    fn delivery_failed(&mut self, now: i64, name: &str) {
+        if let Some((after, failures)) = self.waiting.get_mut(name) {
+            *failures += 1;
+            *after = now + retry_delay_secs(*failures);
+        }
+    }
+}
+
+async fn request_bundle(hub: &Arc<Hub>, group: &LeaseGroup) -> Option<CredentialBundle> {
+    let reply = hub
+        .send(&group.source, |id| HubMessage::ExportCredential {
+            id,
+            provider: group.provider.clone(),
+        })
+        .await;
+    match reply {
+        Ok((200, body)) => serde_json::from_value(body).ok(),
+        _ => None,
+    }
+}
+
 async fn maintain_lease(
     hub: Arc<Hub>,
     root: PathBuf,
     mut group: LeaseGroup,
-    mut expires_at: Option<i64>,
+    mut delivery: Delivery,
 ) {
     let path = group_path(&root, &group.id);
     let mut stop = hub.shutdown.subscribe();
     let mut changes = hub.events.subscribe();
     let mut tick = tokio::time::interval(Duration::from_secs(60));
     tick.tick().await;
-    let lead = renewal_lead_secs(&group.provider);
 
     loop {
         let source_still_enrolled = hub
@@ -404,49 +511,54 @@ async fn maintain_lease(
             let _ = save(&path, &group);
         }
 
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        if expires_at.is_none_or(|exp| now >= exp - lead)
-            && let Ok((200, body)) = hub
-                .send(&group.source, |id| HubMessage::ExportCredential {
-                    id,
-                    provider: group.provider.clone(),
-                })
-                .await
-            && let Ok(bundle) = serde_json::from_value::<CredentialBundle>(body)
+        let now = now_secs();
+        let online = hub.online();
+        if online.contains(&group.source)
+            && (delivery.renewal_due(now) || !delivery.ready(now, &online).is_empty())
         {
-            expires_at = bundle.expires_at;
-            let mut dropped = Vec::new();
-            let mut jobs = JoinSet::new();
-            for target in group.members.keys().cloned() {
-                let hub = hub.clone();
-                let bundle = bundle.clone();
-                let gid = group.id.clone();
-                jobs.spawn(async move {
-                    let res = hub
-                        .send(&target, |id| HubMessage::ImportCredential {
-                            id,
-                            bundle,
-                            group: Some(gid),
-                            renew: true,
-                        })
-                        .await;
-                    (target, res)
-                });
-            }
-            while let Some(joined) = jobs.join_next().await {
-                if let Ok((target, Ok((409, _)))) = joined {
-                    dropped.push(target);
+            if let Some(bundle) = request_bundle(&hub, &group).await {
+                delivery.source_answered(now, &bundle, group.members.keys());
+                let mut jobs = JoinSet::new();
+                for target in delivery.ready(now, &hub.online()) {
+                    let hub = hub.clone();
+                    let bundle = bundle.clone();
+                    let gid = group.id.clone();
+                    jobs.spawn(async move {
+                        let res = hub
+                            .send(&target, |id| HubMessage::ImportCredential {
+                                id,
+                                bundle,
+                                group: Some(gid),
+                                renew: true,
+                            })
+                            .await;
+                        (target, res)
+                    });
                 }
-            }
-            if !dropped.is_empty() {
-                for target in dropped {
-                    group.members.remove(&target);
+                let mut dropped = false;
+                while let Some(joined) = jobs.join_next().await {
+                    match joined {
+                        Ok((target, Ok((200, _)))) => {
+                            delivery.waiting.remove(&target);
+                        }
+                        Ok((target, Ok((409, _)))) => {
+                            delivery.waiting.remove(&target);
+                            group.members.remove(&target);
+                            dropped = true;
+                        }
+                        Ok((target, _)) => delivery.delivery_failed(now_secs(), &target),
+                        Err(_) => {}
+                    }
                 }
-                if group.members.is_empty() {
-                    let _ = fs::remove_file(&path);
-                    return;
+                if dropped {
+                    if group.members.is_empty() {
+                        let _ = fs::remove_file(&path);
+                        return;
+                    }
+                    let _ = save(&path, &group);
                 }
-                let _ = save(&path, &group);
+            } else {
+                delivery.source_failed(now);
             }
         }
 
@@ -455,5 +567,60 @@ async fn maintain_lease(
             _ = tick.tick() => {}
             _ = changes.recv() => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn bundle(token: &str, expires_at: i64) -> CredentialBundle {
+        CredentialBundle {
+            provider: "claude".into(),
+            mode: SyncMode::Lease,
+            payload: json!({ "token": token }),
+            expires_at: Some(expires_at),
+        }
+    }
+
+    #[test]
+    fn renewals_wait_for_a_new_credential_and_for_absent_members() {
+        let names = ["a".to_owned(), "b".to_owned()];
+        let mut delivery = Delivery::new("claude", Some(&bundle("one", 10_000)));
+        assert!(!delivery.renewal_due(9_000));
+        assert!(delivery.renewal_due(9_705));
+
+        // The source has not renewed yet: nothing to deliver, and no question for a minute.
+        delivery.source_answered(9_705, &bundle("one", 10_000), names.iter());
+        assert!(delivery.ready(9_705, &names).is_empty());
+        assert!(!delivery.renewal_due(9_706));
+        assert!(delivery.renewal_due(9_765));
+
+        // A new credential goes to whoever is online. The absent member stays due.
+        delivery.source_answered(9_765, &bundle("two", 40_000), names.iter());
+        assert!(!delivery.renewal_due(9_900));
+        assert_eq!(delivery.ready(9_765, &names[..1]), ["a"]);
+        delivery.waiting.remove("a");
+        assert!(delivery.ready(20_000, &names[..1]).is_empty());
+        assert_eq!(delivery.ready(20_000, &names), ["b"]);
+
+        // Failures back off, separately for the member and the source.
+        delivery.delivery_failed(20_000, "b");
+        assert!(delivery.ready(20_059, &names).is_empty());
+        assert_eq!(delivery.ready(20_060, &names), ["b"]);
+        delivery.source_failed(39_800);
+        assert!(!delivery.renewal_due(39_859));
+        assert!(delivery.ready(39_859, &names).is_empty());
+        assert!(delivery.renewal_due(39_860));
+        assert_eq!(
+            [1, 2, 3, 4, 40].map(retry_delay_secs),
+            [60, 120, 240, 300, 300]
+        );
+    }
+
+    #[test]
+    fn a_resumed_lease_asks_at_once() {
+        assert!(Delivery::new("gh", None).renewal_due(0));
     }
 }

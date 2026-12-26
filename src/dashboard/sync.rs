@@ -1,10 +1,11 @@
 //! Portable credential export/import and owner-backed short-lived leasing for fleet sync.
 //!
 //! Credentials flow only over the authenticated hub<->machine WebSocket (`HubMessage`) and are
-//! never written to hub disk or logs. Rotating providers (`aws`, `claude`, `vercel`) export only short-lived
+//! never written to hub disk or logs. Rotating providers (`aws`, `claude`, `gh`, `vercel`) export only short-lived
 //! access credentials; the source machine retains its refresh token and renews targets centrally.
 use crate::{
     error::{AuthError, Result},
+    protocol::ProviderAuthState,
     providers::ProviderContext,
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
@@ -31,8 +32,8 @@ pub enum SyncMode {
 
 pub fn sync_mode(provider: &str) -> SyncMode {
     match provider {
-        "amp" | "docker" | "fly" | "gh" | "npm" => SyncMode::Portable,
-        "aws" | "claude" | "vercel" => SyncMode::Lease,
+        "amp" | "docker" | "fly" | "npm" => SyncMode::Portable,
+        "aws" | "claude" | "gh" | "vercel" => SyncMode::Lease,
         _ => SyncMode::None,
     }
 }
@@ -133,6 +134,9 @@ fn xdg_dir(home: Option<&Path>, var: &str, fallback_rel: &str) -> Result<PathBuf
     Ok(resolve_home(home)?.join(fallback_rel))
 }
 
+/// Some tokens carry no expiry. The hub looks again this often in case the source signs in anew.
+const NO_EXPIRY_RECHECK_SECS: i64 = 24 * 60 * 60;
+
 fn lease_marker_path(home: &Path, provider: &str) -> PathBuf {
     home.join(".config/agent-auth/leases")
         .join(format!("{provider}.json"))
@@ -159,12 +163,16 @@ fn write_marker(
     save(&path, &body)
 }
 
-/// What a lease marker covers: the credential file, or only the token for Vercel, whose CLI
-/// rewrites the rest of its file to cache the account name.
+/// What a lease marker covers. For Claude and Vercel that is only the token, because their CLIs
+/// rewrite the rest of the file with MCP sign-ins and account names.
 fn leased_content(provider: &str, home: Option<&Path>) -> Option<Vec<u8>> {
     match provider {
         "aws" => fs::read(resolve_home(home).ok()?.join(".aws/credentials")).ok(),
-        "claude" => fs::read(resolve_home(home).ok()?.join(".claude/.credentials.json")).ok(),
+        "claude" => {
+            let path = resolve_home(home).ok()?.join(".claude/.credentials.json");
+            let data: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+            claude_token(data.get("claudeAiOauth")?)
+        }
         "vercel" => {
             let data: Value =
                 serde_json::from_slice(&fs::read(vercel_dir(home).ok()?.join("auth.json")).ok()?)
@@ -175,26 +183,45 @@ fn leased_content(provider: &str, home: Option<&Path>) -> Option<Vec<u8>> {
     }
 }
 
+fn claude_token(oauth: &Value) -> Option<Vec<u8>> {
+    Some(oauth.get("accessToken")?.as_str()?.as_bytes().to_vec())
+}
+
 /// Whether the provider's current credential is one a lease installed. `home` is the configured
 /// provider home, if any.
 pub fn is_lease_managed(provider: &str, home: Option<&Path>) -> bool {
     let marker = resolve_home(home)
         .ok()
         .and_then(|dir| read_marker(&dir, provider));
-    marker.is_some_and(|marker| holds_marked_content(provider, home, &marker))
+    marker.is_some_and(|marker| match provider {
+        // Only the GitHub CLI can read its keyring. `settle_gh_lease` removes a stale marker.
+        "gh" => true,
+        _ => leased_content(provider, home).is_some_and(|bytes| digest(&bytes) == marker.digest),
+    })
 }
 
-fn holds_marked_content(provider: &str, home: Option<&Path>, marker: &LeaseMarker) -> bool {
-    leased_content(provider, home).is_some_and(|bytes| digest(&bytes) == marker.digest)
+/// Forget a GitHub lease once this machine has signed out or signed in on its own.
+pub(crate) async fn settle_gh_lease(ctx: &ProviderContext, status: ProviderAuthState) {
+    let Ok(home) = home_dir(ctx) else { return };
+    let Some(marker) = read_marker(&home, "gh") else {
+        return;
+    };
+    let replaced = match status {
+        ProviderAuthState::Authenticated => gh_token(ctx, &gh_host())
+            .await
+            .is_ok_and(|token| digest(token.as_bytes()) != marker.digest),
+        ProviderAuthState::Unauthenticated => true,
+        _ => false,
+    };
+    if replaced {
+        let _ = fs::remove_file(lease_marker_path(&home, "gh"));
+    }
 }
 
 pub(crate) fn aws_lease_session_expires_at(home: &Path) -> Option<i64> {
-    let marker = read_marker(home, "aws")?;
-    let current = fs::read(home.join(".aws/credentials")).ok()?;
-    if digest(&current) != marker.digest {
-        return None;
-    }
-    marker.session_expires_at
+    is_lease_managed("aws", Some(home))
+        .then(|| read_marker(home, "aws"))??
+        .session_expires_at
 }
 
 pub(crate) fn clear_aws_lease(ctx: &ProviderContext) -> Result<()> {
@@ -215,12 +242,17 @@ pub(crate) fn clear_aws_lease(ctx: &ProviderContext) -> Result<()> {
     Ok(())
 }
 
-/// Whether a renewal for `group` may replace the credential on this machine.
-fn may_renew(ctx: &ProviderContext, provider: &str, group: Option<&str>) -> Result<bool> {
+/// Whether a renewal for `group` may replace `current`, the credential on this machine.
+fn may_renew(
+    ctx: &ProviderContext,
+    provider: &str,
+    group: Option<&str>,
+    current: Option<Vec<u8>>,
+) -> Result<bool> {
     let marker = read_marker(&home_dir(ctx)?, provider);
     Ok(marker.is_some_and(|marker| {
         Some(marker.group.as_str()) == group
-            && holds_marked_content(provider, ctx.home.as_deref(), &marker)
+            && current.is_some_and(|bytes| digest(&bytes) == marker.digest)
     }))
 }
 
@@ -279,29 +311,57 @@ pub async fn export_credential(provider: &str, ctx: &ProviderContext) -> Result<
         "fly" => export_fly(ctx),
         "docker" => export_docker(ctx).await,
         "aws" => export_aws(ctx).await,
-        "claude" => export_claude(ctx),
+        "claude" => export_claude(ctx).await,
         _ => Err(AuthError::InvalidInput(format!(
             "{provider} does not support credential sync"
         ))),
     }
 }
 
-async fn export_gh(ctx: &ProviderContext) -> Result<CredentialBundle> {
-    let host = std::env::var("GH_HOST")
+fn gh_host() -> String {
+    std::env::var("GH_HOST")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "github.com".to_owned());
+        .unwrap_or_else(|| "github.com".to_owned())
+}
+
+/// The CLI renews an expiring token that is close to its end before it prints it.
+async fn gh_token(ctx: &ProviderContext, host: &str) -> Result<String> {
     let mut cmd = cmd_for(ctx);
-    cmd.args(["auth", "token", "--hostname", &host]);
-    let token = run_capture(cmd, None).await?.trim().to_owned();
+    cmd.args(["auth", "token", "--hostname", host]);
+    Ok(run_capture(cmd, None).await?.trim().to_owned())
+}
+
+async fn export_gh(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let host = gh_host();
+    let token = gh_token(ctx, &host).await?;
     if token.is_empty() {
         return Err(AuthError::InvalidInput("no GitHub CLI token found".into()));
     }
+    let mut cmd = cmd_for(ctx);
+    cmd.args([
+        "auth",
+        "status",
+        "--hostname",
+        &host,
+        "--active",
+        "--json",
+        "hosts",
+    ]);
+    let status: Value = serde_json::from_str(&run_capture(cmd, None).await?)?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let expires_at = match status["hosts"][&host][0]["tokenExpiresAt"].as_str() {
+        Some(text) => match OffsetDateTime::parse(text, &Rfc3339) {
+            Ok(exp) if exp.unix_timestamp() > now => exp.unix_timestamp(),
+            _ => return Err(bad("GitHub access token is expired")),
+        },
+        None => now + NO_EXPIRY_RECHECK_SECS,
+    };
     Ok(CredentialBundle {
         provider: "gh".into(),
-        mode: SyncMode::Portable,
+        mode: SyncMode::Lease,
         payload: json!({ "host": host, "token": token }),
-        expires_at: None,
+        expires_at: Some(expires_at),
     })
 }
 
@@ -384,8 +444,7 @@ async fn export_vercel(ctx: &ProviderContext) -> Result<CredentialBundle> {
     let expires_at = match auth.get("expiresAt").and_then(Value::as_i64) {
         Some(exp) if exp <= now => return Err(bad("Vercel access token is expired")),
         Some(exp) => exp,
-        // Classic tokens carry no expiry. Look again daily in case the source signs in anew.
-        None => now + 24 * 60 * 60,
+        None => now + NO_EXPIRY_RECHECK_SECS,
     };
     Ok(CredentialBundle {
         provider: "vercel".into(),
@@ -587,15 +646,32 @@ async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
     })
 }
 
-fn export_claude(ctx: &ProviderContext) -> Result<CredentialBundle> {
+fn read_claude_oauth(ctx: &ProviderContext) -> Result<Map<String, Value>> {
     let path = home_dir(ctx)?.join(".claude/.credentials.json");
     let Ok(text) = fs::read_to_string(&path) else {
         return Err(bad("no Claude file credentials found on source host"));
     };
     let data: Value = serde_json::from_str(&text)?;
-    let Some(oauth) = data.get("claudeAiOauth").and_then(Value::as_object) else {
-        return Err(bad("no Claude OAuth credentials found"));
-    };
+    match data.get("claudeAiOauth").and_then(Value::as_object) {
+        Some(oauth) => Ok(oauth.clone()),
+        None => Err(bad("no Claude OAuth credentials found")),
+    }
+}
+
+async fn export_claude(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    use crate::providers::{ProviderAdapter, claude::ClaudeProvider};
+
+    let mut oauth = read_claude_oauth(ctx)?;
+    let soon = (OffsetDateTime::now_utc().unix_timestamp() + 300) * 1000;
+    if oauth
+        .get("expiresAt")
+        .and_then(Value::as_i64)
+        .is_some_and(|exp| exp < soon)
+    {
+        // The CLI renews a login near its end only when it calls the service. A usage check does.
+        let _ = ClaudeProvider.usage(ctx, Duration::from_secs(20)).await;
+        oauth = read_claude_oauth(ctx)?;
+    }
     let Some(access) = oauth
         .get("accessToken")
         .and_then(Value::as_str)
@@ -648,7 +724,7 @@ pub async fn import_credential(
         )));
     }
     match bundle.provider.as_str() {
-        "gh" => import_gh(bundle, ctx).await.map(|()| true),
+        "gh" => import_gh(bundle, ctx, group, renew).await,
         "amp" => import_amp(bundle, ctx).map(|()| true),
         "npm" => import_npm(bundle, ctx).map(|()| true),
         "vercel" => import_vercel(bundle, ctx, group, renew),
@@ -663,17 +739,27 @@ pub async fn import_credential(
     }
 }
 
-async fn import_gh(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
-    let host = bundle
-        .payload
-        .get("host")
-        .and_then(Value::as_str)
-        .unwrap_or("github.com");
+async fn import_gh(
+    bundle: &CredentialBundle,
+    ctx: &ProviderContext,
+    group: Option<&str>,
+    renew: bool,
+) -> Result<bool> {
+    let host = req_str(&bundle.payload, "host")?;
     let token = req_str(&bundle.payload, "token")?;
+    if renew {
+        let current = gh_token(ctx, host).await.ok().map(String::into_bytes);
+        if !may_renew(ctx, "gh", group, current)? {
+            return Ok(false);
+        }
+    }
     let mut cmd = cmd_for(ctx);
     cmd.args(["auth", "login", "--hostname", host, "--with-token"]);
     let _ = run_capture(cmd, Some(&format!("{token}\n"))).await?;
-    Ok(())
+    if let Some(g) = group {
+        write_marker(&home_dir(ctx)?, "gh", g, token.as_bytes(), None)?;
+    }
+    Ok(true)
 }
 
 fn import_amp(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
@@ -733,7 +819,14 @@ fn import_vercel(
     group: Option<&str>,
     renew: bool,
 ) -> Result<bool> {
-    if renew && !may_renew(ctx, "vercel", group)? {
+    if renew
+        && !may_renew(
+            ctx,
+            "vercel",
+            group,
+            leased_content("vercel", ctx.home.as_deref()),
+        )?
+    {
         return Ok(false);
     }
     let token = req_str(&bundle.payload, "token")?;
@@ -854,7 +947,14 @@ fn import_aws(
 ) -> Result<bool> {
     let home = home_dir(ctx)?;
     let creds_path = home.join(".aws/credentials");
-    if renew && !may_renew(ctx, "aws", group)? {
+    if renew
+        && !may_renew(
+            ctx,
+            "aws",
+            group,
+            leased_content("aws", ctx.home.as_deref()),
+        )?
+    {
         return Ok(false);
     }
     let key_id = req_str(&bundle.payload, "access_key_id")?;
@@ -888,7 +988,14 @@ fn import_claude(
 ) -> Result<bool> {
     let home = home_dir(ctx)?;
     let creds_path = home.join(".claude/.credentials.json");
-    if renew && !may_renew(ctx, "claude", group)? {
+    if renew
+        && !may_renew(
+            ctx,
+            "claude",
+            group,
+            leased_content("claude", ctx.home.as_deref()),
+        )?
+    {
         return Ok(false);
     }
     let Some(incoming) = bundle
@@ -898,6 +1005,9 @@ fn import_claude(
     else {
         return Err(bad("missing claudeAiOauth"));
     };
+    let Some(token) = claude_token(&bundle.payload["claudeAiOauth"]) else {
+        return Err(bad("missing Claude accessToken"));
+    };
     let mut existing = fs::read_to_string(&creds_path)
         .ok()
         .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
@@ -906,7 +1016,7 @@ fn import_claude(
     let body = serde_json::to_vec_pretty(&existing)?;
     save(&creds_path, &body)?;
     if let Some(g) = group {
-        write_marker(&home, "claude", g, &body, None)?;
+        write_marker(&home, "claude", g, &token, None)?;
     }
     Ok(true)
 }
@@ -943,10 +1053,10 @@ mod tests {
 
     #[test]
     fn sync_mode_classifies_all_providers() {
-        for p in ["amp", "docker", "fly", "gh", "npm"] {
+        for p in ["amp", "docker", "fly", "npm"] {
             assert_eq!(sync_mode(p), SyncMode::Portable, "{p}");
         }
-        for p in ["aws", "claude", "vercel"] {
+        for p in ["aws", "claude", "gh", "vercel"] {
             assert_eq!(sync_mode(p), SyncMode::Lease, "{p}");
         }
         for p in [
@@ -1133,6 +1243,119 @@ cd '{}' || exit 1
         assert!(err.to_string().contains("bound to its machine"), "{err}");
     }
 
+    fn script(path: PathBuf, body: &str) -> PathBuf {
+        fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn gh_leases_the_access_token_until_a_local_sign_in_or_sign_out() {
+        use ProviderAuthState::{Authenticated, Error, Unauthenticated};
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let bin = script(
+            src.path().join("fake-gh"),
+            r#"case "$1 $2" in
+  "auth token") cat "$HOME/token" ;;
+  "auth status") cat "$HOME/status.json" ;;
+  "auth login") cat > "$HOME/token" ;;
+esac
+"#,
+        );
+        let src_ctx = test_ctx(src.path(), &bin);
+        let dst_ctx = test_ctx(dst.path(), &bin);
+        let host = gh_host();
+        let now = OffsetDateTime::now_utc();
+        let source = |token: &str, expires: Option<OffsetDateTime>| {
+            let mut entry = json!({"active": true, "state": "success"});
+            if let Some(at) = expires {
+                entry["tokenExpiresAt"] = json!(at.format(&Rfc3339).unwrap());
+            }
+            fs::write(src.path().join("token"), format!("{token}\n")).unwrap();
+            let status = json!({"hosts": {&host: [entry]}}).to_string();
+            fs::write(src.path().join("status.json"), status).unwrap();
+        };
+        let held = || fs::read_to_string(dst.path().join("token")).unwrap();
+        let managed = || is_lease_managed("gh", Some(dst.path()));
+
+        source("gho_plain", None);
+        let plain = export_credential("gh", &src_ctx).await.unwrap();
+        assert!(plain.expires_at.unwrap() > now.unix_timestamp() + 3600);
+        source("gho_old", Some(now - time::Duration::minutes(1)));
+        assert!(export_credential("gh", &src_ctx).await.is_err());
+        source("gho_1", Some(now + time::Duration::hours(8)));
+        let bundle = export_credential("gh", &src_ctx).await.unwrap();
+        assert_eq!(bundle.mode, SyncMode::Lease);
+        assert_eq!(bundle.expires_at, Some(now.unix_timestamp() + 8 * 3600));
+
+        assert!(
+            import_credential(&bundle, &dst_ctx, Some("grp"), false)
+                .await
+                .unwrap()
+        );
+        assert_eq!(held(), "gho_1\n");
+        settle_gh_lease(&dst_ctx, Authenticated).await;
+        settle_gh_lease(&dst_ctx, Error).await;
+        assert!(managed());
+
+        source("gho_2", Some(now + time::Duration::hours(16)));
+        let renewed = export_credential("gh", &src_ctx).await.unwrap();
+        for (group, accepted) in [("other", false), ("grp", true)] {
+            let result = import_credential(&renewed, &dst_ctx, Some(group), true).await;
+            assert_eq!(result.unwrap(), accepted, "{group}");
+        }
+        assert_eq!(held(), "gho_2\n");
+
+        // A local sign-in is kept, whether or not a check has noticed it yet.
+        fs::write(dst.path().join("token"), "gho_local\n").unwrap();
+        assert!(
+            !import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(held(), "gho_local\n");
+        settle_gh_lease(&dst_ctx, Authenticated).await;
+        assert!(!managed());
+
+        import_credential(&renewed, &dst_ctx, Some("grp"), false)
+            .await
+            .unwrap();
+        assert!(managed());
+        settle_gh_lease(&dst_ctx, Unauthenticated).await;
+        assert!(!managed());
+    }
+
+    #[tokio::test]
+    async fn an_idle_claude_source_renews_before_it_is_leased() {
+        let src = tempfile::tempdir().unwrap();
+        let creds = src.path().join(".claude/.credentials.json");
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let login = |token: &str, exp: i64| {
+            json!({"claudeAiOauth": {"accessToken": token, "refreshToken": "r", "expiresAt": exp * 1000}})
+                .to_string()
+        };
+        // Like the real CLI, only a run that calls the service renews the login.
+        let bin = script(
+            src.path().join("fake-claude"),
+            r#"[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
+"#,
+        );
+        let ctx = test_ctx(src.path(), &bin);
+        fs::write(src.path().join("renewed.json"), login("new", now + 28_800)).unwrap();
+
+        save(&creds, login("fresh", now + 900).as_bytes()).unwrap();
+        let bundle = export_credential("claude", &ctx).await.unwrap();
+        assert_eq!(bundle.payload["claudeAiOauth"]["accessToken"], "fresh");
+
+        for left in [240, -600] {
+            save(&creds, login("old", now + left).as_bytes()).unwrap();
+            let bundle = export_credential("claude", &ctx).await.unwrap();
+            assert_eq!(bundle.payload["claudeAiOauth"]["accessToken"], "new");
+        }
+    }
+
     #[tokio::test]
     async fn lease_providers_strip_refresh_tokens_and_respect_local_override() {
         let src = tempfile::tempdir().unwrap();
@@ -1177,6 +1400,20 @@ cd '{}' || exit 1
         assert!(dst_cl.contains("\"local\":\"keep\"") || dst_cl.contains("\"local\": \"keep\""));
         assert!(!dst_cl.contains("cl-refresh-secret"));
         // Renewal succeeds while unmodified
+        assert!(
+            import_credential(&claude_bundle, &dst_ctx, Some("grp1"), true)
+                .await
+                .unwrap()
+        );
+        // The CLI saving an MCP sign-in beside the login does not end the lease
+        let mut file: Value = serde_json::from_str(&dst_cl).unwrap();
+        file["mcpOAuth"]["server"] = json!({"accessToken": ""});
+        save(
+            &dst.path().join(".claude/.credentials.json"),
+            file.to_string().as_bytes(),
+        )
+        .unwrap();
+        assert!(is_lease_managed("claude", Some(dst.path())));
         assert!(
             import_credential(&claude_bundle, &dst_ctx, Some("grp1"), true)
                 .await
@@ -1362,28 +1599,6 @@ cd '{}' || exit 1
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
 
-        // Fake gh binary
-        let gh_bin = src.path().join("fake-gh");
-        fs::write(
-            &gh_bin,
-            "#!/bin/sh\nif [ \"$1\" = \"auth\" ] && [ \"$2\" = \"token\" ]; then echo ghp_test_123; exit 0; fi\ncat > \"$HOME/gh-imported.txt\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&gh_bin, fs::Permissions::from_mode(0o755)).unwrap();
-        let gh_bundle = export_credential("gh", &test_ctx(src.path(), &gh_bin))
-            .await
-            .unwrap();
-        assert_eq!(gh_bundle.payload["token"], "ghp_test_123");
-        import_credential(&gh_bundle, &test_ctx(dst.path(), &gh_bin), None, false)
-            .await
-            .unwrap();
-        assert_eq!(
-            fs::read_to_string(dst.path().join("gh-imported.txt"))
-                .unwrap()
-                .trim(),
-            "ghp_test_123"
-        );
-
         // Fake docker binary + config.json auths
         let docker_bin = src.path().join("fake-docker");
         fs::write(
@@ -1426,7 +1641,7 @@ cd '{}' || exit 1
 
         // Unsupported provider rejected
         assert!(
-            export_credential("agy", &test_ctx(src.path(), &gh_bin))
+            export_credential("agy", &test_ctx(src.path(), &docker_bin))
                 .await
                 .is_err()
         );
@@ -1438,7 +1653,7 @@ cd '{}' || exit 1
                     payload: json!({}),
                     expires_at: None,
                 },
-                &test_ctx(dst.path(), &gh_bin),
+                &test_ctx(dst.path(), &docker_bin),
                 None,
                 false,
             )

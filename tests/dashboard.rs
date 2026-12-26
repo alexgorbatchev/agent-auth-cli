@@ -3409,6 +3409,9 @@ exit 1
     .unwrap();
     let hub2 = hub_at(hub._tmp, entries, AuthMode::None, None).await;
     let a2 = attach_sync(&hub2.connect, &first, MACHINE_TOKEN).await;
+    wait_machine(&hub2.server, "one", |m| m["state"] == "online").await;
+    // The target was away while the source's new token was fetched. It gets it on return.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let b2 = attach_sync(&hub2.connect, &second, "other-fixture-token").await;
     wait_until(Duration::from_secs(10), || {
         fs::read_to_string(second.home.join(".claude/.credentials.json"))

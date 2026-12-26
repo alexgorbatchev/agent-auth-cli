@@ -51,6 +51,8 @@ Run `agent-auth provider status gh` for the active account. The result includes 
 
 Run `agent-auth provider login gh` to start device authorization. Give the user the verification URL and one-time code, then call `agent-auth session wait <id>`. Enter the code on GitHub only. The worker runs `gh auth login --web --skip-ssh-key` without a terminal or Git protocol override and verifies the active account on the challenge host. A controlling environment token must be unset on the target machine before interactive login. The broker never requests a token, switches unrelated accounts or offers usage and logout for this provider.
 
+From GitHub CLI 2.108.0, new sign-ins expire and `gh` renews them on the machine that signed in. **Lease to fleet…** delivers only the access token and delivers each renewed one, so targets can lose access for about a minute at a renewal. On a leased machine, do not run plain `gh auth logout`: it revokes the token for the source and every other target. Use `gh auth logout --no-revoke`, or sign in again to end the lease.
+
 ### `issue-tracker`
 
 Discovery requires both `issue-tracker` and `gh`. An explicit binary override selects `gh` directly. Check `agent-auth provider status issue-tracker` on the target machine. It verifies the GitHub.com login and the exact `project` scope without reading tickets. A stored token with only `read:project` reports `unauthenticated` with reason `access_denied`.
