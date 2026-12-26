@@ -6,6 +6,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  IconText,
   RelativeTime,
   Spinner,
   Tooltip,
@@ -270,36 +271,61 @@ export function HubMatrix({
           className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground"
           aria-hidden="true"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-grid size-[18px] place-items-center rounded bg-emerald-600 text-white">
-              <CheckIcon size={10} />
-            </span>
+          <IconText
+            gap="sm"
+            line="text"
+            startEnhancer={
+              <span className="inline-grid size-[18px] place-items-center rounded bg-emerald-600 text-white">
+                <CheckIcon size={10} />
+              </span>
+            }
+          >
             Signed in
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-grid size-[18px] place-items-center rounded bg-amber-600 text-white">
-              <AlertTriangleIcon size={10} />
-            </span>
+          </IconText>
+          <IconText
+            gap="sm"
+            line="text"
+            startEnhancer={
+              <span className="inline-grid size-[18px] place-items-center rounded bg-amber-600 text-white">
+                <AlertTriangleIcon size={10} />
+              </span>
+            }
+          >
             Signed out
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-grid size-[18px] place-items-center rounded bg-red-600 text-white">
-              <XIcon size={10} />
-            </span>
+          </IconText>
+          <IconText
+            gap="sm"
+            line="text"
+            startEnhancer={
+              <span className="inline-grid size-[18px] place-items-center rounded bg-red-600 text-white">
+                <XIcon size={10} />
+              </span>
+            }
+          >
             Error
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-grid size-[18px] place-items-center rounded bg-primary text-primary-foreground">
-              <Spinner />
-            </span>
+          </IconText>
+          <IconText
+            gap="sm"
+            line="text"
+            startEnhancer={
+              <span className="inline-grid size-[18px] place-items-center rounded bg-primary text-primary-foreground">
+                <Spinner />
+              </span>
+            }
+          >
             Active
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-grid size-[18px] place-items-center rounded border border-dashed border-border bg-muted text-muted-foreground">
-              <MinusIcon size={10} />
-            </span>
+          </IconText>
+          <IconText
+            gap="sm"
+            line="text"
+            startEnhancer={
+              <span className="inline-grid size-[18px] place-items-center rounded border border-dashed border-border bg-muted text-muted-foreground">
+                <MinusIcon size={10} />
+              </span>
+            }
+          >
             Offline
-          </span>
+          </IconText>
         </div>
 
         <div className="matrix-card overflow-hidden rounded-lg border border-border bg-card">

@@ -17,6 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   ErrorAlert,
+  IconText,
   Input,
   RelativeTime,
   Spinner,
@@ -396,9 +397,10 @@ export function ProviderCard({
 
       {card.logout.state === "running" ? (
         <div className="panel rounded-md border border-border bg-muted/40 p-3">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Spinner />
-            <span>Signing out…</span>
+          <div className="text-sm font-medium">
+            <IconText inline={false} gap="md" line="text" startEnhancer={<Spinner />}>
+              Signing out…
+            </IconText>
           </div>
         </div>
       ) : null}
@@ -414,14 +416,13 @@ export function ProviderCard({
         <div className="panel rounded-md border border-border bg-muted/40 p-3.5">
           {session.status === "starting" ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <span className="shrink-0">
-                  <Spinner />
-                </span>
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span>Preparing the sign-in page…</span>
-                  {expiry}
-                </span>
+              <div className="text-sm font-medium">
+                <IconText inline={false} gap="md" line="text" startEnhancer={<Spinner />}>
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span>Preparing the sign-in page…</span>
+                    {expiry}
+                  </span>
+                </IconText>
               </div>
               <Button
                 type="button"
@@ -439,9 +440,10 @@ export function ProviderCard({
           {session.status === "exchanging" ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <Spinner />
-                  <span>Finishing sign-in…</span>
+                <div className="text-sm font-medium">
+                  <IconText inline={false} gap="md" line="text" startEnhancer={<Spinner />}>
+                    Finishing sign-in…
+                  </IconText>
                 </div>
                 <p className="m-0 text-xs text-muted-foreground">This usually takes a few seconds.</p>
               </div>
@@ -575,14 +577,13 @@ export function ProviderCard({
 
               {!isInputRequired ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pl-7.5">
-                  <div className="flex items-start gap-2 text-xs text-muted-foreground">
-                    <span className="shrink-0">
-                      <Spinner />
-                    </span>
-                    <span className="flex flex-wrap gap-x-2">
-                      <span>Waiting for you to approve in the browser…</span>
-                      {expiry}
-                    </span>
+                  <div className="text-xs text-muted-foreground">
+                    <IconText inline={false} gap="md" line="text" startEnhancer={<Spinner />}>
+                      <span className="flex flex-wrap gap-x-2">
+                        <span>Waiting for you to approve in the browser…</span>
+                        {expiry}
+                      </span>
+                    </IconText>
                   </div>
                   <Button
                     type="button"

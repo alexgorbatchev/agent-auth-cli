@@ -5,6 +5,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  IconText,
   type StreamState,
 } from "@alexgorbatchev/shadcn";
 import {
@@ -175,10 +176,9 @@ export function DashboardHeader({
               {THEME_OPTIONS.map((option) => (
                 <DropdownMenuItem key={option.value} onClick={() => onThemeChange(option.value)}>
                   <span className="flex w-full items-center justify-between gap-3">
-                    <span className="inline-flex items-center gap-2">
-                      {renderThemeIcon(option.value)}
-                      <span>{option.label}</span>
-                    </span>
+                    <IconText gap="md" startEnhancer={renderThemeIcon(option.value)}>
+                      {option.label}
+                    </IconText>
                     {theme === option.value ? <CheckIcon size={12} /> : null}
                   </span>
                 </DropdownMenuItem>

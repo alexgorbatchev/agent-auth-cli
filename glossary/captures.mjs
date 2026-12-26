@@ -219,7 +219,7 @@ export default {
     S05: {
       source: provider('{!isInputRequired ? ('),
       path: scene("sign-in-code"),
-      target: '#card-codex .panel div:has(> div > span > span:text("Waiting for you"))',
+      target: '#card-codex .panel div:has(> div > [data-slot="icon-text"]:has-text("Waiting for you"))',
       viewport: narrow,
       spotlight: true,
     },

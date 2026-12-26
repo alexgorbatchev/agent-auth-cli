@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   ErrorAlert,
+  IconText,
   Select,
   SelectContent,
   SelectItem,
@@ -259,9 +260,10 @@ export function FleetCodexDialog({
                   <ExternalLinkIcon data-icon="inline-end" />
                 </ButtonLink>
               ) : null}
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Spinner />
-                <span>{job.status === "verifying" ? "Verifying each machine…" : "Waiting for approval…"}</span>
+              <div className="text-xs text-muted-foreground">
+                <IconText gap="md" inline={false} line="text" startEnhancer={<Spinner />}>
+                  {job.status === "verifying" ? "Verifying each machine…" : "Waiting for approval…"}
+                </IconText>
               </div>
             </div>
           )}

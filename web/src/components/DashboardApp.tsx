@@ -6,6 +6,7 @@ import {
   CardHeader,
   CardTitle,
   DensityProvider,
+  IconText,
   Spinner,
   ThemeProvider,
   TooltipProvider,
@@ -703,9 +704,10 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
             }}
           />
         ) : !isLoaded ? (
-          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-            <Spinner />
-            <span>Loading…</span>
+          <div className="py-6 text-xs text-muted-foreground">
+            <IconText gap="md" inline={false} line="text" startEnhancer={<Spinner />}>
+              Loading…
+            </IconText>
           </div>
         ) : loadError ? (
           <Alert variant="destructive">

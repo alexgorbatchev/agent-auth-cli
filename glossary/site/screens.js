@@ -240,7 +240,7 @@ export const screens = [
       {
         "code": "F01",
         "x": 293,
-        "y": 146,
+        "y": 143,
         "width": 695,
         "height": 304
       },
@@ -249,47 +249,47 @@ export const screens = [
         "x": 16,
         "y": 117,
         "width": 1248,
-        "height": 18
+        "height": 15
       },
       {
         "code": "F03",
         "x": 518,
-        "y": 146,
+        "y": 143,
         "width": 76,
         "height": 80
       },
       {
         "code": "F04",
         "x": 303,
-        "y": 277,
+        "y": 273,
         "width": 128,
         "height": 32
       },
       {
         "code": "F05",
         "x": 594,
-        "y": 271,
+        "y": 267,
         "width": 76,
         "height": 45
       },
       {
         "code": "F06",
         "x": 836,
-        "y": 226,
+        "y": 222,
         "width": 76,
         "height": 45
       },
       {
         "code": "F07",
         "x": 293,
-        "y": 406,
+        "y": 402,
         "width": 695,
         "height": 44
       },
       {
         "code": "F09",
         "x": 16,
-        "y": 467,
+        "y": 463,
         "width": 1248,
         "height": 134
       }
@@ -304,7 +304,7 @@ export const screens = [
       {
         "code": "F10",
         "x": 16,
-        "y": 467,
+        "y": 463,
         "width": 1248,
         "height": 330
       }
@@ -319,7 +319,7 @@ export const screens = [
       {
         "code": "F11",
         "x": 33,
-        "y": 540,
+        "y": 537,
         "width": 1214,
         "height": 44
       }
@@ -371,33 +371,33 @@ export const screens = [
         "x": 16,
         "y": 159,
         "width": 358,
-        "height": 48
+        "height": 44
       },
       {
         "code": "F03",
         "x": 297,
-        "y": 242,
+        "y": 238,
         "width": 68,
         "height": 82
       },
       {
         "code": "F04",
         "x": 27,
-        "y": 330,
+        "y": 326,
         "width": 123,
         "height": 32
       },
       {
         "code": "F08",
         "x": 17,
-        "y": 218,
+        "y": 214,
         "width": 356,
         "height": 24
       },
       {
         "code": "F09",
         "x": 16,
-        "y": 475,
+        "y": 471,
         "width": 358,
         "height": 208
       }

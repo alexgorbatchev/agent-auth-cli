@@ -1,11 +1,11 @@
 {
   "D01": {
-    "web/src/components/FleetCodexDialog.tsx#{!job ? (": "d55b7b685f61"
+    "web/src/components/FleetCodexDialog.tsx#{!job ? (": "c9eab968b056"
   },
   "D02": {
     "web/src/components/FleetCodexDialog.tsx#{job.user_code ? (": "41a3e93a633a",
     "web/src/components/FleetCodexDialog.tsx#{safeUrl ? (": "a09280cf72ab",
-    "web/src/components/FleetCodexDialog.tsx#Waiting for approval…": "f3e7090af4fa"
+    "web/src/components/FleetCodexDialog.tsx#Waiting for approval…": "f53a75742a54"
   },
   "D03": {
     "web/src/components/FleetSyncDialog.tsx#<DialogHeader>": "56ee7e06aa4a",
@@ -50,7 +50,7 @@
     "web/src/components/HubMatrix.tsx#<div className=\"matrix-card": "feef033b93a4"
   },
   "F02": {
-    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "bfd2f2aa208e"
+    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "6406b615f996"
   },
   "F03": {
     "web/src/components/HubMatrix.tsx#<thead>": "bd6106bcd797",
@@ -102,11 +102,11 @@
     "web/src/components/DashboardHeader.tsx#<nav": "d3fa443ba382"
   },
   "H05": {
-    "web/src/components/DashboardHeader.tsx#<div className=\"order-3 flex": "ad5660c07900"
+    "web/src/components/DashboardHeader.tsx#<div className=\"order-3 flex": "6f4481a63f38"
   },
   "H06": {
     "web/src/components/DashboardHeader.tsx#const THEME_OPTIONS": "f9ba0c17fc11",
-    "web/src/components/DashboardHeader.tsx#<DropdownMenuContent": "4e1047095fa0"
+    "web/src/components/DashboardHeader.tsx#<DropdownMenuContent": "2edc9728d71b"
   },
   "K01": {
     "web/src/components/SshPage.tsx#<article": "1838da9672e4"
@@ -149,7 +149,7 @@
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
-    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "440e68bf57cc"
+    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "b1686395c2ed"
   },
   "P02": {
     "web/src/components/ProviderCard.tsx#<div className=\"flex shrink-0 flex-col items-end": "ec15518ef295"
@@ -162,10 +162,10 @@
     "web/src/constants.ts#const METHOD_LABELS": "e48ce74ba224"
   },
   "P05": {
-    "web/src/components/ProviderCard.tsx#{report?.error &&": "93003daa999b"
+    "web/src/components/ProviderCard.tsx#{report?.error &&": "b685d2839b5e"
   },
   "P06": {
-    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "8e6cb180d5c7"
+    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "d02464129472"
   },
   "P07": {
     "web/src/components/ProviderFilter.tsx": "758e56961cfa",
@@ -174,10 +174,10 @@
     "web/src/lib/providerIcons.ts#\"issue-tracker\":": "c588797618ef"
   },
   "S01": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "52f00457576c"
+    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "23f01336eb05"
   },
   "S02": {
-    "web/src/components/ProviderCard.tsx#{session.user_code ? (": "51de965c51f2"
+    "web/src/components/ProviderCard.tsx#{session.user_code ? (": "0d6ea6f2944f"
   },
   "S03": {
     "web/src/components/ProviderCard.tsx#<form onSubmit": "4f706124580b"
@@ -186,13 +186,13 @@
     "web/src/components/ProviderCard.tsx#<p className=\"m-0 text-xs text-destructive\">": "ed5f563ad16e"
   },
   "S05": {
-    "web/src/components/ProviderCard.tsx#{!isInputRequired ? (": "8dd22de050c2"
+    "web/src/components/ProviderCard.tsx#{!isInputRequired ? (": "70d86a9c8bea"
   },
   "S06": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "a581fe016f35"
+    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "8f2a7a712a49"
   },
   "S07": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "1d3576595be6"
+    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "afd296a45b58"
   },
   "S08": {
     "web/src/components/ProviderCard.tsx#{session.status === \"authenticated\"": "ccde24a24111"
@@ -221,6 +221,6 @@
   },
   "shared": {
     "web/src/styles.css": "d7e904cf713f",
-    "web/package.json#\"@alexgorbatchev/shadcn\"": "31ac592d0c96"
+    "web/package.json#\"@alexgorbatchev/shadcn\"": "359d0ad33eef"
   }
 }
