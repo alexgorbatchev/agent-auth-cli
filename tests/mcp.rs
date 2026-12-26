@@ -634,9 +634,12 @@ async fn mcp_tokens_remote_and_fleet_end_to_end() {
     let mut online = false;
     for _ in 0..40 {
         let overview = call_tool(&cfg, "remote_status", json!({})).await;
-        if overview["structuredContent"]["machines"][0]["state"] == "online"
-            && overview["structuredContent"]["machines"][0]["providers"][0]["check"]["report"]
-                .is_object()
+        let machine = &overview["structuredContent"]["machines"][0];
+        // Checks finish in any order, and the calls below need every one of them.
+        if machine["state"] == "online"
+            && machine["providers"].as_array().is_some_and(|providers| {
+                providers.len() == 2 && providers.iter().all(|p| p["check"]["report"].is_object())
+            })
         {
             online = true;
             break;
