@@ -47,10 +47,10 @@
     "web/src/components/DashboardApp.tsx#const hasNoMatches =": "2f9371b0847d"
   },
   "F01": {
-    "web/src/components/HubMatrix.tsx#<div className=\"matrix-card": "e85748f93b51"
+    "web/src/components/HubMatrix.tsx#<div className=\"matrix-card": "feef033b93a4"
   },
   "F02": {
-    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "5565a1e7144c"
+    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "bfd2f2aa208e"
   },
   "F03": {
     "web/src/components/HubMatrix.tsx#<thead>": "bd6106bcd797",
@@ -221,6 +221,6 @@
   },
   "shared": {
     "web/src/styles.css": "d7e904cf713f",
-    "web/package.json#\"@alexgorbatchev/shadcn\"": "5f95bb3c4359"
+    "web/package.json#\"@alexgorbatchev/shadcn\"": "42717be28ca8"
   }
 }

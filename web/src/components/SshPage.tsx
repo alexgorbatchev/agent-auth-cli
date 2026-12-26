@@ -247,7 +247,7 @@ export function SshPage({
       aria-label="SSH keys"
       className="mx-auto flex max-w-2xl flex-col gap-4"
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" size="sm" onClick={onBack}>
           <ArrowLeftIcon size={14} />
           Back

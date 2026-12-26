@@ -320,9 +320,10 @@ export function HubMatrix({
                 className="matrix-scroll overflow-x-auto"
               >
                 {/* Collapsed borders belong to the table, so the sticky cells' background can cover their row rules. */}
+                {/* The side rules are shadows, which the card clips once the table fills it and its own border takes over. */}
                 <table
                   id="fleet-matrix"
-                  className="mx-auto w-auto border-separate border-spacing-0 border-x border-border"
+                  className="mx-auto w-auto border-separate border-spacing-0 shadow-[-1px_0_0_var(--border),1px_0_0_var(--border)]"
                 >
                   <thead>
                     <tr>
