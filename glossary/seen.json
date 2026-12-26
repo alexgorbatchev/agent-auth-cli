@@ -90,7 +90,7 @@
     "web/src/components/HubMatrix.tsx#{isQueueActiveOnCard && signInQueue ? (": "3109271817dc"
   },
   "H01": {
-    "web/src/components/DashboardHeader.tsx#<div className=\"order-1 mr-auto": "3c960e5d854f"
+    "web/src/components/DashboardHeader.tsx#<div className=\"order-1 mr-auto": "58ea49662bfa"
   },
   "H02": {
     "web/src/components/DashboardHeader.tsx#<ConnectionStatus": "4d27d74842dd"
@@ -221,6 +221,6 @@
   },
   "shared": {
     "web/src/styles.css": "d7e904cf713f",
-    "web/package.json#\"@alexgorbatchev/shadcn\"": "42717be28ca8"
+    "web/package.json#\"@alexgorbatchev/shadcn\"": "31ac592d0c96"
   }
 }

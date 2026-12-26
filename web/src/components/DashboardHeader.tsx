@@ -101,7 +101,7 @@ export function DashboardHeader({
 
         {!isGated ? (
           <>
-            <span className="order-2 shrink-0">
+            <span className="order-2 flex shrink-0">
               <ConnectionStatus
                 id="conn"
                 state={streamState}
