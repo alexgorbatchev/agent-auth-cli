@@ -130,9 +130,9 @@ export function FleetSyncDialog({
           </DialogHeader>
 
           {result ? (
-            <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-[fit-content(50%)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
               {Object.entries(result.results).map(([name, entry]) => (
-                <div key={name} className="flex items-center justify-between gap-2 text-xs">
+                <div key={name} className="contents">
                   <span className="font-medium text-foreground">{hostByName.get(name) ?? name}</span>
                   <span className={entry.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
                     {entry.status === "failed"

@@ -222,7 +222,7 @@ function hubScene(machines = fleet, extra = {}) {
       if (path === "/api/fleet/codex" || path === "/api/fleet/demo-fleet") return { body: approval };
       if (path === "/api/fleet/sync") {
         const results = Object.fromEntries(body.targets.map((name) => [name, { status: "synced" }]));
-        results["dev-sandbox"] = { status: "failed", error: "timed out: waiting for the machine" };
+        results["dev-sandbox"] = { status: "failed", error: "imported credentials did not verify as authenticated" };
         return { body: { mode: abilities[body.provider].sync, results } };
       }
       if (path === "/api/check") return { body: { machines: machines.map(({ name }) => name) } };
