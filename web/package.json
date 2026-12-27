@@ -12,7 +12,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@alexgorbatchev/shadcn": "github:alexgorbatchev/shadcn#dad171db7df5ae61d3337f6f064889f3f99e7d14",
+    "@alexgorbatchev/shadcn": "github:alexgorbatchev/shadcn#761682ea880073e370a1186e56bfbb3594473618",
     "@base-ui/react": "^1.10.0",
     "@base-ui/utils": "0.6.0",
     "class-variance-authority": "^0.7.1",
