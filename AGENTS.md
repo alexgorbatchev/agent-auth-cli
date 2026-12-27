@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-25 16:43
+last_modified: 2026-12-26 18:25
 status: current
 ---
 
@@ -23,7 +23,7 @@ Rust CLI producing the `agent-auth` binary for non-blocking, split-phase OAuth s
 - Retake README dashboard screenshots: `just screenshots` (needs `python3` and `agent-browser`; uses the offline stand-in providers in `scripts/screenshots/`). Retake them in the same change as any visible dashboard UI change.
 - Interface glossary: `just glossary [CODE...]` retakes its pictures (after `just glossary-setup`); `just glossary-check`, part of `just check`, also names the entries whose code changed since their picture
 
-Development requires Rust 1.89+, `just`, Bun, `cargo-llvm-cov`, the `llvm-tools-preview` component, and, for the glossary, Node 22+ and `ffmpeg` with `ffprobe`.
+Development requires Rust 1.89+, `just`, Bun 1.5.0+, `cargo-llvm-cov`, the `llvm-tools-preview` component, and, for the glossary, Node 22+ and `ffmpeg` with `ffprobe`.
 
 ## Contracts
 

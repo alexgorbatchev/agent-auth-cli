@@ -4,10 +4,10 @@
   "type": "module",
   "scripts": {
     "build": "bun run scripts/build.ts",
-    "typecheck": "bun run --bun tsc --noEmit",
-    "fmt": "bun run --bun oxfmt --config oxfmt.config.ts .",
-    "fmt:check": "bun run --bun oxfmt --config oxfmt.config.ts --check .",
-    "lint": "bun run --bun oxlint --config oxlint.config.ts --deny-warnings .",
+    "typecheck": "bun check --no-script",
+    "fmt": "bun fmt --no-script --config oxfmt.config.ts .",
+    "fmt:check": "bun fmt --no-script --config oxfmt.config.ts --check .",
+    "lint": "bun lint --no-script --config oxlint.config.ts --deny-warnings .",
     "unused": "bun run --bun ts-unused check ./tsconfig.json",
     "test": "bun test"
   },
@@ -27,14 +27,12 @@
     "usehooks-ts": "^3.1.1"
   },
   "devDependencies": {
-    "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#38c4b9138f57c0dcd3ebd7119cb38dc4d5c4e78c",
+    "@alexgorbatchev/typescript-ai-policy": "github:alexgorbatchev/typescript-ai-policy#c89246c09538b25e177d9184fa3a92d932f66615",
     "@storybook/react": "^11.1.0",
     "@types/bun": "latest",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "bun-plugin-tailwind": "latest",
-    "oxfmt": "latest",
-    "oxlint": "latest",
     "tailwindcss": "^4.3.5",
     "ts-unused": "github:alexgorbatchev/ts-unused#a1a920fc1ba8cdc77656dc187b84445ca8e392fb",
     "typescript": "^7.1.2"
