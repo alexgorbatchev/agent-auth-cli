@@ -28,6 +28,14 @@ case "$tool $*" in
     echo '{"UserId":"AROAEXAMPLE:dana@example.com","Account":"123456789012","Arn":"arn:aws:sts::123456789012:assumed-role/Admin/dana@example.com"}' ;;
   "aws logout")
     /bin/rm -f "$logged" ;;
+  "airlift whoami")
+    [ "$AGENT" = 1 ] || exit 4
+    if [ -f "$HOME/airlift-invalid" ]; then echo 'not-key-value'; exit 0; fi
+    [ -f "$logged" ] || { echo 'Error: not authenticated. Run `airlift login`.' >&2; exit 1; }
+    printf 'profile=default\napi_url=https://airlift.example.com\nemail=dana@example.com\norg=acme\n' ;;
+  "airlift logout")
+    [ "$AGENT" = 1 ] || exit 4
+    /bin/rm -f "$logged" ;;
   *)
     if [ -f "$HOME/bad" ]; then echo "https://vercel.com.example.org/oauth/device?user_code=ABCD-EFGH"; exit 2; fi
     case "$tool $*" in
@@ -61,6 +69,13 @@ case "$tool $*" in
         echo 'Browser will not be automatically opened.'
         echo 'https://us-east-1.signin.aws.amazon.com/v1/authorize?response_type=code&state=TEST'
         printf 'Enter the authorization code displayed in your browser: ' ;;
+      "airlift login --no-browser")
+        [ "$AGENT" = 1 ] && [ ! -t 0 ] || exit 6
+        if [ -f "$HOME/airlift-mismatch" ]; then
+          printf 'OK: device_code_started\nuser_code=ZZZZ-9999\nverification_uri_complete=https://airlift.example.com/device?code=ABCD-EFGH\n'
+          exit 0
+        fi
+        printf 'OK: device_code_started\nuser_code=ABCD-EFGH\nverification_uri=https://airlift.example.com/device\nverification_uri_complete=https://airlift.example.com/device?code=ABCD-EFGH\n' ;;
       *) exit 3 ;;
     esac
     case "$tool" in

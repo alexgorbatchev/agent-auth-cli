@@ -31,6 +31,7 @@ pub(super) enum Tool {
     Amp,
     Fly,
     Aws,
+    Airlift,
 }
 
 impl Tool {
@@ -69,6 +70,9 @@ impl Tool {
             Self::Aws => {
                 cmd.env("AWS_PAGER", "").env("AWS_CLI_AUTO_PROMPT", "off");
             }
+            Self::Airlift => {
+                cmd.env("AGENT", "1");
+            }
             _ => {}
         }
         cmd
@@ -95,6 +99,7 @@ impl Tool {
                 "AWS_SESSION_TOKEN",
                 "AWS_WEB_IDENTITY_TOKEN_FILE",
             ],
+            Self::Airlift => &["AIRLIFT_TOKEN"],
         };
         keys.iter()
             .any(|k| std::env::var_os(k).is_some_and(|s| !s.is_empty()))
@@ -161,6 +166,9 @@ impl Tool {
                     cmd.args(["--region", "us-east-1"]);
                 }
             }
+            Self::Airlift => {
+                cmd.args(["login", "--no-browser"]);
+            }
         }
         Ok(cmd)
     }
@@ -178,6 +186,7 @@ impl ProviderAdapter for Tool {
             Self::Amp => "amp",
             Self::Fly => "fly",
             Self::Aws => "aws",
+            Self::Airlift => "airlift",
         }
     }
     fn binary_name(&self) -> &'static str {
@@ -188,12 +197,12 @@ impl ProviderAdapter for Tool {
     }
     fn supported_methods(&self) -> &'static [AuthMethod] {
         match self {
-            Self::Docker | Self::Vercel | Self::Amp => &[AuthMethod::Device],
+            Self::Docker | Self::Vercel | Self::Amp | Self::Airlift => &[AuthMethod::Device],
             _ => &[AuthMethod::Oauth],
         }
     }
     fn supports_logout(&self) -> bool {
-        matches!(self, Self::Aws)
+        matches!(self, Self::Aws | Self::Airlift)
     }
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
         let outcome = timeout(limit, self.account_status(ctx))
@@ -216,7 +225,7 @@ impl ProviderAdapter for Tool {
         })
     }
     async fn logout(&self, ctx: &ProviderContext, limit: Duration) -> Result<()> {
-        if *self != Self::Aws {
+        if !matches!(self, Self::Aws | Self::Airlift) {
             return Err(self.unsupported("logout"));
         }
         if self.overrides() {
@@ -229,14 +238,16 @@ impl ProviderAdapter for Tool {
         cmd.arg("logout");
         let out = timeout(limit, self.output(cmd))
             .await
-            .map_err(|_| AuthError::Timeout("aws logout".into()))??;
+            .map_err(|_| AuthError::Timeout(format!("{} logout", self.id())))??;
         if !out.status.success() {
             return Err(self.fail(
                 FailureReason::CommandFailed,
-                "Sign-out failed. Check the AWS CLI setup and retry.",
+                "Sign-out failed. Check the CLI setup and retry.",
             ));
         }
-        crate::dashboard::sync::clear_aws_lease(ctx)?;
+        if *self == Self::Aws {
+            crate::dashboard::sync::clear_aws_lease(ctx)?;
+        }
         Ok(())
     }
     async fn start_session(

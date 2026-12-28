@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Issue Tracker CLI, Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io and AWS. Includes SSH agent identity management, CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Issue Tracker CLI, Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io, AWS and Airlift. Includes SSH agent identity management, CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-26 09:54
+  last_modified: 2026-12-28 23:15
   status: current
 ---
 
@@ -39,7 +39,7 @@ Provider rules:
 
 - `gws`: check the required scopes before login. The default requests read-only Gmail, Calendar and Drive access. See [scope selection](references/providers.md#cloud-and-developer-tools) for custom grants.
 - `gcloud`, `fly`, and `aws`: submit the browser code through stdin. Warn the user that Fly.io resets saved WireGuard peers and per-login settings before approval.
-- `docker`, `vercel` and `amp`: relay the device link and code, then wait. For `npm`, relay only the web link and wait. Docker Hub and npm use the public registries.
+- `docker`, `vercel`, `amp` and `airlift`: relay the device link and code, then wait. For `npm`, relay only the web link and wait. Docker Hub and npm use the public registries. Airlift logout clears only the local profile token without revoking fleet-shared tokens on the server.
 - `twg`: check the target machine's `TWG_SITE` and `TWG_PROFILE`, relay the activation URL and code,
   then wait. Never request tokens or accept terms for the user. Get explicit approval before sign-out:
   it removes the profile and all its local tokens.
@@ -84,7 +84,7 @@ check: `agent-auth dashboard probe http://127.0.0.1:<connect port>/health`.
 
 For a shared Codex account, use **Sign in** on a signed-out machine in the hub and review the checked
 targets before approving the device code (uncheck **Sign in across fleet** for one machine). For
-portable static-token CLIs (`amp`, `docker`, `fly`, `npm`), sign in on one host and
+portable static-token CLIs (`airlift`, `amp`, `docker`, `fly`, `npm`), sign in on one host and
 use **Sync to fleet…** to copy credentials in memory to selected targets and verify each host. For
 rotating-token CLIs (`aws`, `claude`, `gh`, `vercel`), use **Lease to fleet…** to push short-lived access
 credentials from a signed-in source host with automatic background renewal (targets never receive

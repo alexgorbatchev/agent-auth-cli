@@ -1069,6 +1069,7 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
                 "amp",
                 "fly",
                 "aws",
+                "airlift",
             ]
             .into_iter()
             .flat_map(|name| {
@@ -1144,7 +1145,8 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
             "vercel",
             "amp",
             "fly",
-            "aws"
+            "aws",
+            "airlift"
         ]
     );
     let token = fx.root.join("connector");
@@ -1159,7 +1161,7 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
     assert!(read_ids(&hosted).await.is_empty());
     assert_eq!(fx.status_calls(), before);
     fs::write(&default, "[dashboard]\nproviders = ['*']").unwrap();
-    assert_eq!(read_ids(&hosted).await.len(), 15);
+    assert_eq!(read_ids(&hosted).await.len(), 16);
     fs::write(
         &default,
         "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",
@@ -3069,6 +3071,7 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
         "amp",
         "fly",
         "aws",
+        "airlift",
     ];
     for name in tools {
         let script: &[u8] = match name {
@@ -3111,7 +3114,10 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
     for tool in tools {
         let card = provider(&online, tool);
         assert_eq!(card["descriptor"]["supports_usage"], false);
-        assert_eq!(card["descriptor"]["supports_logout"], tool == "aws");
+        assert_eq!(
+            card["descriptor"]["supports_logout"],
+            matches!(tool, "aws" | "airlift")
+        );
         assert_eq!(
             card["check"]["report"]["status"], "unauthenticated",
             "{card}"
@@ -3421,4 +3427,149 @@ exit 1
     a2.stop().await;
     b2.stop().await;
     hub2.server.stop().await;
+}
+
+#[tokio::test]
+async fn fleet_credential_sync_airlift_portable() {
+    let first = Fixture::new();
+    let second = Fixture::new();
+    #[cfg(target_os = "macos")]
+    let rel_cfg = "Library/Application Support/airlift/config.toml";
+    #[cfg(not(target_os = "macos"))]
+    let rel_cfg = ".config/airlift/config.toml";
+
+    let write_fake_airlift = |path: &Path| {
+        let script = format!(
+            r#"#!/bin/sh
+cfg="$HOME/{rel_cfg}"
+if [ "$1" = "whoami" ]; then
+  if grep -q 'token = "airlift-live-tok"' "$cfg" 2>/dev/null; then
+    printf 'profile=default\napi_url=https://airlift.example.com\nemail=dana@example.test\norg=acme\n'
+    exit 0
+  fi
+  printf 'Error: not authenticated\n' >&2
+  exit 1
+fi
+exit 1
+"#
+        );
+        write_executable(path, script.as_bytes());
+    };
+    for fx in [&first, &second] {
+        write_fake_airlift(&fx.root.join("airlift"));
+    }
+    let first_cfg = first.home.join(rel_cfg);
+    let second_cfg = second.home.join(rel_cfg);
+    fs::create_dir_all(first_cfg.parent().unwrap()).unwrap();
+    fs::write(
+        &first_cfg,
+        r#"default_profile = "default"
+
+[profiles.default]
+api_url = "https://airlift.example.com"
+token = "airlift-live-tok"
+org = "acme"
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(second_cfg.parent().unwrap()).unwrap();
+    fs::write(
+        &second_cfg,
+        r#"default_profile = "other"
+
+[profiles.other]
+api_url = "https://other.example.com"
+token = "other-keep"
+
+[profiles.default]
+api_url = "https://old.example.com"
+ca_cert = "/target/ca.pem"
+"#,
+    )
+    .unwrap();
+
+    let make_entry = |name: &str, token: &str| MachineEntry {
+        name: name.into(),
+        token_sha256: machines::hash_token(token),
+    };
+    let entries = vec![
+        make_entry("one", MACHINE_TOKEN),
+        make_entry("two", "other-fixture-token"),
+    ];
+    let hub = hub_at(tempfile::tempdir().unwrap(), entries, AuthMode::None, None).await;
+    let attach = async |connect: &str, fx: &Fixture, token: &str| -> Server {
+        let link = HubLink::new(&url::Url::parse(connect).unwrap(), token.into()).unwrap();
+        let mut bins = BTreeMap::new();
+        bins.insert("airlift".into(), fx.root.join("airlift"));
+        let bound = BoundDashboard::bind(ServeOptions {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            public_url: Some("https://dash.example.test/".parse().unwrap()),
+            token: None,
+            hub: Some(link),
+            settings: DashboardSettings {
+                auth: AuthMode::Token,
+                providers: vec!["airlift".into()],
+                runtime_dir: fx.rt.clone(),
+                worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
+                provider_home: Some(fx.home.clone()),
+                provider_bins: bins,
+                fold_home: Some(fx.home.clone()),
+            },
+        })
+        .await
+        .unwrap();
+        let base = format!("http://{}", bound.state().listen);
+        let token = bound.state().token.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(bound.run(async move {
+            let _ = rx.await;
+        }));
+        Server {
+            base,
+            token,
+            cookie: None,
+            http: Client::new(),
+            stop: Some(tx),
+            handle,
+        }
+    };
+
+    let a = attach(&hub.connect, &first, MACHINE_TOKEN).await;
+    let b = attach(&hub.connect, &second, "other-fixture-token").await;
+    wait_machine(&hub.server, "one", |m| {
+        m["state"] == "online"
+            && provider(m, "airlift")["check"]["report"]["status"] == "authenticated"
+            && provider(m, "airlift")["sync_mode"] == "portable"
+    })
+    .await;
+    wait_machine(&hub.server, "two", |m| {
+        m["state"] == "online"
+            && provider(m, "airlift")["check"]["report"]["status"] == "unauthenticated"
+    })
+    .await;
+
+    let (status, body) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({ "provider": "airlift", "source": "one", "targets": ["two"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mode"], "portable");
+    assert_eq!(body["results"]["two"]["status"], "synced");
+
+    let synced_text = fs::read_to_string(&second_cfg).unwrap();
+    assert!(synced_text.contains(r#"token = "airlift-live-tok""#));
+    assert!(synced_text.contains(r#"token = "other-keep""#));
+    assert!(synced_text.contains(r#"ca_cert = "/target/ca.pem""#));
+    wait_machine(&hub.server, "two", |m| {
+        provider(m, "airlift")["check"]["report"]["status"] == "authenticated"
+            && provider(m, "airlift")["sync_mode"] == "portable"
+    })
+    .await;
+
+    a.stop().await;
+    b.stop().await;
+    hub.server.stop().await;
 }

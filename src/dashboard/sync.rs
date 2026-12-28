@@ -32,7 +32,7 @@ pub enum SyncMode {
 
 pub fn sync_mode(provider: &str) -> SyncMode {
     match provider {
-        "amp" | "docker" | "fly" | "npm" => SyncMode::Portable,
+        "airlift" | "amp" | "docker" | "fly" | "npm" => SyncMode::Portable,
         "aws" | "claude" | "gh" | "vercel" => SyncMode::Lease,
         _ => SyncMode::None,
     }
@@ -304,6 +304,7 @@ pub async fn export_credential(provider: &str, ctx: &ProviderContext) -> Result<
         )));
     }
     match provider {
+        "airlift" => export_airlift(ctx),
         "gh" => export_gh(ctx).await,
         "amp" => export_amp(ctx),
         "npm" => export_npm(ctx),
@@ -460,6 +461,104 @@ fn fly_value(text: &str, key: &str) -> Option<String> {
         let rest = line.strip_prefix(key)?.strip_prefix(':')?.trim();
         let unquoted = rest.trim_matches(|c| c == '"' || c == '\'');
         (!unquoted.is_empty()).then(|| unquoted.to_owned())
+    })
+}
+
+fn airlift_config_path(ctx: &ProviderContext) -> Result<PathBuf> {
+    if ctx.home.is_none()
+        && let Some(val) = std::env::var_os("AIRLIFT_CONFIG")
+    {
+        let p = PathBuf::from(val);
+        if p.is_absolute() {
+            return Ok(p);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(home_dir(ctx)?.join("Library/Application Support/airlift/config.toml"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(xdg_dir(ctx.home.as_deref(), "XDG_CONFIG_HOME", ".config")?.join("airlift/config.toml"))
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct AirliftConfig {
+    #[serde(default)]
+    default_profile: String,
+    #[serde(default)]
+    profiles: std::collections::BTreeMap<String, AirliftProfile>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+struct AirliftProfile {
+    #[serde(default)]
+    api_url: String,
+    #[serde(default)]
+    token: Option<String>,
+    #[serde(default)]
+    org: Option<String>,
+    #[serde(default)]
+    ca_cert: Option<String>,
+    #[serde(default)]
+    insecure_skip_verify: bool,
+}
+
+fn export_airlift(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let path = airlift_config_path(ctx)?;
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Err(bad("no Airlift credentials found"));
+    };
+    let cfg: AirliftConfig = toml::from_str(&text).map_err(|_| bad("invalid Airlift config"))?;
+    let active = if ctx.home.is_none() {
+        std::env::var("AIRLIFT_PROFILE")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        if cfg.default_profile.is_empty() {
+            "default".to_owned()
+        } else {
+            cfg.default_profile.clone()
+        }
+    });
+    let Some(profile) = cfg.profiles.get(&active) else {
+        return Err(bad("no Airlift profile found"));
+    };
+    let api_url = profile.api_url.trim();
+    if api_url.is_empty() {
+        return Err(bad("Airlift profile has no api_url"));
+    }
+    let Some(token) = profile
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(bad("no Airlift token found"));
+    };
+    let mut payload = json!({
+        "profile": active,
+        "api_url": api_url,
+        "token": token,
+    });
+    if let Some(org) = profile
+        .org
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        payload["org"] = json!(org);
+    }
+    Ok(CredentialBundle {
+        provider: "airlift".into(),
+        mode: SyncMode::Portable,
+        payload,
+        expires_at: None,
     })
 }
 
@@ -724,6 +823,7 @@ pub async fn import_credential(
         )));
     }
     match bundle.provider.as_str() {
+        "airlift" => import_airlift(bundle, ctx).map(|()| true),
         "gh" => import_gh(bundle, ctx, group, renew).await,
         "amp" => import_amp(bundle, ctx).map(|()| true),
         "npm" => import_npm(bundle, ctx).map(|()| true),
@@ -839,6 +939,93 @@ fn import_vercel(
         write_marker(&home_dir(ctx)?, "vercel", g, token.as_bytes(), None)?;
     }
     Ok(true)
+}
+
+fn valid_airlift_profile_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn toml_str(value: &str) -> Result<String> {
+    serde_json::to_string(value).map_err(Into::into)
+}
+
+fn format_airlift_config(cfg: &AirliftConfig) -> Result<String> {
+    let mut out = String::new();
+    let default_name = if cfg.default_profile.is_empty() {
+        "default"
+    } else {
+        cfg.default_profile.as_str()
+    };
+    out.push_str(&format!("default_profile = {}\n", toml_str(default_name)?));
+    for (name, p) in &cfg.profiles {
+        out.push('\n');
+        let section = if name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            name.clone()
+        } else {
+            toml_str(name)?
+        };
+        out.push_str(&format!("[profiles.{section}]\n"));
+        out.push_str(&format!("api_url = {}\n", toml_str(&p.api_url)?));
+        if let Some(token) = p.token.as_deref().filter(|s| !s.is_empty()) {
+            out.push_str(&format!("token = {}\n", toml_str(token)?));
+        }
+        if let Some(org) = p.org.as_deref().filter(|s| !s.is_empty()) {
+            out.push_str(&format!("org = {}\n", toml_str(org)?));
+        }
+        if let Some(ca_cert) = p.ca_cert.as_deref().filter(|s| !s.is_empty()) {
+            out.push_str(&format!("ca_cert = {}\n", toml_str(ca_cert)?));
+        }
+        if p.insecure_skip_verify {
+            out.push_str("insecure_skip_verify = true\n");
+        }
+    }
+    Ok(out)
+}
+
+fn import_airlift(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let profile_name = req_str(&bundle.payload, "profile")?;
+    if !valid_airlift_profile_name(profile_name) {
+        return Err(bad("invalid Airlift profile name"));
+    }
+    let api_url = req_str(&bundle.payload, "api_url")?;
+    let parsed_url = url::Url::parse(api_url).map_err(|_| bad("invalid Airlift api_url"))?;
+    let allowed_scheme = parsed_url.scheme() == "https"
+        || (parsed_url.scheme() == "http"
+            && matches!(parsed_url.host_str(), Some("127.0.0.1" | "localhost")));
+    if !allowed_scheme || !parsed_url.username().is_empty() || parsed_url.password().is_some() {
+        return Err(bad("invalid Airlift api_url"));
+    }
+    let token = req_str(&bundle.payload, "token")?;
+    let org = match bundle.payload.get("org") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(req_str(&bundle.payload, "org")?.to_owned()),
+    };
+    let path = airlift_config_path(ctx)?;
+    let mut cfg = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| toml::from_str::<AirliftConfig>(&s).ok())
+        .unwrap_or_default();
+    let existing = cfg.profiles.get(profile_name).cloned().unwrap_or_default();
+    cfg.profiles.insert(
+        profile_name.to_owned(),
+        AirliftProfile {
+            api_url: api_url.to_owned(),
+            token: Some(token.to_owned()),
+            org,
+            ca_cert: existing.ca_cert,
+            insecure_skip_verify: existing.insecure_skip_verify,
+        },
+    );
+    cfg.default_profile = profile_name.to_owned();
+    let encoded = format_airlift_config(&cfg)?;
+    save(&path, encoded.as_bytes())
 }
 
 fn import_fly(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
@@ -1053,7 +1240,7 @@ mod tests {
 
     #[test]
     fn sync_mode_classifies_all_providers() {
-        for p in ["amp", "docker", "fly", "npm"] {
+        for p in ["airlift", "amp", "docker", "fly", "npm"] {
             assert_eq!(sync_mode(p), SyncMode::Portable, "{p}");
         }
         for p in ["aws", "claude", "gh", "vercel"] {
@@ -1138,6 +1325,123 @@ mod tests {
                 .unwrap()
                 .contains("amp-key-1")
         );
+
+        // airlift: preserves other profiles and target TLS overrides
+        save(
+            &airlift_config_path(&src_ctx).unwrap(),
+            br#"default_profile = "prod.eu"
+
+[profiles."prod.eu"]
+api_url = "https://airlift.example.com"
+token = "airlift_live_tok_1"
+org = "acme"
+ca_cert = "/source/only.pem"
+insecure_skip_verify = true
+"#,
+        )
+        .unwrap();
+        save(
+            &airlift_config_path(&dst_ctx).unwrap(),
+            br#"default_profile = "local"
+
+[profiles.local]
+api_url = "http://127.0.0.1:8080"
+token = "local_tok"
+
+[profiles."prod.eu"]
+api_url = "https://old.example.com"
+token = "old_tok"
+ca_cert = "/target/keep.pem"
+insecure_skip_verify = true
+"#,
+        )
+        .unwrap();
+        let airlift_bundle = export_credential("airlift", &src_ctx).await.unwrap();
+        assert_eq!(airlift_bundle.mode, SyncMode::Portable);
+        import_credential(&airlift_bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+        let dst_airlift = fs::read_to_string(airlift_config_path(&dst_ctx).unwrap()).unwrap();
+        let parsed: AirliftConfig = toml::from_str(&dst_airlift).unwrap();
+        assert_eq!(parsed.default_profile, "prod.eu");
+        assert_eq!(parsed.profiles["local"].token.as_deref(), Some("local_tok"));
+        let synced = &parsed.profiles["prod.eu"];
+        assert_eq!(synced.api_url, "https://airlift.example.com");
+        assert_eq!(synced.token.as_deref(), Some("airlift_live_tok_1"));
+        assert_eq!(synced.org.as_deref(), Some("acme"));
+        assert_eq!(synced.ca_cert.as_deref(), Some("/target/keep.pem"));
+        assert!(synced.insecure_skip_verify);
+    }
+
+    #[tokio::test]
+    async fn airlift_sync_rejects_missing_and_malformed_inputs() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let bin = src.path().join("unused");
+        let src_ctx = test_ctx(src.path(), &bin);
+        let dst_ctx = test_ctx(dst.path(), &bin);
+        let src_path = airlift_config_path(&src_ctx).unwrap();
+
+        // Missing config file
+        assert!(export_credential("airlift", &src_ctx).await.is_err());
+
+        // Invalid TOML
+        save(&src_path, b"not = [valid").unwrap();
+        assert!(export_credential("airlift", &src_ctx).await.is_err());
+
+        // Missing default profile entry
+        save(&src_path, b"default_profile = \"missing\"\n").unwrap();
+        assert!(export_credential("airlift", &src_ctx).await.is_err());
+
+        // Empty api_url
+        save(
+            &src_path,
+            b"[profiles.default]\napi_url = \"\"\ntoken = \"tok\"\n",
+        )
+        .unwrap();
+        assert!(export_credential("airlift", &src_ctx).await.is_err());
+
+        // Missing token
+        save(
+            &src_path,
+            b"[profiles.default]\napi_url = \"https://airlift.example.com\"\n",
+        )
+        .unwrap();
+        assert!(export_credential("airlift", &src_ctx).await.is_err());
+
+        // Valid minimal export without org (default_profile empty falls back to "default")
+        save(
+            &src_path,
+            b"[profiles.default]\napi_url = \"http://localhost:8080\"\ntoken = \"tok_local\"\n",
+        )
+        .unwrap();
+        let bundle = export_credential("airlift", &src_ctx).await.unwrap();
+        assert_eq!(bundle.payload["profile"], "default");
+        assert!(bundle.payload.get("org").is_none());
+        import_credential(&bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+
+        // Import validation errors
+        for bad_payload in [
+            json!({"profile": "bad profile!", "api_url": "https://airlift.example.com", "token": "t"}),
+            json!({"profile": "default", "api_url": "not-a-url", "token": "t"}),
+            json!({"profile": "default", "api_url": "http://airlift.example.com", "token": "t"}),
+            json!({"profile": "default", "api_url": "https://user:pass@airlift.example.com", "token": "t"}),
+            json!({"profile": "default", "api_url": "https://airlift.example.com", "token": "t", "org": 123}),
+        ] {
+            let bad_bundle = CredentialBundle {
+                provider: "airlift".into(),
+                mode: SyncMode::Portable,
+                payload: bad_payload,
+                expires_at: None,
+            };
+            assert!(
+                import_credential(&bad_bundle, &dst_ctx, None, false)
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     /// Like the real CLI, `whoami` replaces an expired login with a renewed one.

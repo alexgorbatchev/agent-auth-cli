@@ -205,6 +205,7 @@ fn broken_provider_executables_report_the_same_launch_failure() {
         "amp",
         "fly",
         "aws",
+        "airlift",
     ] {
         let fx = Fixture::new(tool, "#!/missing-interpreter\n");
         let result = fx.run(&["provider", "status", tool], None);
@@ -716,8 +717,8 @@ fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
 }
 
 const TOOLS: &str = include_str!("fixtures/tools");
-const NEW_TOOLS: [&str; 8] = [
-    "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws",
+const NEW_TOOLS: [&str; 9] = [
+    "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws", "airlift",
 ];
 
 #[test]
@@ -728,7 +729,7 @@ fn native_web_logins_verify_the_target_cli_and_keep_codes_private() {
         assert_eq!(status()["status"], "unauthenticated", "{tool}");
         let id = fx.login(tool, "15");
         let snapshot = fx.run(&["session", "status", &id], None);
-        let device = matches!(tool, "docker" | "vercel" | "amp");
+        let device = matches!(tool, "docker" | "vercel" | "amp" | "airlift");
         assert_eq!(snapshot["method"], if device { "device" } else { "oauth" });
         assert_eq!(
             snapshot["user_code"].as_str(),
@@ -1140,5 +1141,68 @@ fn aws_login_replaces_a_fleet_lease_but_keeps_configured_keys() {
         Some("4/alpha-test"),
     );
     assert_eq!(done["status"], "authenticated", "{done}");
+    fx.cleanup();
+}
+
+#[test]
+fn airlift_status_logout_and_challenge_validation_work() {
+    let fx = Fixture::new("airlift", TOOLS);
+    let home = fx.0.path();
+
+    // Invalid whoami output is reported as invalid_response
+    fs::write(home.join("airlift-invalid"), "").unwrap();
+    assert_eq!(
+        fx.run(&["provider", "status", "airlift"], None)["error"]["reason"],
+        "invalid_response"
+    );
+    fs::remove_file(home.join("airlift-invalid")).unwrap();
+
+    // Mismatched user_code between stdout line and verification_uri_complete is rejected
+    fs::write(home.join("airlift-mismatch"), "").unwrap();
+    assert_eq!(
+        fx.run(&["provider", "login", "airlift"], None)["error"]["reason"],
+        "authorization_failed"
+    );
+    fs::remove_file(home.join("airlift-mismatch")).unwrap();
+
+    // Authenticated status parses email, profile, org (workspace), and api_url (host)
+    fs::write(home.join("approved-airlift"), "").unwrap();
+    let status = fx.run(&["provider", "status", "airlift"], None);
+    assert_eq!(status["status"], "authenticated", "{status}");
+    assert_eq!(status["account"]["email"], "dana@example.com");
+    assert_eq!(status["account"]["profile"], "default");
+    assert_eq!(status["account"]["workspace"], "acme");
+    assert_eq!(status["account"]["host"], "airlift.example.com");
+
+    // AIRLIFT_TOKEN env override reports environment_token on status and blocks login/logout
+    let env_status = fx
+        .cmd()
+        .env("AIRLIFT_TOKEN", "airlift_env_override")
+        .args(["--json", "provider", "status", "airlift"])
+        .output()
+        .unwrap();
+    assert!(env_status.status.success());
+    let env_ok: Value = serde_json::from_slice(&env_status.stdout).unwrap();
+    assert_eq!(env_ok["status"], "authenticated", "{env_ok}");
+    assert_eq!(env_ok["account"]["credential_type"], "environment_token");
+
+    for action in ["login", "logout"] {
+        let conflict_out = fx
+            .cmd()
+            .env("AIRLIFT_TOKEN", "airlift_env_override")
+            .args(["--json", "provider", action, "airlift"])
+            .output()
+            .unwrap();
+        assert!(!conflict_out.status.success());
+        assert!(!String::from_utf8_lossy(&conflict_out.stderr).contains("airlift_env_override"));
+        let conflict: Value = serde_json::from_slice(&conflict_out.stderr).unwrap();
+        assert_eq!(conflict["error"]["reason"], "credential_conflict");
+    }
+
+    // Local logout succeeds and clears authenticated status
+    let logged_out = fx.run(&["provider", "logout", "airlift"], None);
+    assert_eq!(logged_out["status"], "logged_out", "{logged_out}");
+    let after = fx.run(&["provider", "status", "airlift"], None);
+    assert_eq!(after["status"], "unauthenticated", "{after}");
     fx.cleanup();
 }

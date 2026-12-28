@@ -186,6 +186,24 @@ impl Tool {
                     "Approve AWS sign-in in your browser, then paste the authorization code.",
                 )
             }
+            Self::Airlift if host.contains('.') && path == "/device" => {
+                let code = param(url, "code")?;
+                if !valid_code(&code) {
+                    return None;
+                }
+                if let Some(expected) = text
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix("user_code=").map(str::trim))
+                    && expected != code
+                {
+                    return None;
+                }
+                user_code = Some(code);
+                (
+                    ExpectedInputKind::None,
+                    "Check the device code and approve Airlift sign-in in your browser.",
+                )
+            }
             _ => return None,
         };
         Some(AuthChallenge {

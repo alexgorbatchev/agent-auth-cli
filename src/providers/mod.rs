@@ -224,6 +224,7 @@ impl ProviderRegistry {
                 Arc::new(tools::Tool::Amp),
                 Arc::new(tools::Tool::Fly),
                 Arc::new(tools::Tool::Aws),
+                Arc::new(tools::Tool::Airlift),
             ],
         }
     }
@@ -496,7 +497,7 @@ mod tests {
     #[test]
     fn registry_resolves_providers_and_methods() {
         let reg = ProviderRegistry::default();
-        assert_eq!(reg.all().len(), 15);
+        assert_eq!(reg.all().len(), 16);
         assert!(take_pipe::<u8>(None, "stdout").is_err());
         assert!(required_json_str(&serde_json::json!({}), "loginId", "codex").is_err());
         let codex = reg.get("CODEX").unwrap();

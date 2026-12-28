@@ -36,6 +36,7 @@ impl Tool {
             Self::Amp => &["account", "list", "--json"],
             Self::Fly => &["auth", "whoami"],
             Self::Aws => &["sts", "get-caller-identity", "--output", "json"],
+            Self::Airlift => &["whoami"],
         }
     }
 
@@ -85,6 +86,17 @@ impl Tool {
                     "sso session associated with this profile has expired",
                     "error loading sso token",
                     "failed to refresh cached credentials",
+                ],
+                Self::Airlift => &[
+                    "no airlift api url configured",
+                    "api error 401",
+                    "unauthorized",
+                    "not authenticated",
+                    "invalid token",
+                    "token revoked",
+                    "token expired",
+                    "not logged in",
+                    "not found. run `airlift login",
                 ],
                 _ => &[],
             };
@@ -221,6 +233,30 @@ impl Tool {
                     .and_then(|arn| arn.rsplit('/').next())
                     .and_then(identity);
                 Some(arn_id.unwrap_or_else(|| AccountIdentity::AccountId(acct_id.to_owned())))
+            }
+            Self::Airlift => {
+                let mut email = None;
+                for line in stdout.lines() {
+                    let Some((k, v)) = line.trim().split_once('=') else {
+                        continue;
+                    };
+                    let val = v.trim();
+                    if val.is_empty() {
+                        continue;
+                    }
+                    match k.trim() {
+                        "email" => email = identity(val),
+                        "profile" => account.profile = Some(val.to_owned()),
+                        "org" => account.workspace = Some(val.to_owned()),
+                        "api_url" => {
+                            account.host = url::Url::parse(val)
+                                .ok()
+                                .and_then(|u| u.host_str().map(str::to_owned));
+                        }
+                        _ => {}
+                    }
+                }
+                Some(email.ok_or_else(bad)?)
             }
         };
         if let Some(id) = id {
