@@ -178,6 +178,14 @@ sys.exit(2)
     path
 }
 
+fn short_tempdir() -> tempfile::TempDir {
+    // Short system-temp paths keep Unix socket paths under the platform limit.
+    tempfile::Builder::new()
+        .prefix("aam-")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
 fn test_config(tmp: &Path) -> McpConfig {
     McpConfig {
         runtime_dir: tmp.join("rt"),
@@ -214,7 +222,7 @@ async fn call_tool(cfg: &McpConfig, name: &str, args: Value) -> Value {
 
 #[tokio::test]
 async fn mcp_protocol_lifecycle_and_error_handling() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_tempdir();
     let cfg = test_config(tmp.path());
 
     let input = [
@@ -302,7 +310,7 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
 
 #[tokio::test]
 async fn mcp_local_provider_and_session_lifecycle() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_tempdir();
     let codex_bin = write_fake_codex(tmp.path());
     let claude_bin = write_fake_claude(tmp.path());
     let mut cfg = test_config(tmp.path());
@@ -516,7 +524,7 @@ async fn mcp_local_provider_and_session_lifecycle() {
 
 #[tokio::test]
 async fn mcp_tokens_remote_and_fleet_end_to_end() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_tempdir();
     let codex_bin = write_fake_codex(tmp.path());
     let claude_bin = write_fake_claude(tmp.path());
 
@@ -853,7 +861,7 @@ async fn mcp_tokens_remote_and_fleet_end_to_end() {
 
 #[tokio::test]
 async fn cli_mcp_serve_and_binary_stdio_roundtrip() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_tempdir();
     // 1. In-process via cli::execute_with_io
     let env = Environment {
         mode: Mode::Agent,
@@ -930,7 +938,7 @@ async fn cli_mcp_serve_and_binary_stdio_roundtrip() {
 async fn streamable_http_mcp_auth_health_and_jsonrpc() {
     use agent_auth_cli::mcp::http::{BoundHttpMcp, HttpMcpOptions};
 
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_tempdir();
     let cfg = test_config(tmp.path());
 
     // Non-loopback with --auth none must be rejected.
@@ -1078,7 +1086,7 @@ async fn streamable_http_mcp_auth_health_and_jsonrpc() {
 
 #[tokio::test]
 async fn mcp_trusted_user_header_auth_against_auth_none_hub() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_tempdir();
     let bound_hub = BoundHub::bind(HubOptions {
         runtime_dir: tmp.path().join("hub-rt"),
         codex_bin: None,
