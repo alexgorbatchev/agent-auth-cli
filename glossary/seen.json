@@ -145,7 +145,7 @@
     "web/src/components/SshPage.tsx#<DialogContent>": "c63766f21ace"
   },
   "M04": {
-    "web/src/components/DashboardApp.tsx#<Sonner />": "ec2b5b5a7f83",
+    "web/src/components/DashboardApp.tsx#<ToastToaster />": "b5d5441a2a27",
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
@@ -220,7 +220,7 @@
     "web/src/components/TokensPage.tsx#<AlertDialogContent>": "306c4c05ff5d"
   },
   "shared": {
-    "web/src/styles.css": "d7e904cf713f",
-    "web/package.json#\"@alexgorbatchev/shadcn\"": "6e3f2dc9a280"
+    "web/src/styles.css": "e09c0ad53a72",
+    "web/package.json#\"@alexgorbatchev/shadcn\"": "f3db2b3900ff"
   }
 }

@@ -429,7 +429,7 @@ export default {
       ]),
     },
     M04: {
-      source: [dashboard('<Sonner />'), dashboard('toast.success(isHub')],
+      source: [dashboard('<ToastToaster />'), dashboard('toast.success(isHub')],
       path: scene("signed-out"),
       target: "body",
       // Small enough to show the message's corner of the window.
