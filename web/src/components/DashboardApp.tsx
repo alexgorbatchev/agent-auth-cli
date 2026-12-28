@@ -9,11 +9,12 @@ import {
   IconText,
   Spinner,
   ThemeProvider,
+  ToastToaster,
   TooltipProvider,
+  toast,
   useTheme,
 } from "@alexgorbatchev/shadcn";
 import { useReconnectingStream } from "@alexgorbatchev/shadcn/reconnecting-stream";
-import { Sonner, toast } from "@alexgorbatchev/shadcn/sonner";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
   DashboardApiError,
@@ -984,7 +985,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         />
       ) : null}
 
-      <Sonner />
+      <ToastToaster />
     </div>
   );
 }
