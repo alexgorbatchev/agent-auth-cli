@@ -2278,6 +2278,8 @@ fn enroll_hub_and_probe_commands() {
 
     let laptop = format!("laptop=sha256:{}", machines::hash_token("laptop-token"));
     let mut hub = Command::new(env!("CARGO_BIN_EXE_agent-auth"))
+        .arg("--runtime-dir")
+        .arg(&fx.rt)
         .args([
             "dashboard",
             "hub",
@@ -2317,6 +2319,7 @@ fn enroll_hub_and_probe_commands() {
     let probe = run_cli(&fx, &["dashboard", "probe", &missing]);
     assert_eq!(probe.status.code(), Some(1));
     assert!(terminate(&mut hub).success());
+    assert!(fx.rt.join("hub/dashboard.lock").is_file());
 
     // `serve --hub` needs TLS off loopback and an existing token file.
     let plain = run_cli(
