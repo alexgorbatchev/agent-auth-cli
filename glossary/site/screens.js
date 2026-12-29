@@ -487,12 +487,12 @@ export const screens = [
         "x": 304,
         "y": 464,
         "width": 672,
-        "height": 268
+        "height": 250
       },
       {
         "code": "K02",
         "x": 750,
-        "y": 686,
+        "y": 668,
         "width": 209,
         "height": 26
       },
@@ -506,7 +506,7 @@ export const screens = [
       {
         "code": "K04",
         "x": 304,
-        "y": 748,
+        "y": 730,
         "width": 672,
         "height": 191
       }
@@ -520,10 +520,10 @@ export const screens = [
     "parts": [
       {
         "code": "K06",
-        "x": 448,
-        "y": 187,
-        "width": 384,
-        "height": 426
+        "x": 352,
+        "y": 203,
+        "width": 576,
+        "height": 395
       }
     ]
   },

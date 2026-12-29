@@ -323,7 +323,7 @@ export default {
       prepare: (page) => button(page, "Agent sockets and trust").click(),
     },
     K05: { source: 'web/src/components/SshSummary.tsx#<section', path: scene("ssh"), target: '#ssh-summary:has-text("Engineering")', spotlight: true, viewport: narrow },
-    K06: { source: 'web/src/components/SshUnlockDialog.tsx#<DialogContent>', path: scene("hub", "#ssh"), target: dialog, prepare: openUnlock },
+    K06: { source: 'web/src/components/SshUnlockDialog.tsx#<DialogContent size="wide">', path: scene("hub", "#ssh"), target: dialog, prepare: openUnlock },
     K07: {
       source: ssh('<DialogContent>'),
       path: scene("hub", "#ssh"),

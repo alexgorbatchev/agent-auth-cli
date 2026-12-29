@@ -290,8 +290,10 @@ export function SshPage({
               <CardHeader>
                 <CardTitle>{group.displayName}</CardTitle>
                 <CardDescription>
-                  <span>{group.algorithm} · </span>
-                  <span className="break-all">{group.fingerprint}</span>
+                  <span className="text-xs">
+                    <span>{group.algorithm} · </span>
+                    <span className="break-all">{group.fingerprint}</span>
+                  </span>
                 </CardDescription>
                 <CardAction>
                   <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center">

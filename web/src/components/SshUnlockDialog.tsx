@@ -151,7 +151,7 @@ export function SshUnlockDialog({
           }
         }}
       >
-        <DialogContent>
+        <DialogContent size="wide">
           <DialogHeader>
             <DialogTitle>Unlock {title}</DialogTitle>
             <DialogDescription>

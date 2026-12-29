@@ -17,10 +17,10 @@
     "web/src/components/FleetSyncDialog.tsx#{Object.entries(result.results)": "f4dd4472e119"
   },
   "D05": {
-    "web/src/components/UpgradesDialog.tsx#<DialogContent>": "491abe5079e2"
+    "web/src/components/UpgradesDialog.tsx#<DialogContent>": "1820842d7ef2"
   },
   "D06": {
-    "web/src/components/UpgradesDialog.tsx#<SelectContent>": "4c6f4b1ef24f"
+    "web/src/components/UpgradesDialog.tsx#<SelectContent>": "93bbbc5c57e0"
   },
   "E01": {
     "web/src/components/AccessGate.tsx#<Card>": "c413370b6243"
@@ -109,14 +109,14 @@
     "web/src/components/DashboardHeader.tsx#<DropdownMenuContent": "2edc9728d71b"
   },
   "K01": {
-    "web/src/components/SshPage.tsx#<article": "1838da9672e4"
+    "web/src/components/SshPage.tsx#<article": "79b277575a76"
   },
   "K02": {
     "web/src/components/SshPage.tsx#<Badge variant={row.loaded": "2c723051fc1c",
     "web/src/components/SshPage.tsx#{row.loaded ? (": "8ec2aadff1fb"
   },
   "K03": {
-    "web/src/components/SshPage.tsx#{notices.map(": "f065c722a298",
+    "web/src/components/SshPage.tsx#{notices.map(": "38746bc5d25f",
     "web/src/ssh/sshTargets.ts#export function sshTargets": "5e18019e9d58"
   },
   "K04": {
@@ -126,7 +126,7 @@
     "web/src/components/SshSummary.tsx#<section": "38d7b7cdbb42"
   },
   "K06": {
-    "web/src/components/SshUnlockDialog.tsx#<DialogContent>": "8a5849903b78"
+    "web/src/components/SshUnlockDialog.tsx#<DialogContent size=\"wide\">": "371960de710a"
   },
   "K07": {
     "web/src/components/SshPage.tsx#<DialogContent>": "c63766f21ace"

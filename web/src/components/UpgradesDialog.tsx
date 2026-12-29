@@ -7,7 +7,6 @@ import {
   DialogTitle,
   ErrorAlert,
   LoadState,
-  ScrollArea,
   Select,
   SelectContent,
   SelectItem,
@@ -130,100 +129,96 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
             describeError={errorMessageFor}
           >
             {(plan) => (
-              <ScrollArea>
-                <div className="flex max-h-[54vh] flex-col gap-3 pr-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/50 p-3">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-foreground">Hub</div>
-                      <div className="text-xs text-muted-foreground">
-                        {plan.hub.installed || "Unknown"}
-                        {plan.hub.target && plan.hub.target !== plan.hub.installed
-                          ? ` → ${plan.hub.target}`
-                          : ""} ·{" "}
-                        {statusLabelFor(hubStatus)}
-                      </div>
-                    </div>
-                    <div className="ml-auto">
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={isHubUpgradeDisabled}
-                        onClick={() => void handleApply(undefined)}
-                      >
-                        {isRetryHub ? <RotateCwIcon size={14} /> : <ArrowUpCircleIcon size={14} />}
-                        {isRetryHub ? "Retry upgrade" : "Upgrade fleet"}
-                      </Button>
+              <div className="scroll-fade-y flex max-h-[54vh] flex-col gap-3 overflow-y-auto overscroll-contain pr-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/50 p-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-foreground">Hub</div>
+                    <div className="text-xs text-muted-foreground">
+                      {plan.hub.installed || "Unknown"}
+                      {plan.hub.target && plan.hub.target !== plan.hub.installed ? ` → ${plan.hub.target}` : ""} ·{" "}
+                      {statusLabelFor(hubStatus)}
                     </div>
                   </div>
-
-                  <div className="mx-px flex flex-col divide-y divide-border">
-                    {plan.machines.map((machine) => {
-                      const isPinned = machine.policy !== "auto" && machine.policy !== "manual";
-                      const pinVersion = isPinned ? machine.policy : machine.installed;
-                      const showManualUpgrade =
-                        machine.policy === "manual" && Boolean(plan.latest) && machine.installed !== plan.latest;
-                      const canApplyMachine =
-                        plan.ready && !isPending && machine.status !== "installing" && machine.status !== "queued";
-
-                      return (
-                        <div
-                          key={machine.name}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 first:pt-0 last:pb-0"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-foreground">{machine.name}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {machine.installed || "Unknown"}
-                              {machine.target && machine.target !== machine.installed
-                                ? ` → ${machine.target}`
-                                : ""} ·{" "}
-                              {statusLabelFor(machine.status)}
-                            </div>
-                          </div>
-
-                          <div className="ml-auto flex items-center gap-2">
-                            {showManualUpgrade ? (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={!canApplyMachine}
-                                onClick={() => void handleApply(machine.name)}
-                              >
-                                <ArrowUpCircleIcon size={14} />
-                                Upgrade
-                              </Button>
-                            ) : null}
-                            <Select
-                              value={machine.policy}
-                              items={{
-                                auto: "Automatic",
-                                manual: "Manual",
-                                ...(pinVersion ? { [pinVersion]: `Pin ${pinVersion}` } : {}),
-                              }}
-                              disabled={isPending}
-                              onValueChange={(value) => {
-                                if (typeof value === "string") {
-                                  void handlePolicyChange(machine.name, value);
-                                }
-                              }}
-                            >
-                              <SelectTrigger size="sm" aria-label={`Upgrade policy for ${machine.name}`}>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="auto">Automatic</SelectItem>
-                                <SelectItem value="manual">Manual</SelectItem>
-                                {pinVersion ? <SelectItem value={pinVersion}>Pin {pinVersion}</SelectItem> : null}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className="ml-auto">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isHubUpgradeDisabled}
+                      onClick={() => void handleApply(undefined)}
+                    >
+                      {isRetryHub ? <RotateCwIcon size={14} /> : <ArrowUpCircleIcon size={14} />}
+                      {isRetryHub ? "Retry upgrade" : "Upgrade fleet"}
+                    </Button>
                   </div>
                 </div>
-              </ScrollArea>
+
+                <div className="mx-px flex flex-col divide-y divide-border">
+                  {plan.machines.map((machine) => {
+                    const isPinned = machine.policy !== "auto" && machine.policy !== "manual";
+                    const pinVersion = isPinned ? machine.policy : machine.installed;
+                    const showManualUpgrade =
+                      machine.policy === "manual" && Boolean(plan.latest) && machine.installed !== plan.latest;
+                    const canApplyMachine =
+                      plan.ready && !isPending && machine.status !== "installing" && machine.status !== "queued";
+
+                    return (
+                      <div
+                        key={machine.name}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-foreground">{machine.name}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {machine.installed || "Unknown"}
+                            {machine.target && machine.target !== machine.installed
+                              ? ` → ${machine.target}`
+                              : ""} ·{" "}
+                            {statusLabelFor(machine.status)}
+                          </div>
+                        </div>
+
+                        <div className="ml-auto flex items-center gap-2">
+                          {showManualUpgrade ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!canApplyMachine}
+                              onClick={() => void handleApply(machine.name)}
+                            >
+                              <ArrowUpCircleIcon size={14} />
+                              Upgrade
+                            </Button>
+                          ) : null}
+                          <Select
+                            value={machine.policy}
+                            items={{
+                              auto: "Automatic",
+                              manual: "Manual",
+                              ...(pinVersion ? { [pinVersion]: `Pin ${pinVersion}` } : {}),
+                            }}
+                            disabled={isPending}
+                            onValueChange={(value) => {
+                              if (typeof value === "string") {
+                                void handlePolicyChange(machine.name, value);
+                              }
+                            }}
+                          >
+                            <SelectTrigger size="sm" aria-label={`Upgrade policy for ${machine.name}`}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="auto">Automatic</SelectItem>
+                              <SelectItem value="manual">Manual</SelectItem>
+                              {pinVersion ? <SelectItem value={pinVersion}>Pin {pinVersion}</SelectItem> : null}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </LoadState>
 
