@@ -120,13 +120,63 @@ fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+const PRIVATE_KEY_MAX_BYTES: u64 = 1024 * 1024;
+const PUBLIC_KEY_MAX_BYTES: u64 = 16384;
+
+fn private_key_meta_ok(meta: &fs::Metadata) -> bool {
+    meta.is_file()
+        && meta.len() < PRIVATE_KEY_MAX_BYTES
+        && meta.mode() & 0o077 == 0
+        && meta.uid() == rustix::process::geteuid().as_raw()
+}
+
 fn safe_file(path: &Path) -> bool {
-    path.symlink_metadata().is_ok_and(|m| {
-        m.is_file()
-            && m.len() < 1024 * 1024
-            && m.mode() & 0o077 == 0
-            && m.uid() == rustix::process::geteuid().as_raw()
-    })
+    path.symlink_metadata()
+        .is_ok_and(|m| private_key_meta_ok(&m))
+}
+
+fn resolve_in_home(canonical_home: &Path, path: &Path) -> Option<PathBuf> {
+    let target = fs::canonicalize(path).ok()?;
+    (target != canonical_home && target.starts_with(canonical_home)).then_some(target)
+}
+
+fn safe_home_private_key(canonical_home: &Path, path: &Path) -> Option<PathBuf> {
+    resolve_in_home(canonical_home, path).filter(|target| safe_file(target))
+}
+
+fn read_public_key(canonical_home: &Path, path: &Path) -> Option<PublicKey> {
+    let target = resolve_in_home(canonical_home, path)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&target)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() >= PUBLIC_KEY_MAX_BYTES {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(PUBLIC_KEY_MAX_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+    PublicKey::from_openssh(text.trim_end()).ok()
+}
+
+fn open_private_key(home: &Path, path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    let canonical_home = fs::canonicalize(home).map_err(|_| invalid("Home unavailable"))?;
+    let target =
+        resolve_in_home(&canonical_home, path).ok_or_else(|| invalid("Insecure SSH key path"))?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&target)?;
+    let meta = file.metadata()?;
+    if !private_key_meta_ok(&meta) {
+        return Err(invalid("Insecure SSH key permissions"));
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    file.take(PRIVATE_KEY_MAX_BYTES).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 impl Agent {
@@ -164,6 +214,9 @@ impl Agent {
     }
     fn files(&self) -> BTreeMap<String, (String, PublicKey)> {
         let mut found = BTreeMap::new();
+        let Ok(canonical_home) = fs::canonicalize(&self.home) else {
+            return found;
+        };
         let dir = self.home.join(".ssh");
         let Ok(entries) = fs::read_dir(&dir) else {
             return found;
@@ -178,15 +231,11 @@ impl Agent {
                 continue;
             };
             if name.chars().any(char::is_control)
-                || !safe_file(&dir.join(&name))
-                || !item
-                    .metadata()
-                    .is_ok_and(|m| m.is_file() && m.len() < 16384)
-                || !item.file_type().is_ok_and(|t| t.is_file())
+                || safe_home_private_key(&canonical_home, &dir.join(&name)).is_none()
             {
                 continue;
             }
-            if let Ok(key) = PublicKey::read_openssh_file(item.path()) {
+            if let Some(key) = read_public_key(&canonical_home, &item.path()) {
                 let fp = fingerprint(&key);
                 if found
                     .get(&fp)
@@ -275,19 +324,7 @@ impl Agent {
                 .remove(fp)
                 .ok_or_else(|| invalid("No matching private key"))?;
             let path = self.home.join(".ssh").join(name);
-            let file = fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(path)?;
-            let meta = file.metadata()?;
-            if !meta.is_file()
-                || meta.mode() & 0o077 != 0
-                || meta.uid() != rustix::process::geteuid().as_raw()
-            {
-                return Err(invalid("Insecure SSH key permissions"));
-            }
-            let mut bytes = Zeroizing::new(Vec::new());
-            file.take(1024 * 1024).read_to_end(&mut bytes)?;
+            let bytes = open_private_key(&self.home, &path)?;
             let key = PrivateKey::from_openssh(&*bytes)
                 .map_err(|_| invalid("Unsupported OpenSSH private key"))?;
             if key.fingerprint(HashAlg::Sha256).to_string() != fp {
@@ -455,5 +492,147 @@ mod tests {
             .unwrap();
         assert_eq!(labels.get("key-one").as_deref(), Some("shared"));
         assert!(labels.get("key-two").is_none());
+    }
+
+    fn keygen(path: &Path) -> String {
+        let status = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"])
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pub_text = fs::read_to_string(format!("{}.pub", path.display())).unwrap();
+        fingerprint(&PublicKey::from_openssh(pub_text.trim_end()).unwrap())
+    }
+
+    #[test]
+    fn files_follow_safe_home_symlinks_and_reject_unsafe_targets() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let home = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let ssh_dir = home.path().join(".ssh");
+        let dotfiles_ssh = home.path().join(".dotfiles/tools/ssh");
+        fs::create_dir_all(&ssh_dir).unwrap();
+        fs::create_dir_all(&dotfiles_ssh).unwrap();
+
+        let agent = Agent {
+            home: home.path().to_owned(),
+            socket: PathBuf::from("/unused"),
+        };
+
+        // Valid symlinked private + .pub pair inside $HOME.
+        let linked_target = dotfiles_ssh.join("id_rsa");
+        let linked_fp = keygen(&linked_target);
+        fs::set_permissions(&linked_target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&linked_target, ssh_dir.join("id_rsa")).unwrap();
+        symlink(dotfiles_ssh.join("id_rsa.pub"), ssh_dir.join("id_rsa.pub")).unwrap();
+
+        // Alphabetical tie-breaking: valid symlink "aaa_link" beats "id_rsa" for the same key.
+        symlink(&linked_target, ssh_dir.join("aaa_link")).unwrap();
+        symlink(
+            dotfiles_ssh.join("id_rsa.pub"),
+            ssh_dir.join("aaa_link.pub"),
+        )
+        .unwrap();
+        let files = agent.files();
+        assert_eq!(
+            files.get(&linked_fp).map(|(n, _)| n.as_str()),
+            Some("aaa_link")
+        );
+        fs::remove_file(ssh_dir.join("aaa_link")).unwrap();
+        fs::remove_file(ssh_dir.join("aaa_link.pub")).unwrap();
+
+        // Symlink pointing outside $HOME (private key and .pub) must be rejected.
+        let outside_key = outside.path().join("ext_key");
+        let outside_fp = keygen(&outside_key);
+        fs::set_permissions(&outside_key, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&outside_key, ssh_dir.join("ext_priv")).unwrap();
+        fs::copy(
+            outside.path().join("ext_key.pub"),
+            ssh_dir.join("ext_priv.pub"),
+        )
+        .unwrap();
+        fs::copy(&outside_key, ssh_dir.join("ext_pub")).unwrap();
+        fs::set_permissions(ssh_dir.join("ext_pub"), fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(
+            outside.path().join("ext_key.pub"),
+            ssh_dir.join("ext_pub.pub"),
+        )
+        .unwrap();
+
+        // Broken symlinks must be rejected.
+        symlink(dotfiles_ssh.join("missing"), ssh_dir.join("broken")).unwrap();
+        symlink(dotfiles_ssh.join("missing.pub"), ssh_dir.join("broken.pub")).unwrap();
+
+        // Symlink to 0644 private key inside $HOME must be rejected.
+        let loose_target = dotfiles_ssh.join("loose");
+        let loose_fp = keygen(&loose_target);
+        fs::set_permissions(&loose_target, fs::Permissions::from_mode(0o644)).unwrap();
+        symlink(&loose_target, ssh_dir.join("loose")).unwrap();
+        symlink(dotfiles_ssh.join("loose.pub"), ssh_dir.join("loose.pub")).unwrap();
+
+        // Symlink to non-regular file (directory) must be rejected.
+        let subdir = dotfiles_ssh.join("subdir");
+        fs::create_dir(&subdir).unwrap();
+        symlink(&subdir, ssh_dir.join("dir_key")).unwrap();
+        symlink(&subdir, ssh_dir.join("dir_key.pub")).unwrap();
+        // Valid private key paired with a directory .pub symlink must also be rejected.
+        symlink(&linked_target, ssh_dir.join("bad_pub_dir")).unwrap();
+        symlink(&subdir, ssh_dir.join("bad_pub_dir.pub")).unwrap();
+
+        // Oversized .pub file (>= 16 KiB) must be rejected.
+        let big_target = dotfiles_ssh.join("big_pub");
+        let big_fp = keygen(&big_target);
+        fs::set_permissions(&big_target, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(
+            dotfiles_ssh.join("big_pub.pub"),
+            vec![b'a'; PUBLIC_KEY_MAX_BYTES as usize],
+        )
+        .unwrap();
+        symlink(&big_target, ssh_dir.join("big_pub")).unwrap();
+        symlink(
+            dotfiles_ssh.join("big_pub.pub"),
+            ssh_dir.join("big_pub.pub"),
+        )
+        .unwrap();
+
+        // Oversized private key (>= 1 MiB) must be rejected.
+        let huge_priv = dotfiles_ssh.join("huge_priv");
+        let huge_fp = keygen(&huge_priv);
+        fs::write(&huge_priv, vec![b'x'; PRIVATE_KEY_MAX_BYTES as usize]).unwrap();
+        fs::set_permissions(&huge_priv, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&huge_priv, ssh_dir.join("huge_priv")).unwrap();
+        symlink(
+            dotfiles_ssh.join("huge_priv.pub"),
+            ssh_dir.join("huge_priv.pub"),
+        )
+        .unwrap();
+
+        let files = agent.files();
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files.get(&linked_fp).map(|(n, _)| n.as_str()),
+            Some("id_rsa")
+        );
+        assert!(!files.contains_key(&outside_fp));
+        assert!(!files.contains_key(&loose_fp));
+        assert!(!files.contains_key(&big_fp));
+        assert!(!files.contains_key(&huge_fp));
+
+        // Direct open_private_key verification (TOCTOU-safe canonical open).
+        assert!(open_private_key(home.path(), &ssh_dir.join("id_rsa")).is_ok());
+        assert!(open_private_key(home.path(), &ssh_dir.join("ext_priv")).is_err());
+        assert!(open_private_key(home.path(), &ssh_dir.join("broken")).is_err());
+        assert!(open_private_key(home.path(), &ssh_dir.join("loose")).is_err());
+        assert!(open_private_key(home.path(), &ssh_dir.join("dir_key")).is_err());
+        assert!(open_private_key(home.path(), &ssh_dir.join("huge_priv")).is_err());
+        assert!(open_private_key(&home.path().join("missing"), &ssh_dir.join("id_rsa")).is_err());
+
+        let missing_agent = Agent {
+            home: home.path().join("missing"),
+            socket: PathBuf::from("/unused"),
+        };
+        assert!(missing_agent.files().is_empty());
     }
 }

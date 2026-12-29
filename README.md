@@ -321,7 +321,7 @@ agent-auth ssh add engineering --lifetime 8h
 agent-auth ssh remove engineering
 ```
 
-Use OpenSSH-format private keys owned by the service user with owner-only permissions and matching `.pub` files directly under `~/.ssh`. The dashboard uses its configured provider home if set. The scan skips symlinks and selects the first matching filename alphabetically. Loaded identities without files appear as **Agent only**. Unload removes just the selected identity from the agent. It leaves the files and existing connections alone. Loading skips already loaded keys and doesn't reset their constraints. The lifetime defaults to the agent's policy.
+Use OpenSSH-format private keys owned by the service user with owner-only permissions and matching `.pub` files under `~/.ssh`. The dashboard uses its configured provider home if set. The scan follows symlinks whose canonical target stays within the user's home directory and meets the same regular-file, size, and private-key permission checks, and selects the first matching filename alphabetically. Loaded identities without files appear as **Agent only**. Unload removes just the selected identity from the agent. It leaves the files and existing connections alone. Loading skips already loaded keys and doesn't reset their constraints. The lifetime defaults to the agent's policy.
 
 ### Unlock across machines
 

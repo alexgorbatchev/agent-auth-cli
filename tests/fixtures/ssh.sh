@@ -6,6 +6,7 @@ export SSH_AUTH_SOCK="$HOME/socket"
 export AGENT_AUTH_SSH_SOCKET="$SSH_AUTH_SOCK"
 ssh-agent -D -a "$SSH_AUTH_SOCK" >/dev/null &
 agent=$!
+outside=$(mktemp -d /tmp/aa-out-XXXXXX)
 cleanup() {
     if [ -n "${server:-}" ]; then
         kill "$server" 2>/dev/null || true
@@ -13,6 +14,7 @@ cleanup() {
     fi
     kill "$agent" 2>/dev/null || true
     wait "$agent" || true
+    rm -rf "$outside"
 }
 trap cleanup EXIT
 machine_pin=$(env -u AGENT_AUTH_SSH_SOCKET -u SSH_AUTH_SOCK "$bin" ssh identity)
@@ -34,11 +36,41 @@ export AGENT_AUTH_SSH_SOCKET="$SSH_AUTH_SOCK"
 chmod 0644 .ssh/work
 if "$bin" ssh list | grep -F "$fp"; then exit 1; fi
 chmod 0600 .ssh/work
+# Valid home-scoped symlinks follow alphabetical tie-breaking and can be unlocked.
+mkdir -p .dotfiles/tools/ssh
+ssh-keygen -q -t rsa -b 2048 -N fixture-passphrase -C linked -f .dotfiles/tools/ssh/id_rsa
+chmod 0600 .dotfiles/tools/ssh/id_rsa
+linked_fp=$(ssh-keygen -lf .dotfiles/tools/ssh/id_rsa.pub | cut -d' ' -f2)
+ln -s "$HOME/.dotfiles/tools/ssh/id_rsa" .ssh/id_rsa
+ln -s "$HOME/.dotfiles/tools/ssh/id_rsa.pub" .ssh/id_rsa.pub
+"$bin" ssh list | grep -F "$linked_fp"
+"$bin" ssh list | grep -F '~/.ssh/id_rsa'
+"$bin" --json ssh list | grep -F '"file":"id_rsa"'
+printf 'fixture-passphrase\n' | "$bin" ssh add "$linked_fp" --lifetime 30m --passphrase-stdin
+ssh-add -l | grep -F "$linked_fp"
+"$bin" ssh remove "$linked_fp"
+rm .ssh/id_rsa .ssh/id_rsa.pub
+# Unsafe symlinks (escaping $HOME, broken, or loose target permissions) are rejected.
+ssh-keygen -q -t ed25519 -N '' -C outside -f "$outside/ext"
+chmod 0600 "$outside/ext"
+ext_fp=$(ssh-keygen -lf "$outside/ext.pub" | cut -d' ' -f2)
+ln -s "$outside/ext" .ssh/ext
+ln -s "$outside/ext.pub" .ssh/ext.pub
+if "$bin" ssh list | grep -F "$ext_fp"; then exit 1; fi
+rm .ssh/ext .ssh/ext.pub
+ln -s "$HOME/.dotfiles/tools/ssh/missing" .ssh/broken
+ln -s "$HOME/.dotfiles/tools/ssh/missing.pub" .ssh/broken.pub
+chmod 0644 .dotfiles/tools/ssh/id_rsa
+ln -s "$HOME/.dotfiles/tools/ssh/id_rsa" .ssh/loose
+ln -s "$HOME/.dotfiles/tools/ssh/id_rsa.pub" .ssh/loose.pub
+if "$bin" ssh list | grep -F "$linked_fp"; then exit 1; fi
+rm .ssh/broken .ssh/broken.pub .ssh/loose .ssh/loose.pub
+# Alphabetical tie-breaking across regular and valid symlinked copies.
 ln -s work .ssh/alt
-cp .ssh/work.pub .ssh/alt.pub
+ln -s work.pub .ssh/alt.pub
 cp .ssh/work .ssh/duplicate
 ln -s work.pub .ssh/duplicate.pub
-"$bin" ssh list | grep -F '~/.ssh/work'
+"$bin" ssh list | grep -F '~/.ssh/alt'
 rm .ssh/alt .ssh/alt.pub .ssh/duplicate .ssh/duplicate.pub
 cp .ssh/work .ssh/aaa
 cp .ssh/work.pub .ssh/aaa.pub
