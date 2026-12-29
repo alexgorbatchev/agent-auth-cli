@@ -260,6 +260,15 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
 
     let tools = lines[4]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 32);
+    let unlock_request = tools
+        .iter()
+        .find(|tool| tool["name"] == "remote_ssh_request")
+        .unwrap();
+    let unlock_guidance = unlock_request["description"].as_str().unwrap();
+    assert!(unlock_guidance.contains("Before requesting"));
+    assert!(unlock_guidance.contains("browser trust"));
+    assert!(unlock_guidance.contains("verified public pin"));
+    assert!(unlock_guidance.contains("trusted terminal"));
     let names: HashSet<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.len(), 32);
     for name in &names {

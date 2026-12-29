@@ -56,7 +56,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "remote_ssh_request",
-            description: "Request a human unlock in SSH keys for ten minutes. Never supply passphrases.",
+            description: "Before requesting a ten-minute unlock in SSH keys, confirm browser trust or share the target's verified public pin from a trusted terminal. Never supply passphrases.",
             input_schema: schema(
                 json!({"fingerprint":{"type":"string"},"machine":{"type":"string"}}),
                 &["fingerprint"],
