@@ -166,7 +166,7 @@ Each installed, enabled provider has a row with status and actions. Select a sig
 
 Press `/` or select **Filter providers** to narrow the list or the fleet columns. Type letters in order, such as [`istrk` for Issue Tracker](docs/screenshots/provider-filter-dark.png). Each word can match a name, command or alias, and the closest matches appear first. Press Escape or use the clear button to show everything again. Filtering leaves sign-ins, **Check all** and machine totals unchanged.
 
-![Dashboard showing all 15 CLI providers](docs/screenshots/providers-dark.png)
+![Dashboard showing all 16 CLI providers](docs/screenshots/providers-dark.png)
 
 See [all providers on a phone](docs/screenshots/providers-phone.png) and [Vercel and Fly.io sign-in](docs/screenshots/providers-sign-in.png).
 

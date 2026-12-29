@@ -14,6 +14,8 @@ unset GH_TOKEN GITHUB_TOKEN ISSUE_TRACKER_ACCOUNT ISSUE_TRACKER_AGENT_ACCOUNT
 unset TWG_PROFILE TWG_TOKEN TWG_OAUTH_ACCESS_TOKEN TWG_AGENT_DEFAULTS
 unset GOOGLE_WORKSPACE_CLI_TOKEN GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE CLOUDSDK_AUTH_ACCESS_TOKEN CLOUDSDK_AUTH_ACCESS_TOKEN_FILE CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE
 unset DOCKER_CONFIG DOCKER_AUTH_CONFIG NPM_TOKEN NODE_AUTH_TOKEN VERCEL_TOKEN AMP_API_KEY FLY_API_TOKEN FLY_ACCESS_TOKEN
+unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_REGION AWS_DEFAULT_REGION AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE
+unset AIRLIFT_TOKEN AIRLIFT_API_URL AIRLIFT_PROFILE AIRLIFT_CONFIG
 export TWG_SITE=example.atlassian.net
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -96,7 +98,7 @@ start_machine() {
   "$setup" "$dir/home"
   local tool
   if [[ "$setup" = all_tools || "$setup" = fly_and_vercel ]]; then
-    for tool in gws gcloud docker npm vercel amp fly aws; do
+    for tool in gws gcloud docker npm vercel amp fly aws airlift; do
       cp "$repo/tests/fixtures/tools" "$dir/$tool"
       chmod 700 "$dir/$tool"
       set -- "$@" --provider-bin "$tool=$dir/$tool"
@@ -173,8 +175,8 @@ open_page() {
   ab wait 500
 }
 
-shot() { ab screenshot --full "$out/$1.png"; echo "wrote $out/$1.png"; }
-shot_viewport() { ab screenshot "$out/$1.png"; echo "wrote $out/$1.png"; }
+shot() { ab mouse move 0 0; ab wait 200; ab screenshot --full "$out/$1.png"; echo "wrote $out/$1.png"; }
+shot_viewport() { ab mouse move 0 0; ab wait 200; ab screenshot "$out/$1.png"; echo "wrote $out/$1.png"; }
 
 check_provider_icons() {
   ab eval 'for (const card of document.querySelectorAll(".card")) {
@@ -224,11 +226,11 @@ stop_servers
 
 all_tools() {
   signed_in_mix "$1"
-  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws}
-  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","issue-tracker","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws"]' >"$1/../config.toml"
+  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws,airlift}
+  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","issue-tracker","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws","airlift"]' >"$1/../config.toml"
 }
 start_machine workstation all_tools
-all_cards='document.querySelectorAll(".card").length === 15 && !document.querySelector(".badge.busy")'
+all_cards='document.querySelectorAll(".card").length === 16 && !document.querySelector(".badge.busy")'
 open_page "$dashboard_url" dark 960 720 "$all_cards"
 check_provider_icons
 shot providers-dark
@@ -244,7 +246,7 @@ shot provider-filter-dark
 ab fill '#provider-filter' 'no-match'
 ab wait --fn 'document.querySelector(".machine-note")?.textContent.includes("No providers match") && !document.querySelector(".card") && !document.querySelector("#check-all").disabled'
 ab press Escape
-ab wait --fn 'document.querySelectorAll(".card").length === 15 && !!document.querySelector("#card-issue-tracker .code")'
+ab wait --fn 'document.querySelectorAll(".card").length === 16 && !!document.querySelector("#card-issue-tracker .code")'
 ab eval '[...document.querySelectorAll("#card-issue-tracker button")].find(b=>b.textContent.trim()==="Cancel").click()'
 ab wait --fn '!document.querySelector("#card-issue-tracker .code")'
 open_page "$dashboard_url" light 390 844 "$all_cards"
@@ -254,7 +256,7 @@ shot_viewport providers-phone
 ab fill '#provider-filter' 'Goo'
 ab wait --fn 'document.querySelectorAll(".card").length === 2 && !!document.querySelector("#card-gcloud") && !!document.querySelector("#card-gws")'
 ab click 'button[aria-label="Clear provider filter"]'
-ab wait --fn 'document.activeElement.id === "provider-filter" && document.querySelectorAll(".card").length === 15'
+ab wait --fn 'document.activeElement.id === "provider-filter" && document.querySelectorAll(".card").length === 16'
 stop_servers
 
 fly_and_vercel() {
@@ -369,7 +371,7 @@ ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":
 ab click '#upgrades'
 ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Latest release")'
 ab wait 300
-ab screenshot "$out/upgrades-dark.png"
+shot_viewport upgrades-dark
 ab click '[role=dialog] button[aria-label$="build-server"]'
 ab wait --fn '[...document.querySelectorAll("[role=option]")].some(o=>o.textContent.trim()==="Manual")'
 ab eval '[...document.querySelectorAll("[role=option]")].find(o=>o.textContent.trim()==="Manual").click()'
@@ -396,7 +398,7 @@ ab eval 'const scroll = document.querySelector(".matrix-scroll"); if (document.q
 ab click "#upgrades"
 ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Queued")'
 ab wait 300
-ab screenshot "$out/upgrades-phone.png"
+shot_viewport upgrades-phone
 ab press Escape
 ab wait --fn '!document.querySelector("[role=dialog]")'
 ab click '#cell-laptop--codex'
@@ -429,7 +431,7 @@ ab click '#card-workstation--codex .slot-signin button'
 ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Will sign in on 2 machines")'
 ab eval "window.scrollTo(0, 0)"
 ab wait 300
-ab screenshot "$out/fleet-dark.png"
+shot_viewport fleet-dark
 ab click '[role=dialog] .targets label:first-child'
 ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Will sign in on 1 machine")'
 ab click '#fleet-all'
@@ -445,7 +447,7 @@ ab wait --fn '!document.querySelector("[role=dialog]")'
 ab click '#tokens'
 ab wait --fn '!!document.querySelector("#token-name") && document.querySelector("#token-example")?.textContent.includes("agent-auth remote")'
 ab fill '#token-name' 'Build runner'
-ab screenshot "$out/tokens-dark.png"
+shot_viewport tokens-dark
 ab click '#tokens-page button[type=submit]'
 ab wait --fn '!!document.querySelector("#tokens-page .token")'
 ab click '#tokens-page .token button'
