@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-28 23:15
+  last_modified: 2026-12-29 02:50
   status: current
 ---
 
@@ -52,7 +52,7 @@ Provider rules:
 
 ## SSH keys
 
-Use `ssh list` or `remote ssh list` to compare fingerprints. With MCP or Executor, call `remote_ssh_list` without arguments to group the fleet. For each selected machine call `remote_ssh_request` with its name and the full fingerprint, or use `remote ssh request <key> --machine <machine>`. Have the user unlock in **SSH keys** and recheck loaded state on that machine within ten minutes. Never ask for or relay a passphrase through chat or MCP. Unloading affects other applications sharing that agent.
+Use `ssh list` or `remote ssh list` to compare fingerprints. With MCP or Executor, call `remote_ssh_list` without arguments to group the fleet. Before requesting an unlock, confirm that the user's browser already trusts each selected machine or give the user its verified public pin. Run `agent-auth ssh identity` in a trusted terminal on the target, as the dashboard service user and with the dashboard's home. If you cannot obtain the pin through trusted access, have the user get it from the target before starting the timer. For each selected machine call `remote_ssh_request` with its name and the full fingerprint, or use `remote ssh request <key> --machine <machine>`. Have the user unlock in **SSH keys** and recheck loaded state on that machine within ten minutes. Never ask for or relay a passphrase through chat or MCP. Unloading affects other applications sharing that agent.
 
 ## Dashboard and hub
 
