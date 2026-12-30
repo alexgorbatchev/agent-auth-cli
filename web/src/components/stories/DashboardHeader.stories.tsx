@@ -22,8 +22,6 @@ const Default: Story = {
     activePage: "main",
     isCheckingAll: false,
     isCheckAllDisabled: false,
-    theme: "system",
-    onThemeChange: fixture_noop,
     onOpenSsh: fixture_noop,
     onOpenUpgrades: fixture_noop,
     onToggleTokens: fixture_noop,

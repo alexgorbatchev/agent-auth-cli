@@ -166,7 +166,7 @@ export default {
     },
     H05: { source: header('<div className="order-3 flex'), path: scene("signed-out"), target: "#check-all", spotlight: true },
     H06: {
-      source: [header('const THEME_OPTIONS'), header('<DropdownMenuContent')],
+      source: header('<ThemeMenu'),
       path: scene("signed-out"),
       target: '[role="menu"]', spotlight: true,
       prepare: (page) => page.locator("#theme-toggle").click(),

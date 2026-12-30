@@ -12,7 +12,6 @@ import {
   ToastToaster,
   TooltipProvider,
   toast,
-  useTheme,
 } from "@alexgorbatchev/shadcn";
 import { useReconnectingStream } from "@alexgorbatchev/shadcn/reconnecting-stream";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
@@ -143,7 +142,6 @@ function parseCardKey(key: string, isHub: boolean): IParsedCardKey {
 }
 
 function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement {
-  const { theme, setTheme } = useTheme();
   const isHub = initialIsHub ?? document.body.dataset.mode === "hub";
   const initialRoute = parseRouteFromHash(window.location.hash);
   const [version, setVersion] = useState("");
@@ -667,8 +665,6 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         activePage={activePage}
         isCheckingAll={isCheckingAll || anyCardChecking}
         isCheckAllDisabled={isCheckAllDisabled}
-        theme={theme}
-        onThemeChange={setTheme}
         onOpenSsh={() => {
           if (activePage !== "ssh" && streamState !== "open") {
             void loadSnapshot();

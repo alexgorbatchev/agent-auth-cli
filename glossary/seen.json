@@ -102,11 +102,10 @@
     "web/src/components/DashboardHeader.tsx#<nav": "d3fa443ba382"
   },
   "H05": {
-    "web/src/components/DashboardHeader.tsx#<div className=\"order-3 flex": "6f4481a63f38"
+    "web/src/components/DashboardHeader.tsx#<div className=\"order-3 flex": "38188a5119c6"
   },
   "H06": {
-    "web/src/components/DashboardHeader.tsx#const THEME_OPTIONS": "f9ba0c17fc11",
-    "web/src/components/DashboardHeader.tsx#<DropdownMenuContent": "2edc9728d71b"
+    "web/src/components/DashboardHeader.tsx#<ThemeMenu": "ad51b54f83db"
   },
   "K01": {
     "web/src/components/SshPage.tsx#<article": "79b277575a76"
@@ -221,6 +220,6 @@
   },
   "shared": {
     "web/src/styles.css": "e09c0ad53a72",
-    "web/package.json#\"@alexgorbatchev/shadcn\"": "f3db2b3900ff"
+    "web/package.json#\"@alexgorbatchev/shadcn\"": "621715aac5f8"
   }
 }

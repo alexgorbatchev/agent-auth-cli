@@ -340,7 +340,7 @@ export const screens = [
       },
       {
         "code": "H02",
-        "x": 203,
+        "x": 219,
         "y": 15,
         "width": 59,
         "height": 22
@@ -354,9 +354,9 @@ export const screens = [
       },
       {
         "code": "H05",
-        "x": 268,
+        "x": 284,
         "y": 8,
-        "width": 52,
+        "width": 44,
         "height": 36
       },
       {
@@ -399,7 +399,7 @@ export const screens = [
         "x": 16,
         "y": 471,
         "width": 358,
-        "height": 208
+        "height": 196
       }
     ]
   },

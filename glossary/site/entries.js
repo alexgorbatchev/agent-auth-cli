@@ -77,7 +77,7 @@ export const entries = [
   {
     code: "H06",
     name: "Theme menu",
-    description: "Chooses the system, light or dark theme. A tick marks the current choice.",
+    description: "Chooses the light, dark or system theme. A tick marks the current choice.",
     adjustments: [
       ["Form", "A menu of three choices; it could be one button that steps through them."],
     ],

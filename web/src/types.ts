@@ -266,10 +266,6 @@ export type StringCallback = (value: string) => void;
 
 export type StringPairCallback = (first: string, second: string) => void;
 
-export type DashboardThemeMode = "system" | "light" | "dark";
-
-export type ThemeChangeCallback = (theme: DashboardThemeMode) => void;
-
 export interface IApiRequestOptions {
   method?: "GET" | "POST";
   body?: Record<string, unknown>;

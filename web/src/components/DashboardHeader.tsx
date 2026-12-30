@@ -1,25 +1,7 @@
-import {
-  Button,
-  ConnectionStatus,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  IconText,
-  type StreamState,
-} from "@alexgorbatchev/shadcn";
-import {
-  ArrowUpCircleIcon,
-  CheckIcon,
-  KeyRoundIcon,
-  MonitorIcon,
-  MoonIcon,
-  RefreshCwIcon,
-  SunIcon,
-  TerminalIcon,
-} from "lucide-react";
+import { Button, ConnectionStatus, ThemeMenu, type StreamState } from "@alexgorbatchev/shadcn";
+import { ArrowUpCircleIcon, KeyRoundIcon, RefreshCwIcon, TerminalIcon } from "lucide-react";
 import type { ReactElement } from "react";
-import type { ActivePage, DashboardThemeMode, ThemeChangeCallback, VoidCallback } from "../types";
+import type { ActivePage, VoidCallback } from "../types";
 
 export interface IDashboardHeaderProps {
   isHub: boolean;
@@ -31,33 +13,10 @@ export interface IDashboardHeaderProps {
   activePage: ActivePage;
   isCheckingAll: boolean;
   isCheckAllDisabled: boolean;
-  theme: DashboardThemeMode;
-  onThemeChange: ThemeChangeCallback;
   onOpenSsh: VoidCallback;
   onOpenUpgrades: VoidCallback;
   onToggleTokens: VoidCallback;
   onCheckAll: VoidCallback;
-}
-
-interface IThemeOption {
-  value: DashboardThemeMode;
-  label: string;
-}
-
-const THEME_OPTIONS: readonly IThemeOption[] = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
-
-function renderThemeIcon(theme: DashboardThemeMode): ReactElement {
-  if (theme === "light") {
-    return <SunIcon size={14} />;
-  }
-  if (theme === "dark") {
-    return <MoonIcon size={14} />;
-  }
-  return <MonitorIcon size={14} />;
 }
 
 export function DashboardHeader({
@@ -70,8 +29,6 @@ export function DashboardHeader({
   activePage,
   isCheckingAll,
   isCheckAllDisabled,
-  theme,
-  onThemeChange,
   onOpenSsh,
   onOpenUpgrades,
   onToggleTokens,
@@ -165,26 +122,11 @@ export function DashboardHeader({
             </Button>
           ) : null}
 
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button id="theme-toggle" type="button" variant="outline" size="sm" aria-label="Theme" />}
-            >
-              {renderThemeIcon(theme)}
-              <span className="hidden sm:inline">Theme</span>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {THEME_OPTIONS.map((option) => (
-                <DropdownMenuItem key={option.value} onClick={() => onThemeChange(option.value)}>
-                  <span className="flex w-full items-center justify-between gap-3">
-                    <IconText gap="md" startEnhancer={renderThemeIcon(option.value)}>
-                      {option.label}
-                    </IconText>
-                    {theme === option.value ? <CheckIcon size={12} /> : null}
-                  </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <ThemeMenu
+            aria-label="Theme"
+            label={<span className="hidden sm:inline">Theme</span>}
+            trigger={<Button id="theme-toggle" type="button" variant="outline" size="sm" />}
+          />
         </div>
       </div>
     </header>
