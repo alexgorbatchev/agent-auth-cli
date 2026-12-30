@@ -8,7 +8,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
 - **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 16 providers.
-- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `issue-tracker`, `twg`, `docker`, `vercel`, `amp` and `airlift`), while also supporting interactive OAuth code or callback-URL submission.
+- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `issue-tracker`, `twg`, `docker`, `vercel`, `amp`, `airlift` and `android-fleet`), while also supporting interactive OAuth code or callback-URL submission.
 - **Live status, usage, and cleanup:** Reports provider login status and normalized rate-limit quotas where supported, auto-expires abandoned sessions after their TTL, and terminates child process groups cleanly on completion or cancellation.
 
 # How It Works
@@ -50,7 +50,7 @@ agent-auth --version
 
 # Setup
 
-- [Google Workspace, Google Cloud, Docker Hub, npm, Vercel, Amp, Fly.io, AWS and Airlift](#cloud-and-developer-tools) use their respective CLI binaries on `PATH`.
+- [Google Workspace, Google Cloud, Docker Hub, npm, Vercel, Amp, Fly.io, AWS, Airlift and android-fleet](#cloud-and-developer-tools) use their respective CLI binaries on `PATH`.
 - [Atlassian Teamwork Graph CLI](#atlassian-teamwork-graph-cli) (`twg` on `PATH`) for device login, account verification and profile removal.
 - [GitHub CLI](https://cli.github.com/) (`gh` on `PATH`) with support for `auth status --active --json hosts --no-refresh` and device login.
 - [Issue Tracker CLI](#issue-tracker-cli) needs both `issue-tracker` and `gh` on `PATH`.
@@ -127,7 +127,7 @@ The native CLI accepts the code only as a process argument, briefly visible to l
 
 ## Cloud and developer tools
 
-Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. The first seven providers support status and sign-in only (use their native CLI for sign-out); AWS and Airlift also support sign-out.
+Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. The first seven providers support status and sign-in only (use their native CLI for sign-out); AWS, Airlift and android-fleet also support sign-out.
 
 | Provider | How to finish | What status checks |
 | --- | --- | --- |
@@ -140,6 +140,7 @@ Run `agent-auth provider status <name>` first. If signed out, use `agent-auth pr
 | Fly.io (`fly`) | Submit the one-time code from Fly.io. | `fly auth whoami`. **Signing in clears saved WireGuard peers and other per-login settings.** |
 | AWS (`aws`) | Submit the authorization code from `aws login --remote` (defaults to `us-east-1` when no region is configured). | `aws sts get-caller-identity --output json`. Respects `AWS_PROFILE`; refuses login while environment credential overrides (`AWS_ACCESS_KEY_ID`, etc.) are set. |
 | Airlift (`airlift`) | Check the device code in the browser (`airlift login --no-browser`) and wait. | `AGENT=1 airlift whoami`. Respects `AIRLIFT_API_URL`, `AIRLIFT_PROFILE`, and `AIRLIFT_CONFIG`; refuses login and logout while `AIRLIFT_TOKEN` is set. Supports local sign-out and portable fleet sync. |
+| [android-fleet](https://github.com/alexgorbatchev/android-fleet-cli) (`android-fleet`) | Check the device code in the browser (`android-fleet login --no-browser`) and wait. | `AGENT=1 android-fleet whoami`. Needs version 0.1.1 or newer. Set `ANDROID_FLEET_URL` for the first sign-in on a machine; refuses login and logout while `ANDROID_FLEET_TOKEN` is set. Supports local sign-out and portable fleet sync. |
 
 For Google Workspace, configure the OAuth client with `gws auth setup` first. The default request is read-only access to Gmail, Calendar and Drive. Set `AGENT_AUTH_GWS_SCOPES` on the target machine to replace that request with a comma-separated list of Google scope URLs. The native CLI adds its identity scopes. To request the Drive file scope instead of the default service scopes, run
 

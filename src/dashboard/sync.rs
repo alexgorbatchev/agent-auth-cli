@@ -32,7 +32,7 @@ pub enum SyncMode {
 
 pub fn sync_mode(provider: &str) -> SyncMode {
     match provider {
-        "airlift" | "amp" | "docker" | "fly" | "npm" => SyncMode::Portable,
+        "airlift" | "amp" | "android-fleet" | "docker" | "fly" | "npm" => SyncMode::Portable,
         "aws" | "claude" | "gh" | "vercel" => SyncMode::Lease,
         _ => SyncMode::None,
     }
@@ -305,6 +305,7 @@ pub async fn export_credential(provider: &str, ctx: &ProviderContext) -> Result<
     }
     match provider {
         "airlift" => export_airlift(ctx),
+        "android-fleet" => export_android_fleet(ctx),
         "gh" => export_gh(ctx).await,
         "amp" => export_amp(ctx),
         "npm" => export_npm(ctx),
@@ -558,6 +559,37 @@ fn export_airlift(ctx: &ProviderContext) -> Result<CredentialBundle> {
         provider: "airlift".into(),
         mode: SyncMode::Portable,
         payload,
+        expires_at: None,
+    })
+}
+
+/// Where the CLI keeps the sign-in for borrowing phones. `host.json` beside it says which machine
+/// offers phones, so it never leaves that machine.
+fn android_fleet_path(ctx: &ProviderContext) -> Result<PathBuf> {
+    if ctx.home.is_none()
+        && let Some(dir) = std::env::var_os("ANDROID_FLEET_CONFIG_DIR").map(PathBuf::from)
+        && dir.is_absolute()
+    {
+        return Ok(dir.join("credentials.json"));
+    }
+    Ok(xdg_dir(ctx.home.as_deref(), "XDG_CONFIG_HOME", ".config")?
+        .join("android-fleet/credentials.json"))
+}
+
+fn export_android_fleet(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let Ok(text) = fs::read_to_string(android_fleet_path(ctx)?) else {
+        return Err(bad("no android-fleet credentials found"));
+    };
+    let saved: Value =
+        serde_json::from_str(&text).map_err(|_| bad("invalid android-fleet credentials"))?;
+    Ok(CredentialBundle {
+        provider: "android-fleet".into(),
+        mode: SyncMode::Portable,
+        payload: json!({
+            "url": req_str(&saved, "url")?,
+            "token": req_str(&saved, "token")?,
+            "name": req_str(&saved, "name")?,
+        }),
         expires_at: None,
     })
 }
@@ -824,6 +856,7 @@ pub async fn import_credential(
     }
     match bundle.provider.as_str() {
         "airlift" => import_airlift(bundle, ctx).map(|()| true),
+        "android-fleet" => import_android_fleet(bundle, ctx).map(|()| true),
         "gh" => import_gh(bundle, ctx, group, renew).await,
         "amp" => import_amp(bundle, ctx).map(|()| true),
         "npm" => import_npm(bundle, ctx).map(|()| true),
@@ -989,17 +1022,39 @@ fn format_airlift_config(cfg: &AirliftConfig) -> Result<String> {
     Ok(out)
 }
 
+/// Whether a token may be sent to `text`: HTTPS, or this machine itself.
+fn valid_server_url(text: &str) -> bool {
+    url::Url::parse(text).is_ok_and(|u| {
+        let local = matches!(u.host_str(), Some("127.0.0.1" | "localhost"));
+        (u.scheme() == "https" || (u.scheme() == "http" && local))
+            && u.username().is_empty()
+            && u.password().is_none()
+    })
+}
+
+fn import_android_fleet(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    let url = req_str(&bundle.payload, "url")?;
+    if !valid_server_url(url) {
+        return Err(bad("invalid android-fleet url"));
+    }
+    let saved = json!({
+        "url": url,
+        "token": req_str(&bundle.payload, "token")?,
+        "name": req_str(&bundle.payload, "name")?,
+    });
+    save(
+        &android_fleet_path(ctx)?,
+        serde_json::to_string(&saved)?.as_bytes(),
+    )
+}
+
 fn import_airlift(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
     let profile_name = req_str(&bundle.payload, "profile")?;
     if !valid_airlift_profile_name(profile_name) {
         return Err(bad("invalid Airlift profile name"));
     }
     let api_url = req_str(&bundle.payload, "api_url")?;
-    let parsed_url = url::Url::parse(api_url).map_err(|_| bad("invalid Airlift api_url"))?;
-    let allowed_scheme = parsed_url.scheme() == "https"
-        || (parsed_url.scheme() == "http"
-            && matches!(parsed_url.host_str(), Some("127.0.0.1" | "localhost")));
-    if !allowed_scheme || !parsed_url.username().is_empty() || parsed_url.password().is_some() {
+    if !valid_server_url(api_url) {
         return Err(bad("invalid Airlift api_url"));
     }
     let token = req_str(&bundle.payload, "token")?;
@@ -1240,7 +1295,7 @@ mod tests {
 
     #[test]
     fn sync_mode_classifies_all_providers() {
-        for p in ["airlift", "amp", "docker", "fly", "npm"] {
+        for p in ["airlift", "amp", "android-fleet", "docker", "fly", "npm"] {
             assert_eq!(sync_mode(p), SyncMode::Portable, "{p}");
         }
         for p in ["aws", "claude", "gh", "vercel"] {
@@ -1371,6 +1426,47 @@ insecure_skip_verify = true
         assert_eq!(synced.org.as_deref(), Some("acme"));
         assert_eq!(synced.ca_cert.as_deref(), Some("/target/keep.pem"));
         assert!(synced.insecure_skip_verify);
+    }
+
+    #[tokio::test]
+    async fn android_fleet_sync_copies_the_borrowing_sign_in_alone() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let bin = src.path().join("unused");
+        let src_ctx = test_ctx(src.path(), &bin);
+        let dst_ctx = test_ctx(dst.path(), &bin);
+        let path = android_fleet_path(&src_ctx).unwrap();
+
+        assert!(export_credential("android-fleet", &src_ctx).await.is_err());
+        for text in ["not json", r#"{"url":"https://fleet.example.com"}"#] {
+            save(&path, text.as_bytes()).unwrap();
+            assert!(export_credential("android-fleet", &src_ctx).await.is_err());
+        }
+
+        let saved = json!({"url": "https://fleet.example.com", "token": "tok-1", "name": "desk"});
+        save(&path, saved.to_string().as_bytes()).unwrap();
+        save(&path.with_file_name("host.json"), b"{}").unwrap();
+        let bundle = export_credential("android-fleet", &src_ctx).await.unwrap();
+        assert_eq!(bundle.mode, SyncMode::Portable);
+        assert!(!format!("{bundle:?}").contains("tok-1"));
+        import_credential(&bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+        let target = android_fleet_path(&dst_ctx).unwrap();
+        let copied: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
+        assert_eq!(copied, saved);
+        assert!(!target.with_file_name("host.json").exists());
+
+        for url in ["http://fleet.example.com", "https://a:b@fleet.example.com"] {
+            let mut bad = bundle.clone();
+            bad.payload["url"] = json!(url);
+            assert!(
+                import_credential(&bad, &dst_ctx, None, false)
+                    .await
+                    .is_err(),
+                "{url}"
+            );
+        }
     }
 
     #[tokio::test]

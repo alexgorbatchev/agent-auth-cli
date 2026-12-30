@@ -16,6 +16,7 @@ unset GOOGLE_WORKSPACE_CLI_TOKEN GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE CLOUDSDK_
 unset DOCKER_CONFIG DOCKER_AUTH_CONFIG NPM_TOKEN NODE_AUTH_TOKEN VERCEL_TOKEN AMP_API_KEY FLY_API_TOKEN FLY_ACCESS_TOKEN
 unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_REGION AWS_DEFAULT_REGION AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE
 unset AIRLIFT_TOKEN AIRLIFT_API_URL AIRLIFT_PROFILE AIRLIFT_CONFIG
+unset ANDROID_FLEET_TOKEN ANDROID_FLEET_URL ANDROID_FLEET_CONFIG_DIR
 export TWG_SITE=example.atlassian.net
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -98,7 +99,7 @@ start_machine() {
   "$setup" "$dir/home"
   local tool
   if [[ "$setup" = all_tools || "$setup" = fly_and_vercel ]]; then
-    for tool in gws gcloud docker npm vercel amp fly aws airlift; do
+    for tool in gws gcloud docker npm vercel amp fly aws airlift android-fleet; do
       cp "$repo/tests/fixtures/tools" "$dir/$tool"
       chmod 700 "$dir/$tool"
       set -- "$@" --provider-bin "$tool=$dir/$tool"
@@ -226,11 +227,11 @@ stop_servers
 
 all_tools() {
   signed_in_mix "$1"
-  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws,airlift}
-  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","issue-tracker","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws","airlift"]' >"$1/../config.toml"
+  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws,airlift,android-fleet}
+  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","issue-tracker","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws","airlift","android-fleet"]' >"$1/../config.toml"
 }
 start_machine workstation all_tools
-all_cards='document.querySelectorAll(".card").length === 16 && !document.querySelector(".badge.busy")'
+all_cards='document.querySelectorAll(".card").length === 17 && !document.querySelector(".badge.busy")'
 open_page "$dashboard_url" dark 960 720 "$all_cards"
 check_provider_icons
 shot providers-dark
@@ -246,7 +247,7 @@ shot provider-filter-dark
 ab fill '#provider-filter' 'no-match'
 ab wait --fn 'document.querySelector(".machine-note")?.textContent.includes("No providers match") && !document.querySelector(".card") && !document.querySelector("#check-all").disabled'
 ab press Escape
-ab wait --fn 'document.querySelectorAll(".card").length === 16 && !!document.querySelector("#card-issue-tracker .code")'
+ab wait --fn 'document.querySelectorAll(".card").length === 17 && !!document.querySelector("#card-issue-tracker .code")'
 ab eval '[...document.querySelectorAll("#card-issue-tracker button")].find(b=>b.textContent.trim()==="Cancel").click()'
 ab wait --fn '!document.querySelector("#card-issue-tracker .code")'
 open_page "$dashboard_url" light 390 844 "$all_cards"
@@ -256,7 +257,7 @@ shot_viewport providers-phone
 ab fill '#provider-filter' 'Goo'
 ab wait --fn 'document.querySelectorAll(".card").length === 2 && !!document.querySelector("#card-gcloud") && !!document.querySelector("#card-gws")'
 ab click 'button[aria-label="Clear provider filter"]'
-ab wait --fn 'document.activeElement.id === "provider-filter" && document.querySelectorAll(".card").length === 16'
+ab wait --fn 'document.activeElement.id === "provider-filter" && document.querySelectorAll(".card").length === 17'
 stop_servers
 
 fly_and_vercel() {

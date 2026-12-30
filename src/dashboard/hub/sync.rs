@@ -1,6 +1,6 @@
 //! Hub-coordinated credential sync and owner-backed short-lived leasing.
 //!
-//! Portable providers (`airlift`, `amp`, `docker`, `fly`, `npm`) are exported from a signed-in
+//! Portable providers (`airlift`, `amp`, `android-fleet`, `docker`, `fly`, `npm`) are exported from a signed-in
 //! source host and imported on selected target hosts in memory over the enrolled WebSocket.
 //! Rotating providers (`aws`, `claude`, `gh`, `vercel`) persist only lease group membership (never secrets) so the
 //! hub can request fresh short-lived access bundles from the source host before expiry and push

@@ -1070,6 +1070,7 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
                 "fly",
                 "aws",
                 "airlift",
+                "android-fleet",
             ]
             .into_iter()
             .flat_map(|name| {
@@ -1146,7 +1147,8 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
             "amp",
             "fly",
             "aws",
-            "airlift"
+            "airlift",
+            "android-fleet"
         ]
     );
     let token = fx.root.join("connector");
@@ -1161,7 +1163,7 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
     assert!(read_ids(&hosted).await.is_empty());
     assert_eq!(fx.status_calls(), before);
     fs::write(&default, "[dashboard]\nproviders = ['*']").unwrap();
-    assert_eq!(read_ids(&hosted).await.len(), 16);
+    assert_eq!(read_ids(&hosted).await.len(), 17);
     fs::write(
         &default,
         "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",
@@ -3075,6 +3077,7 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
         "fly",
         "aws",
         "airlift",
+        "android-fleet",
     ];
     for name in tools {
         let script: &[u8] = match name {
@@ -3119,7 +3122,7 @@ async fn hub_routes_native_web_sign_in_only_to_the_selected_machine() {
         assert_eq!(card["descriptor"]["supports_usage"], false);
         assert_eq!(
             card["descriptor"]["supports_logout"],
-            matches!(tool, "aws" | "airlift")
+            matches!(tool, "aws" | "airlift" | "android-fleet")
         );
         assert_eq!(
             card["check"]["report"]["status"], "unauthenticated",

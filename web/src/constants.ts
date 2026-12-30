@@ -15,6 +15,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   fly: "Fly.io",
   aws: "AWS",
   airlift: "Airlift",
+  "android-fleet": "Android Fleet",
 };
 
 export const METHOD_LABELS: Record<string, string> = {

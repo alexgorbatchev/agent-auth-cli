@@ -32,6 +32,7 @@ pub(super) enum Tool {
     Fly,
     Aws,
     Airlift,
+    AndroidFleet,
 }
 
 impl Tool {
@@ -70,7 +71,7 @@ impl Tool {
             Self::Aws => {
                 cmd.env("AWS_PAGER", "").env("AWS_CLI_AUTO_PROMPT", "off");
             }
-            Self::Airlift => {
+            Self::Airlift | Self::AndroidFleet => {
                 cmd.env("AGENT", "1");
             }
             _ => {}
@@ -100,6 +101,7 @@ impl Tool {
                 "AWS_WEB_IDENTITY_TOKEN_FILE",
             ],
             Self::Airlift => &["AIRLIFT_TOKEN"],
+            Self::AndroidFleet => &["ANDROID_FLEET_TOKEN"],
         };
         keys.iter()
             .any(|k| std::env::var_os(k).is_some_and(|s| !s.is_empty()))
@@ -166,7 +168,7 @@ impl Tool {
                     cmd.args(["--region", "us-east-1"]);
                 }
             }
-            Self::Airlift => {
+            Self::Airlift | Self::AndroidFleet => {
                 cmd.args(["login", "--no-browser"]);
             }
         }
@@ -187,6 +189,7 @@ impl ProviderAdapter for Tool {
             Self::Fly => "fly",
             Self::Aws => "aws",
             Self::Airlift => "airlift",
+            Self::AndroidFleet => "android-fleet",
         }
     }
     fn binary_name(&self) -> &'static str {
@@ -197,12 +200,14 @@ impl ProviderAdapter for Tool {
     }
     fn supported_methods(&self) -> &'static [AuthMethod] {
         match self {
-            Self::Docker | Self::Vercel | Self::Amp | Self::Airlift => &[AuthMethod::Device],
+            Self::Docker | Self::Vercel | Self::Amp | Self::Airlift | Self::AndroidFleet => {
+                &[AuthMethod::Device]
+            }
             _ => &[AuthMethod::Oauth],
         }
     }
     fn supports_logout(&self) -> bool {
-        matches!(self, Self::Aws | Self::Airlift)
+        matches!(self, Self::Aws | Self::Airlift | Self::AndroidFleet)
     }
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
         let outcome = timeout(limit, self.account_status(ctx))
@@ -225,7 +230,7 @@ impl ProviderAdapter for Tool {
         })
     }
     async fn logout(&self, ctx: &ProviderContext, limit: Duration) -> Result<()> {
-        if !matches!(self, Self::Aws | Self::Airlift) {
+        if !self.supports_logout() {
             return Err(self.unsupported("logout"));
         }
         if self.overrides() {
@@ -236,6 +241,10 @@ impl ProviderAdapter for Tool {
         }
         let mut cmd = self.command(ctx);
         cmd.arg("logout");
+        if *self == Self::AndroidFleet {
+            // A fleet shares one sign-in, so ending it on the server would sign every machine out.
+            cmd.arg("--local");
+        }
         let out = timeout(limit, self.output(cmd))
             .await
             .map_err(|_| AuthError::Timeout(format!("{} logout", self.id())))??;

@@ -53,6 +53,7 @@ describe("format helpers", () => {
     expect(cardKeyFor("workstation", "codex")).toBe("workstation--codex");
     expect(displayNameFor("aws")).toBe("AWS");
     expect(displayNameFor("airlift")).toBe("Airlift");
+    expect(displayNameFor("android-fleet")).toBe("Android Fleet");
     expect(formatCountdown("2026-12-21T18:15:00Z", Date.parse("2026-12-21T18:00:00Z"))).toBe("15:00");
     expect(formatCountdown("2026-12-21T18:15:00Z", Date.parse("2026-12-21T18:14:59.900Z"))).toBe("0:01");
     expect(formatCountdown("2026-12-21T18:15:00Z", Date.parse("2026-12-21T18:20:00Z"))).toBe("0:00");

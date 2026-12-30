@@ -206,6 +206,7 @@ fn broken_provider_executables_report_the_same_launch_failure() {
         "fly",
         "aws",
         "airlift",
+        "android-fleet",
     ] {
         let fx = Fixture::new(tool, "#!/missing-interpreter\n");
         let result = fx.run(&["provider", "status", tool], None);
@@ -717,8 +718,17 @@ fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
 }
 
 const TOOLS: &str = include_str!("fixtures/tools");
-const NEW_TOOLS: [&str; 9] = [
-    "gws", "gcloud", "docker", "npm", "vercel", "amp", "fly", "aws", "airlift",
+const NEW_TOOLS: [&str; 10] = [
+    "gws",
+    "gcloud",
+    "docker",
+    "npm",
+    "vercel",
+    "amp",
+    "fly",
+    "aws",
+    "airlift",
+    "android-fleet",
 ];
 
 #[test]
@@ -729,7 +739,10 @@ fn native_web_logins_verify_the_target_cli_and_keep_codes_private() {
         assert_eq!(status()["status"], "unauthenticated", "{tool}");
         let id = fx.login(tool, "15");
         let snapshot = fx.run(&["session", "status", &id], None);
-        let device = matches!(tool, "docker" | "vercel" | "amp" | "airlift");
+        let device = matches!(
+            tool,
+            "docker" | "vercel" | "amp" | "airlift" | "android-fleet"
+        );
         assert_eq!(snapshot["method"], if device { "device" } else { "oauth" });
         assert_eq!(
             snapshot["user_code"].as_str(),
@@ -1141,6 +1154,41 @@ fn aws_login_replaces_a_fleet_lease_but_keeps_configured_keys() {
         Some("4/alpha-test"),
     );
     assert_eq!(done["status"], "authenticated", "{done}");
+    fx.cleanup();
+}
+
+#[test]
+fn android_fleet_reports_the_approved_name_and_signs_out_locally() {
+    let fx = Fixture::new("android-fleet", TOOLS);
+    let home = fx.0.path();
+
+    fs::write(home.join("android-fleet-invalid"), "").unwrap();
+    assert_eq!(
+        fx.run(&["provider", "status", "android-fleet"], None)["error"]["reason"],
+        "invalid_response"
+    );
+    fs::remove_file(home.join("android-fleet-invalid")).unwrap();
+
+    fs::write(home.join("approved-android-fleet"), "").unwrap();
+    let status = fx.run(&["provider", "status", "android-fleet"], None);
+    assert_eq!(status["status"], "authenticated", "{status}");
+    assert_eq!(status["account"]["profile"], "desk");
+    assert_eq!(status["account"]["host"], "fleet.example.com");
+
+    let conflict = fx
+        .cmd()
+        .env("ANDROID_FLEET_TOKEN", "fleet_env_override")
+        .args(["--json", "provider", "logout", "android-fleet"])
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    let conflict: Value = serde_json::from_slice(&conflict.stderr).unwrap();
+    assert_eq!(conflict["error"]["reason"], "credential_conflict");
+
+    let logged_out = fx.run(&["provider", "logout", "android-fleet"], None);
+    assert_eq!(logged_out["status"], "logged_out", "{logged_out}");
+    let after = fx.run(&["provider", "status", "android-fleet"], None);
+    assert_eq!(after["status"], "unauthenticated", "{after}");
     fx.cleanup();
 }
 

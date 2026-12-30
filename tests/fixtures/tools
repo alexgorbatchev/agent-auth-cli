@@ -36,6 +36,14 @@ case "$tool $*" in
   "airlift logout")
     [ "$AGENT" = 1 ] || exit 4
     /bin/rm -f "$logged" ;;
+  "android-fleet whoami")
+    [ "$AGENT" = 1 ] || exit 4
+    if [ -f "$HOME/android-fleet-invalid" ]; then echo 'name=desk'; exit 0; fi
+    [ -f "$logged" ] || { echo 'ERR: This machine is not signed in. Run `android-fleet login <server address>`.' >&2; exit 2; }
+    printf 'name=desk\nserver=https://fleet.example.com\nserver_version=0.1.1\noff_home_network=false\n' ;;
+  "android-fleet logout --local")
+    [ "$AGENT" = 1 ] || exit 4
+    /bin/rm -f "$logged" ;;
   *)
     if [ -f "$HOME/bad" ]; then echo "https://vercel.com.example.org/oauth/device?user_code=ABCD-EFGH"; exit 2; fi
     case "$tool $*" in
@@ -76,6 +84,9 @@ case "$tool $*" in
           exit 0
         fi
         printf 'OK: device_code_started\nuser_code=ABCD-EFGH\nverification_uri=https://airlift.example.com/device\nverification_uri_complete=https://airlift.example.com/device?code=ABCD-EFGH\n' ;;
+      "android-fleet login --no-browser")
+        [ "$AGENT" = 1 ] && [ ! -t 0 ] || exit 6
+        printf 'Open this link to let desk in:\n\n  https://fleet.example.com/?code=ABCD-EFGH\n\nCheck that the page shows the code ABCD-EFGH.\n' ;;
       *) exit 3 ;;
     esac
     case "$tool" in

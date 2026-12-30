@@ -394,7 +394,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "fleet_sync",
-            description: "Sync portable credentials (airlift, amp, docker, fly, npm) or lease short-lived credentials (aws, claude, gh, vercel) from a signed-in source machine to target machines on the hub.",
+            description: "Sync portable credentials (airlift, amp, android-fleet, docker, fly, npm) or lease short-lived credentials (aws, claude, gh, vercel) from a signed-in source machine to target machines on the hub.",
             input_schema: schema(
                 json!({
                     "provider": { "type": "string", "description": "Provider ID to sync or lease" },

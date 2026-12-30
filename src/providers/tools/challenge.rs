@@ -186,6 +186,14 @@ impl Tool {
                     "Approve AWS sign-in in your browser, then paste the authorization code.",
                 )
             }
+            Self::AndroidFleet if host.contains('.') && path == "/" => {
+                let code = param(url, "code").filter(|c| valid_code(c))?;
+                user_code = Some(code);
+                (
+                    ExpectedInputKind::None,
+                    "Check the device code and approve the android-fleet sign-in in your browser.",
+                )
+            }
             Self::Airlift if host.contains('.') && path == "/device" => {
                 let code = param(url, "code")?;
                 if !valid_code(&code) {

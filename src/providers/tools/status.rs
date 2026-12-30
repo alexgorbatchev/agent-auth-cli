@@ -36,7 +36,7 @@ impl Tool {
             Self::Amp => &["account", "list", "--json"],
             Self::Fly => &["auth", "whoami"],
             Self::Aws => &["sts", "get-caller-identity", "--output", "json"],
-            Self::Airlift => &["whoami"],
+            Self::Airlift | Self::AndroidFleet => &["whoami"],
         }
     }
 
@@ -98,6 +98,7 @@ impl Tool {
                     "not logged in",
                     "not found. run `airlift login",
                 ],
+                Self::AndroidFleet => &["is not signed in", "(signed_out)"],
                 _ => &[],
             };
             if signed_out.iter().any(|s| stderr.contains(s)) {
@@ -257,6 +258,24 @@ impl Tool {
                     }
                 }
                 Some(email.ok_or_else(bad)?)
+            }
+            Self::AndroidFleet => {
+                let value = |key: &str| {
+                    stdout
+                        .lines()
+                        .find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                };
+                // The account is the name the owner approved, not a person.
+                account.profile = Some(value("name").ok_or_else(bad)?.to_owned());
+                account.host = Some(
+                    value("server")
+                        .and_then(|v| url::Url::parse(v).ok())
+                        .and_then(|u| u.host_str().map(str::to_owned))
+                        .ok_or_else(bad)?,
+                );
+                None
             }
         };
         if let Some(id) = id {
