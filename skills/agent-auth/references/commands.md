@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-31 12:00
+last_modified: 2026-12-31 14:51
 status: current
 ---
 
@@ -18,7 +18,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth provider switch <name> <account>`: change the stored active account for a provider with `supports_account_switch` (`gh`, `gcloud`, `amp`) and print the refreshed status.
 - `agent-auth session`: session command group for managing active sign-in sessions.
 - `agent-auth session submit <id>`: submit user input (authorization code, callback URL or API-key secret) to the active session worker and wait for authentication to finish. For `expected_input.kind = "secret"`, use `--input-stdin` or the dashboard masked field: `--input` is refused so the secret stays out of process arguments, empty or control-character values are rejected without echo, and one valid key is accepted per session. When `expected_input.required` is `false` and no input is supplied, falls through to waiting.
-- `agent-auth session wait <id>`: wait up to `--timeout` seconds for an active session to complete without pasting input. Returns exit `3` with the current snapshot if still pending.
+- `agent-auth session wait <id>`: wait up to `--timeout` seconds for an active session to complete without pasting input. Returns exit `3` with the current snapshot if still pending. If the sign-in session itself expires during the wait, returns `session_expired` after provider cleanup.
 - `agent-auth session status <id>`: inspect the current snapshot of an active session without blocking.
 - `agent-auth session list`: list active sessions and reap stale sockets from exited workers.
 - `agent-auth session cancel <id>`: cancel an active session, wait for provider cleanup, and remove its socket and metadata. A cleanup failure returns an error.
@@ -152,7 +152,7 @@ All JSON bodies carry `schema_version: 1` and reuse `ProviderDescriptor`, `Provi
 - `POST /api/providers/{id}/logout` `{}` or `{"account":selector}`: `202 ProviderCard`; `400 invalid_input` for duplicate fields; `409 unsupported_operation` when `supports_logout` is `false`.
 - `POST /api/providers/{id}/switch` `{"account":selector}`: `200 ProviderStatusReport`; `409 unsupported_operation` when `supports_account_switch` is `false` and `400 invalid_input` for an unknown selector.
 - `GET /api/events`: Server-Sent Events; each change opens with a `: connected` comment, then emits `event: provider` with `data: ProviderCard` (check start/finish, session transitions from any client, logout start/finish) and a `: keepalive` comment every 15 seconds. Clients refetch `GET /api/dashboard` on (re)connect.
-- Provider ids accept aliases (`antigravity` → `agy`, `issue-tracker-cli` → `issue-tracker`); responses use the canonical id. Automatic checks run only once at start, after a sign-in reaches `authenticated`, and after a logout finishes.
+- Provider ids accept aliases (`antigravity` → `agy`, `issue-tracker-cli` → `issue-tracker`). Responses use the canonical id. Automatic checks run at start, after a sign-in succeeds, after a targeted GitHub sign-in finishes, and after a logout finishes.
 
 ## Hub API
 

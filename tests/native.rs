@@ -1325,6 +1325,34 @@ fn aws_logout_of_a_named_profile_keeps_the_default_lease() {
 }
 
 #[test]
+fn aws_logout_requires_an_exact_name_when_profile_case_is_ambiguous() {
+    let fx = Fixture::new(
+        "aws",
+        r#"#!/bin/sh
+[ "$*" = logout ] || exit 1
+printf '%s\n' "$AWS_DEFAULT_PROFILE" > "$HOME/logged-out-profile"
+"#,
+    );
+    let home = fx.0.path();
+    let credentials = home.join(".aws/credentials");
+    fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+    let keys = "[Work]\naws_access_key_id = UPPER\n\n[work]\naws_access_key_id = LOWER\n";
+    fs::write(&credentials, keys).unwrap();
+
+    let ambiguous = fx.run(&["provider", "logout", "aws", "--account", "WORK"], None);
+    assert_eq!(ambiguous["error"]["code"], "invalid_input", "{ambiguous}");
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), keys);
+    assert!(!home.join("logged-out-profile").exists());
+
+    let exact = fx.run(&["provider", "logout", "aws", "--account", "work"], None);
+    assert_eq!(exact["status"], "logged_out", "{exact}");
+    assert_eq!(
+        fs::read_to_string(home.join("logged-out-profile")).unwrap(),
+        "work\n"
+    );
+}
+
+#[test]
 fn aws_login_of_a_named_profile_keeps_the_default_lease() {
     use sha2::{Digest, Sha256};
 

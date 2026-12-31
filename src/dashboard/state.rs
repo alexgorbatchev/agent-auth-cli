@@ -823,14 +823,15 @@ impl Dashboard {
         }
     }
 
-    /// Fold a snapshot into its provider card; check the provider once a sign-in authenticates.
+    /// Fold a snapshot into its provider card and refresh after a sign-in changes native state.
     fn apply_snapshot(self: &Arc<Self>, snapshot: SessionSnapshot, created_at: Option<String>) {
         let Ok(adapter) = self.registry.get(&snapshot.provider) else {
             return;
         };
         let terminal = snapshot.status.is_terminal();
         let authenticated = snapshot.status == SessionState::Authenticated;
-        let (_, newly_authenticated) = self.update(adapter.id(), |entry| {
+        let targeted_github = adapter.id() == "gh" && snapshot.target_account.is_some();
+        let (_, refresh) = self.update(adapter.id(), |entry| {
             if terminal {
                 let first = entry
                     .last_terminal
@@ -838,7 +839,12 @@ impl Dashboard {
                     .is_none_or(|s| s.session_id != snapshot.session_id);
                 entry.live.remove(&snapshot.session_id);
                 entry.last_terminal = Some(snapshot);
-                first && authenticated
+                if first && targeted_github {
+                    // A targeted GitHub sign-in can switch accounts before authorization and
+                    // switch again during cleanup. A probe from that interval is stale.
+                    entry.finish_check(None);
+                }
+                first && (authenticated || targeted_github)
             } else {
                 let created = entry
                     .live
@@ -852,7 +858,7 @@ impl Dashboard {
                 false
             }
         });
-        if newly_authenticated {
+        if refresh {
             let _ = self.check(adapter.id());
         }
     }

@@ -194,16 +194,26 @@ impl Tool {
             return Ok(ctx.clone());
         };
         let profiles = self.profile_names(ctx)?;
-        let selected = profiles
-            .iter()
-            .find(|p| *p == selector)
-            .or_else(|| profiles.iter().find(|p| p.eq_ignore_ascii_case(selector)))
-            .ok_or_else(|| {
-                AuthError::InvalidInput(format!(
-                    "Profile {selector:?} is not configured for {}.",
-                    self.id()
-                ))
-            })?;
+        let selected = if let Some(exact) = profiles.iter().find(|p| *p == selector) {
+            exact
+        } else {
+            let mut matches = profiles.iter().filter(|p| p.eq_ignore_ascii_case(selector));
+            match (matches.next(), matches.next()) {
+                (Some(profile), None) => profile,
+                (None, _) => {
+                    return Err(AuthError::InvalidInput(format!(
+                        "Profile {selector:?} is not configured for {}.",
+                        self.id()
+                    )));
+                }
+                (Some(_), Some(_)) => {
+                    return Err(AuthError::InvalidInput(format!(
+                        "Profile {selector:?} is ambiguous for {}. Use the exact profile name.",
+                        self.id()
+                    )));
+                }
+            }
+        };
         let mut selected_ctx = ctx.clone();
         selected_ctx.extra_env.insert(key.into(), selected.clone());
         if self == Self::Aws {

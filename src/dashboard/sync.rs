@@ -1077,6 +1077,56 @@ async fn import_gh(
     Ok(true)
 }
 
+/// A rejected import or an aborted hub request restores the store if it still owns the edit.
+struct AmpKeyEdit<'a> {
+    path: PathBuf,
+    slot: &'a str,
+    key: &'a str,
+    previous_key: Option<Value>,
+    original: Option<Vec<u8>>,
+    written: Vec<u8>,
+    pending: bool,
+}
+
+impl AmpKeyEdit<'_> {
+    fn restore(&mut self) -> Result<()> {
+        self.pending = false;
+        let current = match fs::read(&self.path) {
+            Ok(current) => current,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
+        if current == self.written {
+            return match &self.original {
+                Some(bytes) => save(&self.path, bytes),
+                None => Ok(fs::remove_file(&self.path)?),
+            };
+        }
+
+        // A local edit may have changed unrelated entries while the native probe ran.
+        let mut store: Map<String, Value> = serde_json::from_slice(&current)?;
+        if store.get(self.slot).and_then(Value::as_str) != Some(self.key) {
+            return Ok(());
+        }
+        if let Some(previous) = self.previous_key.take() {
+            store.insert(self.slot.to_owned(), previous);
+        } else {
+            store.remove(self.slot);
+        }
+        save(&self.path, &serde_json::to_vec_pretty(&store)?)
+    }
+}
+
+impl Drop for AmpKeyEdit<'_> {
+    fn drop(&mut self) {
+        if self.pending && self.restore().is_err() {
+            eprintln!(
+                "[fleet] could not restore the Amp credential store after an interrupted import"
+            );
+        }
+    }
+}
+
 async fn import_amp(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
     if amp_env(ctx, "AMP_API_KEY").is_some() {
         return Err(bad(
@@ -1101,9 +1151,18 @@ async fn import_amp(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<
         Some(bytes) => serde_json::from_slice(bytes)?,
         None => Map::new(),
     };
-    existing.insert(slot, json!(key));
+    let previous_key = existing.insert(slot.clone(), json!(key));
     let written = serde_json::to_vec_pretty(&existing)?;
     save(&path, &written)?;
+    let mut edit = AmpKeyEdit {
+        path,
+        slot: &slot,
+        key,
+        previous_key,
+        original,
+        written,
+        pending: true,
+    };
 
     let expected = amp_key_id(key);
     let selected = adapter
@@ -1116,14 +1175,10 @@ async fn import_amp(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<
                 .any(|row| row.active && row.id == expected)
         });
     if selected {
+        edit.pending = false;
         return Ok(());
     }
-    if fs::read(&path).is_ok_and(|current| current == written) {
-        match original {
-            Some(bytes) => save(&path, &bytes)?,
-            None => fs::remove_file(&path)?,
-        }
-    }
+    edit.restore()?;
     Err(bad("Amp did not select the imported API key"))
 }
 
@@ -1928,6 +1983,10 @@ cd '{}' || exit 1
             src.path().join("fake-amp"),
             &format!(
                 r#"[ "$*" = 'account list --json' ] || exit 2
+if [ -f "$HOME/block-verification" ]; then
+  : > "$HOME/verifying"
+  exec /bin/sleep 15
+fi
 if [ -f "$HOME/reject-key" ]; then printf '{{"accounts":[]}}'; exit 0; fi
 grep -q 'amp-key-1' "$XDG_DATA_HOME/amp/secrets.json" || exit 2
 printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
@@ -1977,6 +2036,57 @@ printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
         assert!(err.to_string().contains("did not select"));
         assert_eq!(fs::read(&dst_path).unwrap(), original);
         fs::remove_file(dst.path().join("reject-key")).unwrap();
+
+        let blocker = dst.path().join("block-verification");
+        fs::write(&blocker, "").unwrap();
+        let cancel_check = |bundle: CredentialBundle, ctx: ProviderContext| {
+            tokio::spawn(async move { import_credential(&bundle, &ctx, None, false).await })
+        };
+        let verifying = dst.path().join("verifying");
+        let slot = "apiKey@https://amp.example.test";
+        let original_store: Value = serde_json::from_slice(original).unwrap();
+        let concurrent_edit = json!({"local": "new setting", slot: "amp-key-1"});
+        let replaced_key = json!({"local": "new setting", slot: "local replacement"});
+        for (previous, local_edit, restored) in [
+            (Some(original.as_slice()), None, Some(original_store)),
+            (None, None, None),
+            (
+                Some(original.as_slice()),
+                Some(concurrent_edit),
+                Some(json!({"local": "new setting", slot: "old-key"})),
+            ),
+            (
+                Some(original.as_slice()),
+                Some(replaced_key.clone()),
+                Some(replaced_key),
+            ),
+        ] {
+            if let Some(bytes) = previous {
+                save(&dst_path, bytes).unwrap();
+            } else {
+                fs::remove_file(&dst_path).unwrap();
+            }
+            let import = cancel_check(bundle.clone(), dst_ctx.clone());
+            let started = tokio::time::timeout(Duration::from_secs(3), async {
+                while !verifying.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            if let Some(local_edit) = local_edit {
+                save(&dst_path, &serde_json::to_vec(&local_edit).unwrap()).unwrap();
+            }
+            import.abort();
+            assert!(import.await.unwrap_err().is_cancelled());
+            started.expect("Amp never began verifying the imported key");
+            let store = fs::read(&dst_path)
+                .ok()
+                .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap());
+            assert_eq!(store, restored);
+            fs::remove_file(&verifying).unwrap();
+        }
+        fs::remove_file(blocker).unwrap();
+        save(&dst_path, original).unwrap();
         import_credential(&bundle, &dst_ctx, None, false)
             .await
             .unwrap();

@@ -2,7 +2,7 @@ use crate::{
     error::{AuthError, Result},
     process,
     protocol::{
-        AuthMethod, ExpectedInput, ExpectedInputKind, SCHEMA_VERSION, SessionSnapshot,
+        AccountInfo, AuthMethod, ExpectedInput, ExpectedInputKind, SCHEMA_VERSION, SessionSnapshot,
         SessionState, StartupAck, WorkerRequest, WorkerResponse, now_rfc3339, rfc3339_after,
     },
     providers::{LOGIN_CLEANUP_TIMEOUT, LoginCommand, ProviderRegistry},
@@ -23,9 +23,11 @@ use tokio::{
     net::{UnixListener, UnixStream},
     process::Command,
     sync::{mpsc, oneshot, watch},
+    task::{JoinError, JoinSet},
 };
 
 const POST_COMPLETION_GRACE: Duration = Duration::from_secs(300);
+const RESPONSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug)]
 pub struct StartSessionOptions {
@@ -276,42 +278,18 @@ pub async fn run_worker_inner(
     let (cmd_tx, cmd_rx) = mpsc::channel::<LoginCommand>(16);
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(4);
 
-    let bg_state_tx = state_tx.clone();
-    let mut provider_handle = tokio::spawn(async move {
-        let outcome = active.run(cmd_rx).await;
-        bg_state_tx.send_modify(|snap| {
-            if snap.status.is_terminal() {
-                return;
-            }
-            match outcome {
-                Ok(account) => {
-                    snap.status = SessionState::Authenticated;
-                    snap.account = Some(account);
-                    snap.error = None;
-                }
-                Err(AuthError::Cancelled) => {
-                    snap.status = SessionState::Cancelled;
-                    snap.error = None;
-                }
-                Err(err) => {
-                    snap.status = SessionState::Failed;
-                    snap.error = Some(err.to_detail(None));
-                }
-            }
-        });
-    });
+    let mut provider_handle = tokio::spawn(active.run(cmd_rx));
 
     let ttl_deadline = tokio::time::Instant::now() + Duration::from_secs(args.ttl_secs);
     let ttl_sleep = tokio::time::sleep_until(ttl_deadline);
     tokio::pin!(ttl_sleep);
 
     let mut post_complete_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
-    let mut watch_for_completion = state_rx.clone();
+    let mut clients = JoinSet::new();
 
     let mut sigterm =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
 
-    let mut shutdown_state = state_rx.clone();
     let expired = loop {
         tokio::select! {
             accept_res = listener.accept() => {
@@ -320,16 +298,16 @@ pub async fn run_worker_inner(
                     let s_rx = state_rx.clone();
                     let c_tx = cmd_tx.clone();
                     let sh_tx = shutdown_tx.clone();
-                    tokio::spawn(async move {
+                    clients.spawn(async move {
                         handle_client(stream, s_tx, s_rx, c_tx, sh_tx).await;
                     });
                 }
             }
-            changed = watch_for_completion.changed(), if post_complete_sleep.is_none() => {
-                if changed.is_ok() && watch_for_completion.borrow().status.is_terminal() {
-                    let grace_until = (tokio::time::Instant::now() + POST_COMPLETION_GRACE).min(ttl_deadline);
-                    post_complete_sleep = Some(Box::pin(tokio::time::sleep_until(grace_until)));
-                }
+            _ = clients.join_next(), if !clients.is_empty() => {}
+            result = &mut provider_handle, if post_complete_sleep.is_none() => {
+                publish_login_outcome(&state_tx, login_outcome(result), false);
+                let grace_until = (tokio::time::Instant::now() + POST_COMPLETION_GRACE).min(ttl_deadline);
+                post_complete_sleep = Some(Box::pin(tokio::time::sleep_until(grace_until)));
             }
             _ = async {
                 if let Some(sleep) = post_complete_sleep.as_mut() {
@@ -342,8 +320,6 @@ pub async fn run_worker_inner(
                 break true;
             }
             _ = shutdown_rx.recv() => {
-                // Allow response flush to settle before tearing down socket.
-                tokio::time::sleep(Duration::from_millis(50)).await;
                 break false;
             }
             _ = tokio::signal::ctrl_c() => {
@@ -359,20 +335,69 @@ pub async fn run_worker_inner(
         }
     };
 
-    if !shutdown_state.borrow().status.is_terminal()
-        && cancel_login(&cmd_tx, &mut shutdown_state).await.is_err()
-    {
-        provider_handle.abort();
-    }
-    if expired {
-        state_tx.send_modify(|snap| {
-            if snap.status == SessionState::Cancelled || !snap.status.is_terminal() {
-                snap.status = SessionState::Expired;
-            }
+    if post_complete_sleep.is_none() {
+        let cleanup = tokio::time::timeout(LOGIN_CLEANUP_TIMEOUT, async {
+            request_cancel(&cmd_tx).await;
+            (&mut provider_handle).await
         });
+        let outcome = match cleanup.await {
+            Ok(result) => login_outcome(result),
+            Err(_) => {
+                provider_handle.abort();
+                let _ = provider_handle.await;
+                Err(AuthError::Timeout("waiting for sign-in cleanup".into()))
+            }
+        };
+        publish_login_outcome(&state_tx, outcome, expired);
     }
-    let _ = (&mut provider_handle).await;
+
+    // Flush terminal snapshots to attached waiters before the worker runtime exits.
+    if tokio::time::timeout(RESPONSE_DRAIN_TIMEOUT, async {
+        while clients.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        clients.shutdown().await;
+    }
     Ok(())
+}
+
+fn login_outcome(
+    result: std::result::Result<Result<AccountInfo>, JoinError>,
+) -> Result<AccountInfo> {
+    result.map_err(|err| AuthError::Io(std::io::Error::other(err)))?
+}
+
+fn publish_login_outcome(
+    state: &watch::Sender<SessionSnapshot>,
+    outcome: Result<AccountInfo>,
+    expired: bool,
+) {
+    state.send_modify(|snap| match outcome {
+        Ok(account) => {
+            snap.status = SessionState::Authenticated;
+            snap.account = Some(account);
+            snap.error = None;
+        }
+        Err(AuthError::Cancelled) => {
+            snap.status = if expired {
+                SessionState::Expired
+            } else {
+                SessionState::Cancelled
+            };
+            snap.error = None;
+        }
+        Err(err) => {
+            snap.status = SessionState::Failed;
+            snap.error = Some(err.to_detail(None));
+        }
+    });
+}
+
+async fn request_cancel(commands: &mpsc::Sender<LoginCommand>) {
+    let (reply, _ack) = oneshot::channel();
+    let _ = commands.send(LoginCommand::Cancel { reply }).await;
 }
 
 async fn cancel_login(
@@ -382,9 +407,8 @@ async fn cancel_login(
     if state.borrow().status.is_terminal() {
         return Ok(state.borrow().clone());
     }
-    let (reply, _ack) = oneshot::channel();
     match tokio::time::timeout(LOGIN_CLEANUP_TIMEOUT, async {
-        let _ = commands.send(LoginCommand::Cancel { reply }).await;
+        request_cancel(commands).await;
         state
             .wait_for(|snap| snap.status.is_terminal())
             .await

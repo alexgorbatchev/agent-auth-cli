@@ -874,6 +874,62 @@ async fn login_submit_cancel_dismiss_and_logout_stream_over_sse() {
 }
 
 #[tokio::test]
+async fn cancelling_targeted_github_login_refreshes_the_restored_account() {
+    let fx = Fixture::new();
+    write_executable(
+        &fx.root.join("gh"),
+        r#"#!/bin/sh
+case "$1 $2" in
+  'auth status')
+    active=$(/bin/cat "$HOME/active")
+    if [ "$active" = 'new' ]; then
+      printf '{"hosts":{"github.com":[{"login":"old","state":"success","active":false},{"login":"new","state":"success","active":true}]}}'
+    else
+      printf '{"hosts":{"github.com":[{"login":"old","state":"success","active":true},{"login":"new","state":"success","active":false}]}}'
+    fi ;;
+  'auth switch') printf '%s' "$6" > "$HOME/active" ;;
+  'auth login')
+    printf '%s\n' '! First copy your one-time code: ABCD-1234' >&2
+    printf '%s\n' 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
+    exec /bin/sleep 30 ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    fs::write(fx.home.join("active"), "old").unwrap();
+    let server = fx
+        .start_selected(AuthMode::None, None, vec!["gh".into()])
+        .await;
+    let active_login =
+        |card: &Value, login: &str| card["check"]["report"]["account"]["login"] == login;
+    server
+        .wait_card("gh", |card| active_login(card, "old"))
+        .await;
+
+    let (status, started) = server
+        .post("/api/providers/gh/login", json!({"account": "new"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let id = started["session_id"].as_str().unwrap();
+    let (status, body) = server.post("/api/providers/gh/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    server
+        .wait_card("gh", |card| active_login(card, "new"))
+        .await;
+
+    let (status, cancelled) = server
+        .post(&format!("/api/sessions/{id}/cancel"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    server
+        .wait_card("gh", |card| active_login(card, "old"))
+        .await;
+    fx.reap_sessions().await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn cli_started_sessions_show_on_the_dashboard() {
     let fx = Fixture::new();
     let mut server = fx.start(AuthMode::Token).await;

@@ -157,6 +157,24 @@ async fn worker_supports_status_list_pending_wait_ttl_expiry_and_stale_reap() {
         "awaiting_input"
     );
 
+    // A client already waiting when expiry begins must see expiry as the terminal outcome.
+    let err = cli::execute(
+        [
+            "agent-auth",
+            "session",
+            "wait",
+            &sid,
+            "--timeout",
+            "6",
+            "--json",
+        ],
+        &env,
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "session_expired");
+
     // Expiry can wait for provider cancellation and shutdown before removing the files.
     let socket = store::socket_path(&rt, &sid);
     let metadata = store::meta_path(&rt, &sid);
