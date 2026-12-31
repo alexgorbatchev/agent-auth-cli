@@ -81,13 +81,13 @@
   "F09": {
     "web/src/components/HubMatrix.tsx#function renderMachineMeta": "4e3b5fed17b1",
     "web/src/components/HubMatrix.tsx#<CardTitle>{hostLabelFor(activeMachine)}": "3649581f5295",
-    "web/src/components/HubMatrix.tsx#<div id=\"inspector-card-slot\"": "71bc2bde65ff"
+    "web/src/components/HubMatrix.tsx#<div id=\"inspector-card-slot\"": "b0fc8803d500"
   },
   "F10": {
     "web/src/components/HubMatrix.tsx#<Card id={`provider-inspector-": "c1dcb63b04d1"
   },
   "F11": {
-    "web/src/components/HubMatrix.tsx#{isQueueActiveOnCard && signInQueue ? (": "3109271817dc"
+    "web/src/components/HubMatrix.tsx#{isQueueActiveOnCard && signInQueue ? (": "0451499bb586"
   },
   "H01": {
     "web/src/components/DashboardHeader.tsx#<div className=\"order-1 mr-auto": "58ea49662bfa"
@@ -148,7 +148,7 @@
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
-    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "b1686395c2ed"
+    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "db91a49fd28a"
   },
   "P02": {
     "web/src/components/ProviderCard.tsx#<div className=\"flex shrink-0 flex-col items-end": "ec15518ef295"
@@ -161,10 +161,10 @@
     "web/src/constants.ts#const METHOD_LABELS": "e48ce74ba224"
   },
   "P05": {
-    "web/src/components/ProviderCard.tsx#{report?.error &&": "b685d2839b5e"
+    "web/src/components/ProviderCard.tsx#{report?.error &&": "fa19d117b08a"
   },
   "P06": {
-    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "d02464129472"
+    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "ff41fb44f027"
   },
   "P07": {
     "web/src/components/ProviderFilter.tsx": "758e56961cfa",
@@ -172,8 +172,11 @@
     "web/src/components/DashboardApp.tsx#<ProviderFilter": "88d664905fc0",
     "web/src/lib/providerIcons.ts#\"issue-tracker\":": "c588797618ef"
   },
+  "P08": {
+    "web/src/components/ProviderCard.tsx#{accounts.length > 0 && card.descriptor.supports_accounts": "652a37257e23"
+  },
   "S01": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "23f01336eb05"
+    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "706e1a3c4691"
   },
   "S02": {
     "web/src/components/ProviderCard.tsx#{session.user_code ? (": "0d6ea6f2944f"
@@ -188,10 +191,10 @@
     "web/src/components/ProviderCard.tsx#{!isInputRequired ? (": "70d86a9c8bea"
   },
   "S06": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "8f2a7a712a49"
+    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "cd3f6f6269f6"
   },
   "S07": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "afd296a45b58"
+    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "686f4bea5320"
   },
   "S08": {
     "web/src/components/ProviderCard.tsx#{session.status === \"authenticated\"": "ccde24a24111"

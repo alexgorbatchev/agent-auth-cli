@@ -8,8 +8,12 @@ if [ -f "$HOME/error" ]; then echo SECRET >&2; exit 2; fi
 case "$tool $*" in
   "gws auth status")
     if [ -f "$logged" ]; then echo '{"auth_method":"oauth2","token_valid":true,"user":"dana@example.com","token":"SECRET"}'; else echo '{"auth_method":"none"}'; fi ;;
-  "gcloud auth list --filter=status:ACTIVE --format=json")
-    if [ -f "$logged" ]; then echo '[{"account":"dana@example.com","status":"ACTIVE"}]'; else echo '[]'; fi ;;
+  "gcloud auth list --format=json")
+    if [ -f "$HOME/gcloud-switched" ]; then
+      echo '[{"account":"dana@example.com","status":""},{"account":"sam@example.com","status":"ACTIVE"}]'
+    elif [ -f "$HOME/gcloud-other" ]; then
+      echo '[{"account":"dana@example.com","status":"ACTIVE"},{"account":"sam@example.com","status":""}]'
+    elif [ -f "$logged" ]; then echo '[{"account":"dana@example.com","status":"ACTIVE"}]'; else echo '[]'; fi ;;
   "docker info")
     echo 'Server:'
     if [ -f "$logged" ]; then echo ' Username: dana'; fi ;;
@@ -20,6 +24,12 @@ case "$tool $*" in
     [ -f "$logged" ] || { echo 'Logged out.' >&2; exit 1; }; echo dana ;;
   "amp account list --json")
     if [ -f "$logged" ]; then echo '{"accounts":[{"active":false,"email":"wrong@example.com"},{"active":true,"email":"dana@example.com"}]}'; else echo '{"accounts":[]}'; fi ;;
+  "gcloud config set account dana@example.com")
+    /bin/rm -f "$HOME/gcloud-switched"; echo switched ;;
+  "gcloud config set account sam@example.com")
+    : > "$HOME/gcloud-other"; : > "$HOME/gcloud-switched"; echo switched ;;
+  "amp account switch dana@example.com"|"amp account switch wrong@example.com")
+    echo switched ;;
   "fly auth whoami")
     if [ -f "$HOME/no-login-date" ]; then echo 'Error: your flyctl session has expired. Run `fly auth login` to log in again' >&2; exit 1; fi
     [ -f "$logged" ] || { echo 'No access token available' >&2; exit 1; }; echo dana@example.com ;;
@@ -32,7 +42,7 @@ case "$tool $*" in
     [ "$AGENT" = 1 ] || exit 4
     if [ -f "$HOME/airlift-invalid" ]; then echo 'not-key-value'; exit 0; fi
     [ -f "$logged" ] || { echo 'Error: not authenticated. Run `airlift login`.' >&2; exit 1; }
-    printf 'profile=default\napi_url=https://airlift.example.com\nemail=dana@example.com\norg=acme\n' ;;
+    printf 'profile=%s\napi_url=https://airlift.example.com\nemail=dana@example.com\norg=acme\n' "${AIRLIFT_PROFILE:-default}" ;;
   "airlift logout")
     [ "$AGENT" = 1 ] || exit 4
     /bin/rm -f "$logged" ;;
@@ -52,7 +62,7 @@ case "$tool $*" in
         port=48010
         if [ -f "$HOME/port" ]; then read -r port < "$HOME/port"; fi
         echo "https://accounts.google.com/o/oauth2/auth?response_type=code&state=TEST&redirect_uri=http%3A%2F%2Flocalhost%3A$port" >&2 ;;
-      "gcloud auth login --no-launch-browser")
+      "gcloud auth login --no-launch-browser"|"gcloud auth login --no-launch-browser dana@example.com"|"gcloud auth login --no-launch-browser sam@example.com")
         [ -t 0 ] && [ -t 1 ] || exit 6
         echo 'https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test'
         printf 'Enter verification code: ' ;;

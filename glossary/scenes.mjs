@@ -17,12 +17,19 @@ const abilities = {
   docker: { methods: ["device"], sync: "portable" },
   fly: { methods: ["oauth"], sync: "portable" },
   gcloud: { methods: ["oauth"] },
-  gh: { methods: ["device"], sync: "lease" },
+  gh: { methods: ["device"], sync: "lease", accounts: true, switch: true },
   "issue-tracker": { methods: ["device"] },
   npm: { methods: ["oauth"], sync: "portable" },
   remarkable: { methods: ["pairing"] },
   twg: { methods: ["device"], logout: true },
   vercel: { methods: ["device"], sync: "lease" },
+};
+
+const accountLists = {
+  gh: [
+    { id: "dana", account: { login: "dana", host: "github.com", auth_method: "GitHub CLI" }, active: true },
+    { id: "dana-ops", account: { login: "dana-ops", host: "github.com", auth_method: "GitHub CLI" }, active: false },
+  ],
 };
 
 const accounts = {
@@ -37,7 +44,7 @@ const accounts = {
 
 /** A provider row. `status` is in, out, error, or checking. */
 function card(id, status = "in", extra = {}) {
-  const { methods, logout = false, sync = "none" } = abilities[id];
+  const { methods, logout = false, sync = "none", accounts: hasAccounts = false, switch: canSwitch = false } = abilities[id];
   const isSignedIn = status === "in" || status === "checking";
   return {
     descriptor: {
@@ -46,6 +53,8 @@ function card(id, status = "in", extra = {}) {
       default_method: methods[0],
       supported_methods: methods,
       supports_logout: logout,
+      supports_accounts: hasAccounts,
+      supports_account_switch: canSwitch,
     },
     check: {
       state: status === "checking" ? "checking" : "idle",
@@ -53,6 +62,7 @@ function card(id, status = "in", extra = {}) {
       report: {
         status: isSignedIn ? "authenticated" : status === "error" ? "error" : "unauthenticated",
         account: isSignedIn ? (accounts[id] ?? { email: "dana@example.com" }) : null,
+        accounts: isSignedIn ? accountLists[id] : undefined,
         error: null,
       },
     },

@@ -104,6 +104,12 @@ pub fn command(mode: Mode) -> Command {
                         .arg(provider_bin_arg())
                         .arg(home_arg())
                         .arg(
+                            Arg::new("account")
+                                .long("account")
+                                .value_name("selector")
+                                .help("Native account or profile selector from provider status (providers that support accounts)"),
+                        )
+                        .arg(
                             Arg::new("timeout")
                                 .long("timeout")
                                 .value_name("sec")
@@ -122,6 +128,12 @@ pub fn command(mode: Mode) -> Command {
                         )
                         .arg(provider_bin_arg())
                         .arg(home_arg())
+                        .arg(
+                            Arg::new("account")
+                                .long("account")
+                                .value_name("selector")
+                                .help("Native account or profile selector from provider status (providers that support accounts)"),
+                        )
                         .arg(
                             Arg::new("timeout")
                                 .long("timeout")
@@ -167,6 +179,12 @@ pub fn command(mode: Mode) -> Command {
                         .arg(provider_bin_arg())
                         .arg(home_arg())
                         .arg(
+                            Arg::new("account")
+                                .long("account")
+                                .value_name("selector")
+                                .help("Native account or profile selector from provider status (providers that support accounts)"),
+                        )
+                        .arg(
                             Arg::new("console")
                                 .long("console")
                                 .action(ArgAction::SetTrue)
@@ -197,12 +215,44 @@ pub fn command(mode: Mode) -> Command {
                         .arg(provider_bin_arg())
                         .arg(home_arg())
                         .arg(
+                            Arg::new("account")
+                                .long("account")
+                                .value_name("selector")
+                                .help("Native account or profile selector from provider status (providers that support accounts)"),
+                        )
+                        .arg(
                             Arg::new("timeout")
                                 .long("timeout")
                                 .value_name("sec")
                                 .default_value("15")
                                 .value_parser(clap::value_parser!(u64))
                                 .help("Logout timeout in seconds"),
+                        ),
+                )
+                .subcommand(
+                    Command::new("switch")
+                        .about("Select the active account for a provider with native account switching")
+                        .arg(
+                            Arg::new("provider")
+                                .value_name("name")
+                                .required(true)
+                                .help("Provider ID whose active account changes"),
+                        )
+                        .arg(
+                            Arg::new("account")
+                                .value_name("selector")
+                                .required(true)
+                                .help("Account selector from provider status"),
+                        )
+                        .arg(provider_bin_arg())
+                        .arg(home_arg())
+                        .arg(
+                            Arg::new("timeout")
+                                .long("timeout")
+                                .value_name("sec")
+                                .default_value("15")
+                                .value_parser(clap::value_parser!(u64))
+                                .help("Switch timeout in seconds"),
                         ),
                 ),
         )
@@ -608,7 +658,8 @@ pub fn command(mode: Mode) -> Command {
                         .action(ArgAction::SetTrue),
                 )
                 .arg(Arg::new("sso").long("sso").action(ArgAction::SetTrue))
-                .arg(Arg::new("email").long("email")),
+                .arg(Arg::new("email").long("email"))
+                .arg(Arg::new("account").long("account")),
         )
         .subcommand(
             Command::new("__noop-opener").hide(true).arg(

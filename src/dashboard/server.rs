@@ -163,6 +163,7 @@ fn action_routes() -> Router<AppState> {
         .route("/api/providers/{id}/check", post(check))
         .route("/api/providers/{id}/login", post(login))
         .route("/api/providers/{id}/logout", post(logout))
+        .route("/api/providers/{id}/switch", post(switch_account))
         .route("/api/sessions/{id}/submit", post(submit))
         .route("/api/sessions/{id}/cancel", post(cancel))
         .route("/api/sessions/{id}/dismiss", post(dismiss))
@@ -174,6 +175,7 @@ fn router(app: AppState) -> Router {
         .route("/api/cli/dashboard", get(dashboard_report))
         .route("/api/cli/ssh", post(ssh))
         .route("/api/cli/providers/{id}/login", post(login))
+        .route("/api/cli/providers/{id}/switch", post(switch_account))
         .route("/api/cli/sessions/{id}/submit", post(submit))
         .route("/api/cli/sessions/{id}/cancel", post(cancel))
         .route("/api/events", get(events))
@@ -248,9 +250,51 @@ async fn check(State(app): State<AppState>, Path(id): Path<String>) -> Response 
     }
 }
 
-async fn logout(State(app): State<AppState>, Path(id): Path<String>) -> Response {
-    match app.dashboard.logout(&id).await {
+async fn logout(State(app): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let account = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        let value: serde_json::Value = match serde_json::from_slice(&body) {
+            Ok(value) => value,
+            Err(_) => {
+                return ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    "Invalid request body",
+                )
+                .into_response();
+            }
+        };
+        match value.get("account") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(account)) => Some(account.clone()),
+            Some(_) => {
+                return ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    "account must be a string",
+                )
+                .into_response();
+            }
+        }
+    };
+    match app.dashboard.logout(&id, account.as_deref()).await {
         Ok(card) => (StatusCode::ACCEPTED, Json(card)).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+async fn switch_account(
+    State(app): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let request: crate::dashboard::api::SwitchRequest = match http::parse_body(&body) {
+        Ok(r) => r,
+        Err(err) => return err.into_response(),
+    };
+    match app.dashboard.switch_account(&id, &request.account).await {
+        Ok(report) => Json(report).into_response(),
         Err(err) => err.into_response(),
     }
 }
@@ -260,7 +304,11 @@ async fn login(State(app): State<AppState>, Path(id): Path<String>, body: Bytes)
         Ok(r) => r,
         Err(err) => return err.into_response(),
     };
-    match app.dashboard.login(&id, &request.method).await {
+    match app
+        .dashboard
+        .login(&id, &request.method, request.account.as_deref())
+        .await
+    {
         Ok(snapshot) => Json(snapshot).into_response(),
         Err(err) => err.into_response(),
     }

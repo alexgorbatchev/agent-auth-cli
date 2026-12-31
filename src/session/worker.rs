@@ -40,6 +40,7 @@ pub struct StartSessionOptions {
     pub claude_console: bool,
     pub claude_sso: bool,
     pub claude_email: Option<String>,
+    pub account: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +56,7 @@ pub struct WorkerArgs {
     pub claude_console: bool,
     pub claude_sso: bool,
     pub claude_email: Option<String>,
+    pub account: Option<String>,
 }
 
 /// Spawn a detached background session worker and wait only for the initial auth URL handshake.
@@ -90,6 +92,9 @@ pub async fn start_detached_session(opts: &StartSessionOptions) -> Result<Sessio
     }
     if let Some(email) = &opts.claude_email {
         cmd.arg("--email").arg(email);
+    }
+    if let Some(account) = &opts.account {
+        cmd.arg("--account").arg(account);
     }
 
     cmd.stdin(Stdio::null())
@@ -201,6 +206,7 @@ pub async fn run_worker_inner(
     ctx.claude_console = args.claude_console;
     ctx.claude_sso = args.claude_sso;
     ctx.claude_email = args.claude_email.clone();
+    ctx.account = args.account.clone();
     if let Ok(log) = std::env::var("AGENT_AUTH_NOOP_OPENER_LOG") {
         ctx.extra_env
             .insert("AGENT_AUTH_NOOP_OPENER_LOG".into(), log);
@@ -223,6 +229,7 @@ pub async fn run_worker_inner(
         worker_pid: std::process::id(),
         created_at: now_rfc3339(),
         expires_at: expires_at_str.clone(),
+        target_account: args.account.clone(),
     };
     store::write_meta(&args.runtime_dir, &meta)?;
 
@@ -236,6 +243,7 @@ pub async fn run_worker_inner(
         user_code: challenge.user_code.clone(),
         expected_input: Some(challenge.expected_input.clone()),
         account: None,
+        target_account: args.account.clone(),
         expires_at: expires_at_str,
         error: None,
     };

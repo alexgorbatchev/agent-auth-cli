@@ -154,6 +154,17 @@ export const entries = [
     keywords: "search find fuzzy fzf narrow results slash clear issue tracker",
   },
   {
+    code: "P08",
+    name: "Account list",
+    description:
+      "The accounts a provider has stored, shown as small chips below its row. The active account has an Active badge; where the provider supports switching, another account has a Switch button.",
+    adjustments: [
+      ["Placement", "The list sits below the row; it could open with the account details."],
+      ["Selection", "Switching is a button on each other account; it could be a menu on the active one."],
+    ],
+    keywords: "multiple accounts switch active profile stored selector",
+  },
+  {
     code: "S01",
     name: "Sign-in panel",
     description: "The numbered steps that open inside a provider's row while it waits for approval: open the page, then enter the code.",

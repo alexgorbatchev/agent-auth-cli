@@ -1,10 +1,14 @@
-use super::{ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, strip_ansi, take_pipe};
+use super::{
+    ActiveLogin, LoginCommand, ProviderAdapter, ProviderContext, select_account as select_stored,
+    strip_ansi, take_pipe,
+};
 use crate::{
     error::{AuthError, FailureReason, Result},
     process,
     protocol::{
         AccountIdentity, AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput,
-        ExpectedInputKind, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
+        ExpectedInputKind, ProviderAccount, ProviderAuthState, ProviderStatusReport,
+        SCHEMA_VERSION,
     },
 };
 use async_trait::async_trait;
@@ -28,7 +32,7 @@ struct GitHubStatus {
     hosts: BTreeMap<String, Vec<GitHubAccount>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct GitHubAccount {
     active: bool,
@@ -43,7 +47,7 @@ struct GitHubAccount {
     error: String,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, PartialEq, Clone)]
 #[serde(rename_all = "snake_case")]
 enum AccountState {
     Success,
@@ -129,6 +133,7 @@ impl Target {
             provider: self.id().into(),
             status: ProviderAuthState::Unauthenticated,
             account: None,
+            accounts: Vec::new(),
             error: None,
         }
     }
@@ -165,8 +170,21 @@ impl Target {
     // the selected identity and known diagnostics, never raw provider output.
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
         let (host, entries) = self.entries(ctx, limit).await?;
-        let Some(entry) = self.select_account(entries, self.account())? else {
-            return Ok(self.signed_out());
+        let accounts = self.account_list(&host, &entries);
+        let selector = match self {
+            Self::GitHub { .. } => ctx.account.as_deref(),
+            Self::IssueTracker { account } => account.as_deref(),
+        };
+        if matches!(self, Self::GitHub { .. })
+            && let Some(selector) = selector
+        {
+            select_stored(&accounts, selector)?;
+        }
+        let Some(entry) = self.select_account(entries, selector)? else {
+            return Ok(ProviderStatusReport {
+                accounts,
+                ..self.signed_out()
+            });
         };
         let env = entry.uses_environment_token();
         match entry.state {
@@ -245,8 +263,45 @@ impl Target {
                 }
                 .with_identity(AccountIdentity::Login(entry.login)),
             ),
+            accounts,
             ..self.signed_out()
         })
+    }
+
+    fn account_list(&self, host: &str, entries: &[GitHubAccount]) -> Vec<ProviderAccount> {
+        if !matches!(self, Self::GitHub { .. }) {
+            return Vec::new();
+        }
+        entries
+            .iter()
+            .filter(|entry| entry.valid_login())
+            .map(|entry| {
+                let env = entry.uses_environment_token();
+                let account = AccountInfo {
+                    credential_type: match entry.token_source.as_str() {
+                        "" => CredentialType::Unknown,
+                        _ if env => CredentialType::EnvironmentToken,
+                        _ => CredentialType::StoredToken,
+                    },
+                    host: Some(host.to_owned()),
+                    auth_method: Some(
+                        if env {
+                            "Environment token"
+                        } else {
+                            "GitHub CLI"
+                        }
+                        .into(),
+                    ),
+                    ..Default::default()
+                }
+                .with_identity(AccountIdentity::Login(entry.login.clone()));
+                ProviderAccount {
+                    id: entry.login.clone(),
+                    account,
+                    active: entry.active,
+                }
+            })
+            .collect()
     }
 
     async fn entries(
@@ -256,7 +311,7 @@ impl Target {
     ) -> Result<(String, Vec<GitHubAccount>)> {
         let mut cmd = self.command(ctx);
         cmd.args(["auth", "status"]);
-        if self.account().is_none() {
+        if matches!(self, Self::IssueTracker { .. }) && self.account().is_none() {
             cmd.arg("--active");
         }
         cmd.args(["--json", "hosts", "--no-refresh"])
@@ -305,7 +360,23 @@ impl Target {
         let mut cmd = self.command(ctx);
         let login = ["auth", "login", "--web", "--skip-ssh-key"];
         if matches!(self, Self::GitHub { .. }) {
-            cmd.args(login);
+            if let Some(selector) = ctx.account.as_deref() {
+                let (host, entries) = self.entries(ctx, limit).await?;
+                let accounts = self.account_list(&host, &entries);
+                let target = select_stored(&accounts, selector)?.id.clone();
+                let current = self
+                    .select_account(entries, None)?
+                    .filter(|entry| entry.valid_login());
+                if current
+                    .as_ref()
+                    .is_none_or(|entry| !entry.login.eq_ignore_ascii_case(&target))
+                {
+                    self.switch_host(ctx, &host, &target, limit).await?;
+                }
+                cmd.args(login).args(["--hostname", &host]);
+            } else {
+                cmd.args(login);
+            }
             return Ok((cmd, None));
         }
 
@@ -389,6 +460,44 @@ impl Target {
         ))
     }
 
+    async fn switch_host(
+        &self,
+        ctx: &ProviderContext,
+        host: &str,
+        login: &str,
+        limit: Duration,
+    ) -> Result<()> {
+        let mut cmd = self.command(ctx);
+        cmd.args(["auth", "switch", "--hostname", host, "--user", login])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = cmd
+            .spawn()
+            .map_err(|e| super::launch_failed(self.id(), e))?;
+        let out = timeout(limit, child.wait_with_output())
+            .await
+            .map_err(|_| AuthError::Timeout("GitHub account switch".into()))??;
+        if !out.status.success() {
+            return Err(self.failed(
+                FailureReason::CommandFailed,
+                "GitHub CLI could not switch the active account.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn switch_account(
+        &self,
+        ctx: &ProviderContext,
+        selector: &str,
+        limit: Duration,
+    ) -> Result<()> {
+        let (host, entries) = self.entries(ctx, limit).await?;
+        let accounts = self.account_list(&host, &entries);
+        let target = select_stored(&accounts, selector)?.id.clone();
+        self.switch_host(ctx, &host, &target, limit).await
+    }
+
     async fn start(
         mut self,
         ctx: &ProviderContext,
@@ -396,6 +505,10 @@ impl Target {
     ) -> Result<Box<dyn ActiveLogin>> {
         let start = Instant::now();
         let (mut cmd, refreshing) = self.login_command(ctx, limit).await?;
+        let expected = match &self {
+            Self::GitHub { .. } => ctx.account.clone(),
+            Self::IssueTracker { .. } => refreshing.clone(),
+        };
         cmd.stdout(Stdio::null()).stderr(Stdio::piped());
         process::configure_process_group(&mut cmd);
         let mut child = cmd
@@ -433,7 +546,7 @@ impl Target {
             lines,
             ctx: ctx.clone(),
             target: self,
-            refreshing,
+            expected,
             challenge,
         }))
     }
@@ -467,11 +580,29 @@ impl ProviderAdapter for GhProvider {
     fn supported_methods(&self) -> &'static [AuthMethod] {
         &[AuthMethod::Device]
     }
+    fn supports_accounts(&self) -> bool {
+        true
+    }
+    fn supports_account_switch(&self) -> bool {
+        true
+    }
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
         Target::GitHub {
             host: selected_host(),
         }
         .status(ctx, limit)
+        .await
+    }
+    async fn switch_account(
+        &self,
+        ctx: &ProviderContext,
+        account: &str,
+        limit: Duration,
+    ) -> Result<()> {
+        Target::GitHub {
+            host: selected_host(),
+        }
+        .switch_account(ctx, account, limit)
         .await
     }
     async fn start_session(
@@ -495,7 +626,7 @@ struct DeviceLogin {
     lines: Output,
     ctx: ProviderContext,
     target: Target,
-    refreshing: Option<String>,
+    expected: Option<String>,
     challenge: AuthChallenge,
 }
 
@@ -524,10 +655,12 @@ impl ActiveLogin for DeviceLogin {
                         )
                     }));
                 }
-                self.target.status(&self.ctx, Duration::from_secs(15))
+                let mut verify_ctx = self.ctx.clone();
+                verify_ctx.account = None;
+                self.target.status(&verify_ctx, Duration::from_secs(15))
                     .await?
                     .account
-                    .filter(|account| self.refreshing.as_deref().is_none_or(|expected| {
+                    .filter(|account| self.expected.as_deref().is_none_or(|expected| {
                         account.login.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(expected))
                     }))
                     .ok_or_else(|| {

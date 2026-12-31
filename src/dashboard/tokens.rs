@@ -122,7 +122,7 @@ impl Tokens {
             && matches!(
                 action,
                 ["dashboard" | "hub" | "ssh"]
-                    | ["providers", _, "login"]
+                    | ["providers", _, "login" | "switch"]
                     | ["sessions", _, "submit" | "cancel"]
             )
     }

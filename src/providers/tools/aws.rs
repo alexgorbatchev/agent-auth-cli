@@ -47,6 +47,29 @@ pub(crate) fn active_profile(ctx: &ProviderContext) -> Option<String> {
     env_override(ctx, "AWS_PROFILE", true)
 }
 
+/// User profile section names in an AWS config file, excluding service and SSO metadata sections.
+pub(crate) fn profile_names(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let header = line.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+            if header.starts_with("sso-session ")
+                || header.starts_with("services ")
+                || header == "plugins"
+            {
+                return None;
+            }
+            Some(
+                header
+                    .strip_prefix("profile ")
+                    .unwrap_or(header)
+                    .trim()
+                    .to_owned(),
+            )
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 pub(crate) fn config_path(ctx: &ProviderContext) -> Option<PathBuf> {
     if let Some(path) = env_override(ctx, "AWS_CONFIG_FILE", false) {
         return Some(PathBuf::from(path));

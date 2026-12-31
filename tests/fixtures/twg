@@ -13,6 +13,14 @@ if [ -n "${TWG_PROFILE:-}" ]; then
   shift 2
 fi
 case "$verb $*" in
+  "auth profile list --output json --output-summary none")
+    if [ -f "$HOME/newprof" ]; then
+      echo '{"ok":true,"profiles":[{"name":"work","site":"example.atlassian.net","email":"dana@example.com","default":true},{"name":"personal","site":"home.atlassian.net","email":"sam@example.com","default":false},{"name":"newprof","site":"example.atlassian.net","email":"new@example.com","default":false}]}'
+    elif [ -f "$HOME/identity" ]; then
+      echo '{"ok":true,"profiles":[{"name":"work","site":"example.atlassian.net","email":"dana@example.com","default":true},{"name":"personal","site":"home.atlassian.net","email":"sam@example.com","default":false}]}'
+    else
+      echo '{"ok":true,"profiles":[]}'
+    fi ;;
   "whoami --output json --output-summary none")
     if [ -f "$HOME/identity" ]; then
       /bin/cat "$HOME/identity"
@@ -23,7 +31,7 @@ case "$verb $*" in
       echo '{"ok":false,"error":{"code":"AUTH_REQUIRED","message":"SECRET"}}'
       exit 77
     fi ;;
-  "login --oauth --output text")
+  "login --oauth --output text"|"login --force --oauth --output text"|"login --new-profile newprof --oauth --output text")
     [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ "$TWG_PLAIN_TUI" = 1 ] || exit 1
     echo SECRET >/dev/tty
     url=https://auth.atlassian.com/oauth/activate?user_code=AB12-CD34
@@ -34,7 +42,7 @@ case "$verb $*" in
     read -r choice && [ "$choice" = n ] || exit 1
     while [ ! -f "$HOME/answer" ]; do /bin/sleep 0.05; done
     case "$(/bin/cat "$HOME/answer")" in
-      approve) echo '{"command":"user.get","data":{"email":"dana@example.com","accountId":"test:1","token":"SECRET"}}' >"$HOME/identity" ;;
+      approve) echo '{"command":"user.get","data":{"email":"dana@example.com","accountId":"test:1","token":"SECRET"}}' >"$HOME/identity"; : > "$HOME/newprof" ;;
       deny) echo "Authentication was denied by the user. SECRET"; exit 1 ;;
       expire) echo "The device code has expired. SECRET"; exit 1 ;;
       site) printf "Select your default site"; read -r ignored ;;

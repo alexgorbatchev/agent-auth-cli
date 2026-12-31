@@ -45,9 +45,16 @@ export interface IAccountInfo {
   workspace?: string | null;
 }
 
+export interface IProviderAccount {
+  id: string;
+  account: IAccountInfo;
+  active: boolean;
+}
+
 export interface IProviderStatusReport {
   status: ProviderReportStatus;
   account?: IAccountInfo | null;
+  accounts?: IProviderAccount[];
   error?: IErrorDetail | null;
 }
 
@@ -71,6 +78,7 @@ export interface ISessionSnapshot {
   user_code: string | null;
   expected_input: IExpectedInput | null;
   account: IAccountInfo | null;
+  target_account?: string | null;
   expires_at: string;
   error: IErrorDetail | null;
 }
@@ -87,6 +95,8 @@ export interface IProviderDescriptor {
   default_method: AuthMethod;
   supported_methods: AuthMethod[];
   supports_logout: boolean;
+  supports_accounts?: boolean;
+  supports_account_switch?: boolean;
 }
 
 export interface IProviderCard {
@@ -132,7 +142,7 @@ export interface IHubSnapshot {
 export interface ICardUiState {
   isExpanded: boolean;
   isConfirmingLogout: boolean;
-  busyAction: "check" | "login" | "submit" | "cancel" | "dismiss" | "logout" | null;
+  busyAction: "check" | "login" | "submit" | "cancel" | "dismiss" | "logout" | "switch" | null;
   inputValue: string;
   selectedMethod: AuthMethod | null;
 }

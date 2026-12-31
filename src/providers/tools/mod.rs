@@ -141,6 +141,9 @@ impl Tool {
             }
             Self::Gcloud => {
                 cmd.args(["auth", "login", "--no-launch-browser"]);
+                if let Some(account) = &ctx.account {
+                    cmd.arg(account);
+                }
             }
             Self::Docker | Self::Vercel => {
                 cmd.arg("login");
@@ -209,7 +212,19 @@ impl ProviderAdapter for Tool {
     fn supports_logout(&self) -> bool {
         matches!(self, Self::Aws | Self::Airlift | Self::AndroidFleet)
     }
+    fn supports_accounts(&self) -> bool {
+        matches!(self, Self::Gcloud | Self::Amp | Self::Aws | Self::Airlift)
+    }
+    fn supports_account_switch(&self) -> bool {
+        matches!(self, Self::Gcloud | Self::Amp)
+    }
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
+        if self.is_multi_account() {
+            return timeout(limit, self.multi_status(ctx))
+                .await
+                .map_err(|_| AuthError::Timeout(format!("{} account check", self.id())))?;
+        }
+        let ctx = &self.profile_context(ctx)?;
         let outcome = timeout(limit, self.account_status(ctx))
             .await
             .map_err(|_| AuthError::Timeout(format!("{} account check", self.id())))??;
@@ -226,13 +241,47 @@ impl ProviderAdapter for Tool {
             provider: self.id().into(),
             status,
             account,
+            accounts: self.profile_accounts(ctx).unwrap_or_default(),
             error,
         })
+    }
+    async fn switch_account(
+        &self,
+        ctx: &ProviderContext,
+        selector: &str,
+        limit: Duration,
+    ) -> Result<()> {
+        if !self.supports_account_switch() {
+            return Err(self.unsupported("switch"));
+        }
+        let accounts = self.account_list(ctx).await?;
+        let target = super::select_account(&accounts, selector)?.id.clone();
+        let mut cmd = self.command(ctx);
+        match self {
+            Self::Gcloud => {
+                cmd.args(["config", "set", "account", &target]);
+            }
+            Self::Amp => {
+                cmd.args(["account", "switch", &target]);
+            }
+            _ => unreachable!(),
+        }
+        let out = timeout(limit, self.output(cmd))
+            .await
+            .map_err(|_| AuthError::Timeout(format!("{} account switch", self.id())))??;
+        if !out.status.success() {
+            return Err(self.fail(
+                FailureReason::CommandFailed,
+                "The CLI could not switch accounts. Check its native account selection.",
+            ));
+        }
+        Ok(())
     }
     async fn logout(&self, ctx: &ProviderContext, limit: Duration) -> Result<()> {
         if !self.supports_logout() {
             return Err(self.unsupported("logout"));
         }
+        let ctx = &self.profile_context(ctx)?;
         if self.overrides() {
             return Err(self.fail(
                 FailureReason::CredentialConflict,
@@ -265,6 +314,23 @@ impl ProviderAdapter for Tool {
         ctx: &ProviderContext,
         limit: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
+        let mut selected = self.profile_context(ctx)?;
+        if self.is_multi_account()
+            && let Some(selector) = ctx.account.as_deref()
+        {
+            let accounts = timeout(limit, self.account_list(ctx))
+                .await
+                .map_err(|_| AuthError::Timeout(format!("{} account list", self.id())))??;
+            let canonical = super::select_account(&accounts, selector)?.id.clone();
+            if *self == Self::Amp {
+                return Err(AuthError::InvalidInput(
+                    "Amp sign-in adds the account chosen in the browser. Sign in, then switch accounts."
+                        .into(),
+                ));
+            }
+            selected.account = Some(canonical);
+        }
+        let ctx = &selected;
         let cmd = self.login(ctx)?;
         if *self == Self::Aws {
             // `aws login` refuses a profile that holds access keys, which is how a fleet lease

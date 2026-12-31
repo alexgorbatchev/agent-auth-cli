@@ -692,6 +692,7 @@ pub(crate) fn parse_claude_status(raw: &str) -> Option<ProviderStatusReport> {
         provider: "claude".into(),
         status,
         account,
+        accounts: Vec::new(),
         error: None,
     })
 }

@@ -216,10 +216,17 @@ pub struct AccessRequest {
 pub struct LoginRequest {
     #[serde(default = "default_method")]
     pub method: String,
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 fn default_method() -> String {
     "auto".into()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SwitchRequest {
+    pub account: String,
 }
 
 /// Submitted input is held only in memory long enough to forward it to the worker socket.

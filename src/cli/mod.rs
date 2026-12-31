@@ -189,6 +189,7 @@ async fn execute_inner(
                 claude_console: sub.get_flag("console"),
                 claude_sso: sub.get_flag("sso"),
                 claude_email: sub.get_one::<String>("email").cloned(),
+                account: sub.get_one::<String>("account").cloned(),
             };
             Ok(worker::run_worker(worker_args).await)
         }
@@ -304,12 +305,13 @@ async fn execute_inner(
 
                 if let Some(provider_id) = leaf.get_one::<String>("provider") {
                     let adapter = registry.get(provider_id)?;
-                    let ctx = registry.build_context(
+                    let mut ctx = registry.build_context(
                         adapter.as_ref(),
                         explicit_bin,
                         home_override,
                         sandbox,
                     )?;
+                    ctx.account = leaf.get_one::<String>("account").cloned();
                     let report = adapter.status(&ctx, timeout).await?;
                     render::render_provider_status(output, &report, format, home_ref)?;
                     Ok(0)
@@ -334,6 +336,7 @@ async fn execute_inner(
                                     provider: adapter.id().to_owned(),
                                     status: ProviderAuthState::Error,
                                     account: None,
+                                    accounts: Vec::new(),
                                     error: Some(err.to_detail(home_ref)),
                                 },
                             },
@@ -343,6 +346,7 @@ async fn execute_inner(
                                 provider: adapter.id().to_owned(),
                                 status: ProviderAuthState::Error,
                                 account: None,
+                                accounts: Vec::new(),
                                 error: Some(err.to_detail(home_ref)),
                             },
                         };
@@ -374,12 +378,13 @@ async fn execute_inner(
                     if !adapter.supports_usage() {
                         return Err(adapter.unsupported("usage"));
                     }
-                    let ctx = registry.build_context(
+                    let mut ctx = registry.build_context(
                         adapter.as_ref(),
                         explicit_bin,
                         home_override,
                         sandbox,
                     )?;
+                    ctx.account = leaf.get_one::<String>("account").cloned();
                     let report = adapter.usage(&ctx, timeout).await?;
                     render::render_provider_usage(output, &report, format, home_ref)?;
                     Ok(0)
@@ -459,6 +464,7 @@ async fn execute_inner(
                     claude_console: leaf.get_flag("console"),
                     claude_sso: leaf.get_flag("sso"),
                     claude_email: leaf.get_one::<String>("email").cloned(),
+                    account: leaf.get_one::<String>("account").cloned(),
                 };
                 let snapshot = worker::start_detached_session(&opts).await?;
                 render::render_session_snapshot(output, &snapshot, format, home_ref)?;
@@ -481,12 +487,13 @@ async fn execute_inner(
                     "logout",
                     &environment.worker_exe,
                 )?);
-                let ctx = registry.build_context(
+                let mut ctx = registry.build_context(
                     adapter.as_ref(),
                     explicit_bin,
                     home_override,
                     sandbox,
                 )?;
+                ctx.account = leaf.get_one::<String>("account").cloned();
                 adapter.logout(&ctx, timeout).await?;
                 let report = ProviderLogoutReport {
                     schema_version: SCHEMA_VERSION,
@@ -494,6 +501,35 @@ async fn execute_inner(
                     status: "logged_out".into(),
                 };
                 render::render_provider_logout(output, &report, format, home_ref)?;
+                Ok(0)
+            }
+            Some(("switch", leaf)) => {
+                let provider_id = leaf.get_one::<String>("provider").unwrap();
+                let adapter = registry.get(provider_id)?;
+                if !adapter.supports_account_switch() {
+                    return Err(adapter.unsupported("switch"));
+                }
+                let account = leaf.get_one::<String>("account").unwrap();
+                let explicit_bin = leaf
+                    .get_one::<PathBuf>("provider-bin")
+                    .map(PathBuf::as_path);
+                let home_override = leaf.get_one::<PathBuf>("home").cloned();
+                let timeout = Duration::from_secs(*leaf.get_one::<u64>("timeout").unwrap());
+                store::ensure_runtime_dir(&runtime_dir)?;
+                let sandbox = Arc::new(Sandbox::new_for_exe(
+                    &runtime_dir,
+                    "switch",
+                    &environment.worker_exe,
+                )?);
+                let ctx = registry.build_context(
+                    adapter.as_ref(),
+                    explicit_bin,
+                    home_override,
+                    sandbox,
+                )?;
+                adapter.switch_account(&ctx, account, timeout).await?;
+                let report = adapter.status(&ctx, timeout).await?;
+                render::render_provider_status(output, &report, format, home_ref)?;
                 Ok(0)
             }
             _ => unreachable!(),

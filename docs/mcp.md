@@ -93,15 +93,20 @@ Unknown JSON-RPC methods (`-32601`), malformed JSON (`-32700`), invalid request 
 
 | Tool | Kind | Required Params | Optional Params | Behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| `provider_list` | read-only | — | — | Lists all supported providers, aliases, binaries, PATH availability, methods, `supports_usage`, and `supports_logout`. |
-| `provider_status` | read-only | — | `provider`, `timeout_secs` (15), `home`, `provider_bin` | Checks sign-in status for one provider or all installed providers when `provider` is omitted. |
-| `provider_usage` | read-only | — | `provider`, `timeout_secs` (15), `home`, `provider_bin` | Fetches normalized quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`, `plan`, `extra_usage`) for one or all installed providers. |
-| `provider_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`), `ttl_secs` (900), `start_timeout_secs` (20), `home`, `provider_bin`, `console`, `sso`, `email` | Starts a detached non-blocking sign-in worker without opening a browser; returns `SessionSnapshot` (`session_id`, `auth_url`, optional `user_code`, `expected_input`, `expires_at`). |
-| `provider_logout` | destructive | `provider` | `timeout_secs` (15), `home`, `provider_bin` | Signs out using the provider's native logout command. |
+| `provider_list` | read-only | — | — | Lists all supported providers, aliases, binaries, PATH availability, methods, `supports_usage`, `supports_logout`, `supports_accounts`, and `supports_account_switch`. |
+| `provider_status` | read-only | — | `provider`, `timeout_secs` (15), `account`, `home`, `provider_bin` | Checks sign-in status for one provider or all installed providers when `provider` is omitted. Multi-account providers include `accounts[]` (`id`, `account`, `active`); `account` selects the top-level account. |
+| `provider_usage` | read-only | — | `provider`, `timeout_secs` (15), `account`, `home`, `provider_bin` | Fetches normalized quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`, `plan`, `extra_usage`) for one or all installed providers. |
+| `provider_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`), `ttl_secs` (900), `start_timeout_secs` (20), `account`, `home`, `provider_bin`, `console`, `sso`, `email` | Starts a detached non-blocking sign-in worker without opening a browser; returns `SessionSnapshot` (`session_id`, `auth_url`, optional `user_code`, `expected_input`, `target_account`, `expires_at`). |
+| `provider_logout` | destructive | `provider` | `timeout_secs` (15), `account`, `home`, `provider_bin` | Signs out using the provider's native logout command, optionally targeting one profile. |
+| `provider_switch` | write (idempotent) | `provider`, `account` | `timeout_secs` (15), `home`, `provider_bin` | Changes the stored active account on a provider that supports native switching and returns its refreshed status. |
+
+`account` is an opaque selector from a listed account in `provider_status`; `provider_switch` and invalid selectors return `invalid_input`. `provider_login` with an `account` re-authenticates that stored account where the CLI supports targeting (for `twg`, a new safe profile name creates a profile). Omitting `account` adds or refreshes through the native flow.
 
 For `issue-tracker` (alias `issue-tracker-cli`), discovery requires both Issue Tracker and GitHub CLI. A `provider_bin` override selects the `gh` executable. `provider_status` checks the selected GitHub.com login for the `project` scope without reading issues. A stored login missing that scope reports `unauthenticated` with reason `access_denied`. An environment token missing that scope reports `credential_conflict`.
 
 `provider_login` requests the scope through GitHub device approval. It can update the active stored credential and refuses to switch a different active login or replace a controlling environment token. Relay the URL and code and call `session_wait` to verify the grant. The [account selection rules](../README.md#issue-tracker-cli) apply on the target machine. Usage, logout and fleet sync are unsupported for this provider.
+
+For providers with `supports_accounts` (`gh`, `gcloud`, `amp`, `twg`, `aws`, `airlift`), `provider_status` returns every stored native account and marks the active or saved-default one. `provider_switch` is available only where `supports_account_switch` is true (`gh`, `gcloud`, `amp`). `twg`, `aws`, and `airlift` profiles are selected by their native environment variables for the duration of one operation. A provider with more than one account is refused by fleet credential sync.
 
 ### Local Sessions and Dashboard
 
@@ -131,7 +136,8 @@ Requires a scoped CLI bearer token (`url` + `token_file`).
 | Tool | Kind | Required Params | Optional Params | Behavior |
 | :--- | :--- | :--- | :--- | :--- |
 | `remote_status` | read-only | — | `provider`, `machine`, `url`, `token_file` | Returns the active remote session or latest status report for `provider`, a single hub `machine` view, or the full hub/dashboard overview when `provider` is omitted. |
-| `remote_login` | write | `provider` | `machine`, `url`, `token_file` | Starts a non-blocking sign-in on a remote dashboard or enrolled hub machine. |
+| `remote_login` | write | `provider` | `account`, `machine`, `url`, `token_file` | Starts a non-blocking sign-in on a remote dashboard or enrolled hub machine, optionally targeting a native account selector. |
+| `remote_switch` | write (idempotent) | `provider`, `account` | `machine`, `url`, `token_file` | Changes the stored active account on a remote machine and returns the refreshed status report. |
 | `remote_submit` | write | `session_id`, `input` | `machine`, `url`, `token_file` | Submits a code or callback URL to a remote sign-in session. |
 | `remote_cancel` | destructive | `session_id` | `machine`, `url`, `token_file` | Cancels a remote sign-in session. |
 | `remote_receive` | write (idempotent) | — | `url`, `token_file`, `home`, `provider_bin` | Installs and verifies a hub-managed Codex grant locally using a group-scoped Receive Codex token; preserves independent local logins and never returns the raw grant. |
@@ -209,4 +215,4 @@ claude mcp add --transport stdio agent-auth -- agent-auth mcp serve
 
 ### Executor (`mcpRouter` over Streamable HTTP)
 
-Run `agent-auth mcp serve --listen 0.0.0.0:7882 --mcp-token-file /data/private/mcp-token` on the private container network shared with Executor, and mount `http://agent-auth-mcp:7882/mcp` with `mcpRouter` and `Authorization: Bearer <token>` (using `mcpHealth` against the same URL). Classify read-only tools (`ssh_list`, `remote_ssh_list`, `provider_list`, `provider_status`, `provider_usage`, `session_list`, `session_status`, `session_wait`, `dashboard_status`, `token_list`, `remote_status`, `remote_upgrade_status`, `fleet_codex_status`) as `"query"` and state-changing tools as `"mutation"`.
+Run `agent-auth mcp serve --listen 0.0.0.0:7882 --mcp-token-file /data/private/mcp-token` on the private container network shared with Executor, and mount `http://agent-auth-mcp:7882/mcp` with `mcpRouter` and `Authorization: Bearer <token>` (using `mcpHealth` against the same URL). Classify read-only tools (`ssh_list`, `remote_ssh_list`, `provider_list`, `provider_status`, `provider_usage`, `session_list`, `session_status`, `session_wait`, `dashboard_status`, `token_list`, `remote_status`, `remote_upgrade_status`, `fleet_codex_status`) as `"query"` and state-changing tools (including `provider_switch` and `remote_switch`) as `"mutation"`.

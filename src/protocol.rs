@@ -342,6 +342,8 @@ pub struct SessionSnapshot {
     pub user_code: Option<String>,
     pub expected_input: Option<ExpectedInput>,
     pub account: Option<AccountInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_account: Option<String>,
     pub expires_at: String,
     pub error: Option<ErrorDetail>,
 }
@@ -358,6 +360,10 @@ pub struct ProviderDescriptor {
     // Older dashboards only knew providers with quota support.
     #[serde(default = "legacy_usage")]
     pub supports_usage: bool,
+    #[serde(default)]
+    pub supports_accounts: bool,
+    #[serde(default)]
+    pub supports_account_switch: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -385,11 +391,21 @@ impl fmt::Display for ProviderAuthState {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProviderAccount {
+    /// Opaque native selector for this account, valid only for this provider.
+    pub id: String,
+    pub account: AccountInfo,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProviderStatusReport {
     pub schema_version: u32,
     pub provider: String,
     pub status: ProviderAuthState,
     pub account: Option<AccountInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<ProviderAccount>,
     pub error: Option<ErrorDetail>,
 }
 
@@ -531,13 +547,36 @@ mod tests {
                 prompt: "Open URL".into(),
             }),
             account: None,
+            target_account: None,
             expires_at: rfc3339_after(600),
             error: None,
         };
         let encoded = serde_json::to_string(&StartupAck::Ready(Box::new(snap.clone()))).unwrap();
         let decoded: StartupAck = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, StartupAck::Ready(Box::new(snap)));
+        assert!(!encoded.contains("target_account"));
         assert!(parse_rfc3339(&now_rfc3339()).is_some());
         assert!(parse_rfc3339("not-a-timestamp").is_none());
+        let mut legacy: serde_json::Value = serde_json::from_str(
+            &serde_json::to_string(&SessionSnapshot {
+                schema_version: SCHEMA_VERSION,
+                session_id: "legacy".into(),
+                provider: "gh".into(),
+                method: AuthMethod::Device,
+                status: SessionState::AwaitingInput,
+                auth_url: None,
+                user_code: None,
+                expected_input: None,
+                account: None,
+                target_account: None,
+                expires_at: rfc3339_after(60),
+                error: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        legacy.as_object_mut().unwrap().remove("target_account");
+        let decoded: SessionSnapshot = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.target_account, None);
     }
 }

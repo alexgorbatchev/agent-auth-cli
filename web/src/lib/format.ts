@@ -63,7 +63,8 @@ export function accountSummaryFor(card: IProviderCard): string {
   if (card.fleet_managed) {
     parts.push("Fleet");
   }
-  return parts.join(" · ");
+  // Keep the separator with the following part so wrapped subtitles never end on a dangling dot.
+  return parts.join(" ·\u00a0");
 }
 
 export function accountFactsFor(card: IProviderCard): IAccountFact[] {

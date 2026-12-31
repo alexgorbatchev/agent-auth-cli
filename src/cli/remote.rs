@@ -85,7 +85,24 @@ pub fn command() -> Command {
         .subcommand(
             Command::new("login")
                 .about("Start sign-in on the remote machine")
-                .arg(provider()),
+                .arg(provider())
+                .arg(
+                    Arg::new("account")
+                        .long("account")
+                        .value_name("selector")
+                        .help("Native account or profile selector on the selected machine"),
+                ),
+        )
+        .subcommand(
+            Command::new("switch")
+                .about("Switch the active account on the remote machine")
+                .arg(provider())
+                .arg(
+                    Arg::new("account")
+                        .value_name("selector")
+                        .required(true)
+                        .help("Account selector from remote status"),
+                ),
         )
         .subcommand(
             Command::new("submit")
@@ -251,6 +268,18 @@ pub async fn execute(
         .map(|m| format!("/machines/{m}"))
         .unwrap_or_default();
     let home = env.home.as_deref();
+    if action == "switch" {
+        let provider = leaf.get_one::<String>("provider").unwrap();
+        let account = leaf.get_one::<String>("account").unwrap();
+        let report: crate::protocol::ProviderStatusReport = remote
+            .request(
+                &format!("{prefix}/providers/{provider}/switch"),
+                Some(json!({ "account": account })),
+            )
+            .await?;
+        render::render_provider_status(out, &report, format, home)?;
+        return Ok(0);
+    }
     let id = leaf
         .get_one::<String>(if matches!(action, "login" | "status") {
             "provider"
@@ -295,8 +324,12 @@ pub async fn execute(
             }
         }
         "login" => {
+            let mut body = json!({});
+            if let Some(account) = leaf.get_one::<String>("account") {
+                body["account"] = json!(account);
+            }
             remote
-                .request(&format!("{prefix}/providers/{id}/login"), Some(json!({})))
+                .request(&format!("{prefix}/providers/{id}/login"), Some(body))
                 .await?
         }
         _ => {
