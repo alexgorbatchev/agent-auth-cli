@@ -92,7 +92,7 @@ async fn provider_list_and_completion_render_cleanly_in_all_modes() {
         .unwrap();
         let val: serde_json::Value = serde_json::from_slice(&json_out).unwrap();
         assert_eq!(val["schema_version"], SCHEMA_VERSION);
-        assert_eq!(val["providers"].as_array().unwrap().len(), 17);
+        assert_eq!(val["providers"].as_array().unwrap().len(), 18);
         assert_eq!(val["providers"][0]["id"], "codex");
         assert_eq!(val["providers"][0]["default_method"], "device");
         assert_eq!(val["providers"][2]["id"], "agy");
@@ -102,6 +102,41 @@ async fn provider_list_and_completion_render_cleanly_in_all_modes() {
         }
         assert_eq!(val["providers"][2]["aliases"][0], "antigravity");
         assert!(text.contains("antigravity"));
+        let opencode = val["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|provider| provider["id"] == "opencode")
+            .unwrap();
+        assert_eq!(opencode["binary"], "opencode");
+        assert_eq!(opencode["default_method"], "device");
+        assert_eq!(
+            opencode["supported_methods"],
+            serde_json::json!(["device", "api_key"])
+        );
+        assert_eq!(opencode["supports_usage"], true);
+        assert_eq!(opencode["supports_logout"], true);
+
+        let remote = cli::command(Mode::Agent)
+            .try_get_matches_from([
+                "agent-auth",
+                "remote",
+                "--url",
+                "https://example.test",
+                "--token-file",
+                "/tmp/token",
+                "login",
+                "opencode",
+                "--method",
+                "api_key",
+            ])
+            .unwrap();
+        let login = remote
+            .subcommand_matches("remote")
+            .unwrap()
+            .subcommand_matches("login")
+            .unwrap();
+        assert_eq!(login.get_one::<String>("method").unwrap(), "api_key");
     }
 
     let env = test_env(Mode::Human, tmp.path());

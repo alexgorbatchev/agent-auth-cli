@@ -1,4 +1,4 @@
-`agent-auth` lets agents and developers start a CLI sign-in, hand the approval link to a user and finish later. It returns consistent results across 16 providers and keeps the local browser closed.
+`agent-auth` lets agents and developers start a CLI sign-in, hand the approval link to a user and finish later. It returns consistent results across 18 providers and keeps the local browser closed.
 
 Check `provider list` for installation (`available`) and independent `supports_usage` and `supports_logout` flags. Unsupported individual requests return `unsupported_operation`. Local commands need no configuration. Without a name, `provider status` and `provider usage` discover supported tools on `PATH` and skip missing binaries. Installed tools without quotas report `unavailable` with empty buckets. Hosted dashboards require a [per-machine provider list](#web-dashboard).
 
@@ -7,8 +7,8 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - **[SSH keys](#ssh-keys)** groups matching identities across machines. Enter a passphrase once to unlock the selected agents and retry individual failures.
 - **Non-blocking sign-in:** Starts authentication, returns the authorization URL (and one-time user code when supported), and exits immediately so agent tool calls never hang.
 - **No automatic browser launch:** Suppresses browser openers and uses headless native login paths so authentication works safely on local workstations, SSH hosts, and containers.
-- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 16 providers.
-- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `issue-tracker`, `twg`, `docker`, `vercel`, `amp`, `airlift` and `android-fleet`), while also supporting interactive OAuth code or callback-URL submission.
+- **Consistent interface:** Uses the same commands, session lifecycle, exit codes, and structured output across all 18 providers.
+- **Device-code first:** Defaults to device-code authentication whenever a provider supports it (`codex`, `gh`, `issue-tracker`, `twg`, `opencode`, `docker`, `vercel`, `amp`, `airlift` and `android-fleet`), while also supporting interactive OAuth code, API-key or callback-URL submission.
 - **Live status, usage, and cleanup:** Reports provider login status and normalized rate-limit quotas where supported, auto-expires abandoned sessions after their TTL, and terminates child process groups cleanly on completion or cancellation.
 
 # How It Works
@@ -25,6 +25,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - For `codex`, `agent-auth` speaks JSON-RPC to `codex app-server --stdio` (`chatgptDeviceCode` by default, or `chatgpt` with `--method oauth`, strictly validating loopback `http://127.0.0.1:<port>/auth/callback` URLs before replaying them locally, and reading rate limits via `account/rateLimits/read`).
 - For `claude`, `agent-auth` runs `claude auth login` with a no-op `BROWSER` opener so no browser opens, captures the manual OAuth URL, and delivers the pasted code over stdin (a pasted landing-page address is turned into `code#state` from its query arguments after its `state` is checked against the session); `provider status` reads `claude auth status`, and `provider usage` queries `get_usage` (`skip_behaviors: true`) over Claude's `stream-json` control channel.
 - For `agy` (also accepted as `antigravity`), `agent-auth` runs `agy acp --login` with stdin held open until the code or callback URL is submitted; `provider status` probes `agy usage --json` inside a browser-blocked environment, aborts immediately if `agy` prompts for login, and returns parsed quota buckets when authenticated; `provider logout` signs out through the `logout` method of `agy acp`.
+- For `opencode`, `agent-auth` drives OpenCode 2.x only through its `--standalone` CLI and local API. Every call runs in an empty working directory with browser openers blocked and its entire process group is cleaned up afterwards. Device sign-in is the default; `--method api_key` opens a private terminal, waits until OpenCode’s API-key prompt has echo disabled, accepts one key without putting it in arguments, environment variables, metadata or logs, and verifies the stored credential before reporting success. Status reports the active stored OAuth or API-key credential before `OPENCODE_API_KEY`; usage maps OpenCode Go meters and Console budgets; logout removes only the active stored credential.
 - Every session enforces a hard TTL (default 900 seconds). When a session completes, is cancelled, or expires, the worker terminates its child process group and removes its socket, metadata, and temporary shims.
 - Standard output carries results and standard error carries diagnostics. Set `AGENT=1` (or `true`/`yes`) for compact `key:value` lines, or pass `--json` for versioned JSON envelopes (`schema_version: 1`). Home paths are folded to `~` when printed.
 - Exit codes are `0` for success, `1` for operational or provider failures, `2` for invalid arguments, `3` when `session wait` times out while login is still pending, and `130` for cancellation.
@@ -60,6 +61,7 @@ agent-auth --version
 - [Codex CLI](https://developers.openai.com/codex/cli) (`codex` on `PATH`) — required for `codex` provider status, logout, device-code login, and OAuth login.
 - [Claude Code](https://code.claude.com/docs/en/quickstart) (`claude` on `PATH`) — required for `claude` provider status, logout, and OAuth login.
 - [Antigravity CLI](https://antigravity.google/docs/cli/reference) (`agy` on `PATH`) — required for `agy` / `antigravity` provider status and ACP OAuth login.
+- [OpenCode](https://opencode.ai/) 2.x (`opencode` on `PATH`) — required for the `opencode` provider. Other providers configured inside OpenCode are separate.
 
 # Quick Start
 
@@ -127,9 +129,28 @@ To pair, run `agent-auth provider login remarkable` (method `pairing`), open [th
 
 The native CLI accepts the code only as a process argument, briefly visible to local process inspection. It selects credentials using `REMARKABLE_CONFIG`, its XDG configuration or `~/.rmapi`. The worker verifies cloud access with `remarkable auth status` after pairing. If verification fails, check status before pairing again. Never transfer device tokens between machines. Usage and logout are unsupported.
 
+## OpenCode
+
+Use OpenCode 2.x (`opencode` on `PATH`). agent-auth manages only OpenCode's own `opencode` integration; OpenAI, Anthropic, Google, Copilot, custom providers and their credentials stay outside this flow.
+
+Run `agent-auth provider status opencode` to inspect the active stored OAuth or API-key credential. Status falls back to an `OPENCODE_API_KEY` environment connection when no stored credential exists. A stored connection that needs re-authentication reports `unauthenticated` with OpenCode's reason. Email-shaped credential labels appear as the account identity.
+
+```sh
+agent-auth provider status opencode
+agent-auth provider login opencode
+# Share the device URL and code, then wait for approval.
+agent-auth session wait SESSION_ID
+
+# Or sign in with an API key created in https://opencode.ai/console.
+agent-auth provider login opencode --method api_key
+printf '%s' "$OPENCODE_KEY" | agent-auth session submit SESSION_ID --input-stdin
+```
+
+For API-key sign-in, send the key only through stdin or a masked dashboard field. agent-auth rejects empty values and control characters without echoing them, accepts one key per session, and verifies the stored credential after OpenCode exits. The key is never written to arguments, environment variables, session metadata, logs or errors. Usage uses OpenCode's local usage endpoint and maps OpenCode Go's 5-hour, weekly and monthly meters plus labeled Console spend budgets. `agent-auth provider logout opencode` removes only the active stored credential; environment-only sign-in returns `credential_conflict` and signed-out logout is refused. OpenCode 1.x is rejected with a compatibility error rather than reading legacy storage.
+
 ## Cloud and developer tools
 
-Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. The first seven providers support status and sign-in only (use their native CLI for sign-out); AWS, Airlift and android-fleet also support sign-out.
+Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. The first seven providers support status and sign-in only (use their native CLI for sign-out); AWS, Airlift, android-fleet and OpenCode also support sign-out.
 
 | Provider | How to finish | What status checks |
 | --- | --- | --- |
@@ -169,7 +190,7 @@ Each installed, enabled provider has a row with status and actions. Select a sig
 
 Press `/` or select **Filter providers** to narrow the list or the fleet columns. Type letters in order, such as [`istrk` for Issue Tracker](docs/screenshots/provider-filter-dark.png). Each word can match a name, command or alias, and the closest matches appear first. Press Escape or use the clear button to show everything again. Filtering leaves sign-ins, **Check all** and machine totals unchanged.
 
-![Dashboard showing all 16 CLI providers](docs/screenshots/providers-dark.png)
+![Dashboard showing all 18 CLI providers](docs/screenshots/providers-dark.png)
 
 See [all providers on a phone](docs/screenshots/providers-phone.png) and [Vercel and Fly.io sign-in](docs/screenshots/providers-sign-in.png).
 

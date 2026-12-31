@@ -14,6 +14,7 @@ pub enum AuthMethod {
     Device,
     Oauth,
     Pairing,
+    ApiKey,
 }
 
 impl AuthMethod {
@@ -22,6 +23,7 @@ impl AuthMethod {
             Self::Device => "device",
             Self::Oauth => "oauth",
             Self::Pairing => "pairing",
+            Self::ApiKey => "api_key",
         }
     }
 }
@@ -40,8 +42,9 @@ impl FromStr for AuthMethod {
             "device" => Ok(Self::Device),
             "oauth" => Ok(Self::Oauth),
             "pairing" => Ok(Self::Pairing),
+            "api_key" => Ok(Self::ApiKey),
             other => Err(format!(
-                "invalid auth method {other:?}; expected device, oauth, or pairing"
+                "invalid auth method {other:?}; expected device, oauth, pairing, or api_key"
             )),
         }
     }
@@ -54,6 +57,7 @@ pub enum AuthMethodChoice {
     Device,
     Oauth,
     Pairing,
+    ApiKey,
 }
 
 impl AuthMethodChoice {
@@ -63,6 +67,7 @@ impl AuthMethodChoice {
             Self::Device => "device",
             Self::Oauth => "oauth",
             Self::Pairing => "pairing",
+            Self::ApiKey => "api_key",
         }
     }
 }
@@ -82,8 +87,9 @@ impl FromStr for AuthMethodChoice {
             "device" => Ok(Self::Device),
             "oauth" => Ok(Self::Oauth),
             "pairing" => Ok(Self::Pairing),
+            "api_key" => Ok(Self::ApiKey),
             other => Err(format!(
-                "invalid method {other:?}; expected auto, device, oauth, or pairing"
+                "invalid method {other:?}; expected auto, device, oauth, pairing, or api_key"
             )),
         }
     }
@@ -96,6 +102,7 @@ pub enum ExpectedInputKind {
     Code,
     CodeOrUrl,
     CallbackUrlOptional,
+    Secret,
 }
 
 impl ExpectedInputKind {
@@ -105,6 +112,7 @@ impl ExpectedInputKind {
             Self::Code => "code",
             Self::CodeOrUrl => "code_or_url",
             Self::CallbackUrlOptional => "callback_url_optional",
+            Self::Secret => "secret",
         }
     }
 }
@@ -497,6 +505,7 @@ mod tests {
     fn auth_method_and_choice_parse_and_display() {
         assert_eq!(AuthMethod::from_str("device").unwrap(), AuthMethod::Device);
         assert_eq!(AuthMethod::from_str(" OAUTH ").unwrap(), AuthMethod::Oauth);
+        assert_eq!(AuthMethod::from_str("api_key").unwrap(), AuthMethod::ApiKey);
         assert!(AuthMethod::from_str("token").is_err());
         assert_eq!(AuthMethod::Device.to_string(), "device");
         assert_eq!(AuthMethod::Oauth.to_string(), "oauth");
@@ -528,6 +537,7 @@ mod tests {
         assert!(SessionState::Cancelled.is_terminal());
         assert_eq!(SessionState::AwaitingInput.to_string(), "awaiting_input");
         assert_eq!(ExpectedInputKind::CodeOrUrl.to_string(), "code_or_url");
+        assert_eq!(ExpectedInputKind::Secret.to_string(), "secret");
         assert_eq!(
             ProviderAuthState::Authenticated.to_string(),
             "authenticated"

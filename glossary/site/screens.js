@@ -189,6 +189,21 @@ export const screens = [
     ]
   },
   {
+    "name": "Sign-in with an API key",
+    "file": "sign-in-with-an-api-key.webp",
+    "width": 1280,
+    "height": 800,
+    "parts": [
+      {
+        "code": "S10",
+        "x": 233,
+        "y": 185,
+        "width": 814,
+        "height": 170
+      }
+    ]
+  },
+  {
     "name": "SSH keys on one machine",
     "file": "ssh-keys-on-one-machine.webp",
     "width": 1280,
@@ -340,28 +355,28 @@ export const screens = [
     "parts": [
       {
         "code": "H01",
-        "x": 12,
+        "x": 16,
         "y": 14,
         "width": 168,
         "height": 24
       },
       {
         "code": "H02",
-        "x": 219,
+        "x": 215,
         "y": 15,
         "width": 59,
         "height": 22
       },
       {
         "code": "H04",
-        "x": 12,
+        "x": 16,
         "y": 52,
-        "width": 366,
+        "width": 358,
         "height": 36
       },
       {
         "code": "H05",
-        "x": 284,
+        "x": 280,
         "y": 8,
         "width": 44,
         "height": 36

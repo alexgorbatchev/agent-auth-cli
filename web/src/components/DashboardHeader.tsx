@@ -44,7 +44,7 @@ export function DashboardHeader({
     >
       {/* Below 940px the views get a row of their own: a hub that is reconnecting would cover the title. */}
       <div
-        className={`mx-auto flex flex-wrap items-center gap-x-1.5 gap-y-2 px-3 py-2 sm:gap-x-2 sm:px-4 min-[940px]:min-h-14 min-[940px]:flex-nowrap ${maxWidthClass}`}
+        className={`mx-auto flex flex-wrap items-center gap-x-1.5 gap-y-2 px-4 py-2 sm:gap-x-2 min-[940px]:min-h-14 min-[940px]:flex-nowrap ${maxWidthClass}`}
       >
         {/* The title line is cut short before it pushes the buttons onto another row. */}
         <div className="order-1 mr-auto min-w-0 grow basis-32 sm:basis-40">

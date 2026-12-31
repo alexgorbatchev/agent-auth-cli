@@ -2,6 +2,7 @@ pub mod agy;
 pub mod claude;
 pub mod codex;
 pub mod gh;
+pub mod opencode;
 pub mod remarkable;
 mod terminal;
 pub(crate) mod tools;
@@ -126,6 +127,7 @@ pub trait ProviderAdapter: Send + Sync {
             AuthMethodChoice::Auto => self.default_method(),
             AuthMethodChoice::Device => AuthMethod::Device,
             AuthMethodChoice::Oauth => AuthMethod::Oauth,
+            AuthMethodChoice::ApiKey => AuthMethod::ApiKey,
         };
         if self.supported_methods().contains(&method) {
             Ok(method)
@@ -254,6 +256,7 @@ impl ProviderRegistry {
                 Arc::new(remarkable::RemarkableProvider),
                 Arc::new(gh::GhProvider),
                 Arc::new(gh::IssueTrackerProvider),
+                Arc::new(opencode::OpenCodeProvider),
                 Arc::new(twg::TwgProvider),
                 Arc::new(tools::Tool::Gws),
                 Arc::new(tools::Tool::Gcloud),
@@ -538,7 +541,7 @@ mod tests {
     #[test]
     fn registry_resolves_providers_and_methods() {
         let reg = ProviderRegistry::default();
-        assert_eq!(reg.all().len(), 17);
+        assert_eq!(reg.all().len(), 18);
         assert!(take_pipe::<u8>(None, "stdout").is_err());
         assert!(required_json_str(&serde_json::json!({}), "loginId", "codex").is_err());
         let codex = reg.get("CODEX").unwrap();

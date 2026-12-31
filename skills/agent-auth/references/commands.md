@@ -10,14 +10,14 @@ Check `provider list` for installation (`available`) and independent `supports_u
 
 - `agent-auth`: root command; prints help when no subcommand is given.
 - `agent-auth provider`: provider command group.
-- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`, `issue-tracker`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, `airlift`, `android-fleet`), their default and supported methods, usage, logout, account-listing and account-switch support, and whether their required binaries are on `PATH`.
+- `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`, `issue-tracker`, `twg`, `opencode`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, `airlift`, `android-fleet`), their default and supported methods, usage, logout, account-listing and account-switch support, and whether their required binaries are on `PATH`.
 - `agent-auth provider status [name] [--account <selector>]`: inspect authentication status for one provider or all installed providers when `[name]` is omitted. Providers with multiple native accounts return `accounts[]`; `--account` selects which listed account is reported at the top level.
 - `agent-auth provider usage [name] [--account <selector>]`: fetch normalized usage and rate-limit quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`) for one provider or all installed providers when `[name]` is omitted.
 - `agent-auth provider login <name> [--account <selector>]`: launch a detached per-session worker, wait for the provider auth URL (and optional user code), print the session snapshot (including `target_account` when selected), and exit immediately. Omitting `--account` adds or refreshes the account through the native flow. For `gh` and `gcloud`, a listed account re-authenticates that account. For `twg`, a new safe profile name creates a profile with `--new-profile`; an existing profile is refreshed with `--profile` and `--force`.
 - `agent-auth provider logout <name> [--account <selector>]`: sign out of `<name>` using its native logout command, targeting the listed profile for `twg`, `aws` or `airlift`.
 - `agent-auth provider switch <name> <account>`: change the stored active account for a provider with `supports_account_switch` (`gh`, `gcloud`, `amp`) and print the refreshed status.
 - `agent-auth session`: session command group for managing active sign-in sessions.
-- `agent-auth session submit <id>`: submit user input (authorization code or callback URL) to the active session worker and wait for authentication to finish. When `expected_input.required` is `false` and no input is supplied, falls through to waiting.
+- `agent-auth session submit <id>`: submit user input (authorization code, callback URL or API-key secret) to the active session worker and wait for authentication to finish. For `expected_input.kind = "secret"`, use `--input-stdin` or the dashboard masked field: `--input` is refused so the secret stays out of process arguments, empty or control-character values are rejected without echo, and one valid key is accepted per session. When `expected_input.required` is `false` and no input is supplied, falls through to waiting.
 - `agent-auth session wait <id>`: wait up to `--timeout` seconds for an active session to complete without pasting input. Returns exit `3` with the current snapshot if still pending.
 - `agent-auth session status <id>`: inspect the current snapshot of an active session without blocking.
 - `agent-auth session list`: list active sessions and reap stale sockets from exited workers.
@@ -62,9 +62,9 @@ Only the deployment manager reports signed releases via the page session. The ma
 Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` before the action. The URL and machine name are string values. The page base URL defaults to `AGENT_AUTH_URL` and the private CLI token file to `AGENT_AUTH_TOKEN_FILE`. Both are required. HTTPS is required except on loopback. Credentials, fragments, queries and redirects are rejected. Specify an enrolled machine only for hub control.
 
 - `agent-auth remote status <provider>` returns the active SessionSnapshot or latest ProviderStatusReport.
-- `agent-auth remote login <provider> [--account <selector>]` starts the default native method and returns a SessionSnapshot.
+- `agent-auth remote login <provider> [--account <selector>]` starts the requested native method with `--method <name>` (`auto`, `device`, `oauth`, `pairing` or `api_key`; default `auto`) and returns a SessionSnapshot.
 - `agent-auth remote switch <provider> <account>` changes the active stored account and returns a ProviderStatusReport.
-- `agent-auth remote submit <id>` reads the requested input to EOF from stdin and returns a SessionSnapshot.
+- `agent-auth remote submit <id>` reads the requested input, including an API-key secret, to EOF from stdin without trimming and returns a SessionSnapshot.
 - `agent-auth remote cancel <id>` cancels that session and returns a SessionSnapshot.
 - `agent-auth remote receive` uses a group-specific token from the hub to install and verify local Codex access. It preserves existing independent credentials and prints a ProviderStatusReport. Optional `--home <dir>` and `--provider-bin <path>` select the local home and Codex binary. The defaults use normal Codex resolution. `--follow` (bool) defaults to `false`. When set it keeps polling once a minute, reporting each renewal until interrupted, revoked, expired or replaced locally.
 
@@ -85,7 +85,7 @@ Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` befor
 | `--home <dir>` | path | unset; inherits native home | `provider status`, `provider usage`, `provider login`, `provider logout`, `provider switch` | Override provider home directory (`HOME`, XDG vars, and `CODEX_HOME`) |
 | `--timeout <sec>` | uint64 | 15 | `provider status`, `provider usage`, `provider logout`, `provider switch` | Timeout in seconds for status, usage, logout, or switch |
 | `--account <selector>` | string | unset | `provider status`, `provider usage`, `provider login`, `provider logout` | Listed native account or profile selector from `provider status`; login may also name a new safe `twg` profile |
-| `--method <name>` | string | auto | `provider login` | Auth method (`auto`, `device`, `oauth` or `pairing`); `auto` selects `device` when supported |
+| `--method <name>` | string | auto | `provider login`, `remote login` | Auth method (`auto`, `device`, `oauth`, `pairing` or `api_key`); `auto` selects `device` when supported |
 | `--ttl <sec>` | uint64 | 900 | `provider login` | Maximum background session lifetime in seconds |
 | `--start-timeout <sec>` | uint64 | 20 | `provider login` | Startup timeout in seconds while waiting for the auth URL |
 | `--console` | bool | false | `provider login` | Use Anthropic Console API billing (`claude` only) |
@@ -96,8 +96,8 @@ Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` befor
 
 | Flag | Type | Default | Commands | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `--input <text>` | string | unset | `session submit` | Authorization code or callback URL (conflicts with `--input-stdin`) |
-| `--input-stdin` | bool | false | `session submit` | Read authorization code or callback URL from stdin (conflicts with `--input`) |
+| `--input <text>` | string | unset | `session submit` | Authorization code or callback URL (conflicts with `--input-stdin`; refused for secret input) |
+| `--input-stdin` | bool | false | `session submit` | Read authorization code, callback URL or API-key secret from stdin (conflicts with `--input`; one trailing line ending is removed for secret input) |
 | `--timeout <sec>` | uint64 | 120 | `session submit` | Completion wait timeout in seconds |
 | `--timeout <sec>` | uint64 | 300 | `session wait` | Wait timeout in seconds |
 
@@ -111,7 +111,7 @@ Use `agent-auth remote --url <url> --token-file <path> [--machine <name>]` befor
 | `--auth <mode>` | string | `token` | `dashboard serve` | `token` requires the access token; `none` allows every request and is refused unless `--listen` is loopback |
 | `--token-file <path>` | path | unset; fresh token per start | `dashboard serve` | Read the token from this file, creating it (`0600`) with a fresh random token when missing, so the token survives restarts |
 | `--home <dir>` | path | unset; inherits native home | `dashboard serve` | Provider home directory for every status check, sign-in, and sign-out the dashboard runs |
-| `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `dashboard serve` | Provider executable override for one provider (`codex`, `claude`, `agy`, `remarkable`, `gh`, `issue-tracker`, `twg`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, `airlift`, `android-fleet`, or aliases `antigravity` and `issue-tracker-cli`). Repeat for each provider. Use `issue-tracker=/path/to/gh` for Issue Tracker. |
+| `--provider-bin <name=path>` | value (`name=path`), repeatable | unset; resolved from `PATH` | `dashboard serve` | Provider executable override for one provider (`codex`, `claude`, `agy`, `remarkable`, `gh`, `issue-tracker`, `twg`, `opencode`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, `airlift`, `android-fleet`, or aliases `antigravity` and `issue-tracker-cli`). Repeat for each provider. Use `issue-tracker=/path/to/gh` for Issue Tracker. |
 | `--hub <url>` | value (https URL; http on loopback) | unset | `dashboard serve` | Hub connector address to connect to; requires `--hub-token-file` |
 | `--display-name <name>` | string, 1–80 characters, trimmed, no control characters | enrolled name | `dashboard serve` | Human-readable hub label; requires `--hub`; does not change routing or credentials |
 | `--hub-token-file <path>` | path | unset | `dashboard serve` | This machine's hub token from `dashboard enroll`; requires `--hub` |

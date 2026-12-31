@@ -50,6 +50,17 @@ impl Terminal {
         }
         // SAFETY: both fresh descriptors are now exclusively owned by these files.
         let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+        // Give line-oriented CLIs a usable width so prompts and URLs arrive on one line.
+        // SAFETY: the slave is a live PTY descriptor and the size struct is fully initialized.
+        let size = libc::winsize {
+            ws_row: 40,
+            ws_col: 120,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
         // SAFETY: fcntl operates on the live PTY master. Its descriptor must not
         // survive exec, and AsyncFd needs nonblocking I/O.
         unsafe {
@@ -115,6 +126,15 @@ impl Terminal {
                 Ok(true)
             }
         }
+    }
+
+    /// True when the child has turned terminal echo off for a secret prompt.
+    pub(super) fn echo_disabled(&self) -> bool {
+        // SAFETY: zeroed termios is a valid output buffer for tcgetattr.
+        let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: the master is a live PTY descriptor.
+        let rc = unsafe { libc::tcgetattr(self.master.as_raw_fd(), &mut attrs) };
+        rc == 0 && (attrs.c_lflag & libc::ECHO) == 0
     }
 
     pub(super) async fn send_line(&self, value: &str) -> Result<()> {
