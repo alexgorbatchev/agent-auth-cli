@@ -87,7 +87,7 @@ impl ProviderAdapter for IssueTrackerProvider {
         &[AuthMethod::Device]
     }
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
-        target(ctx)?.status(ctx, limit).await
+        target(ctx)?.status(ctx, limit, false).await
     }
     async fn start_session(
         &self,

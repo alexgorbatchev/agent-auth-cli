@@ -5,8 +5,8 @@
 //! access credentials; the source machine retains its refresh token and renews targets centrally.
 use crate::{
     error::{AuthError, Result},
-    protocol::{CredentialType, ProviderAccount, ProviderAuthState},
-    providers::{ProviderContext, ProviderRegistry},
+    protocol::{CredentialType, ProviderAccount, ProviderAuthState, ProviderStatusReport},
+    providers::{ProviderContext, ProviderRegistry, gh::GhProvider},
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,8 @@ struct LeaseMarker {
     session_expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    login: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     default_profile_digest: Option<[u8; 32]>,
 }
@@ -166,14 +168,14 @@ fn write_marker(
     group: &str,
     content: &[u8],
     session_expires_at: Option<i64>,
-    host: Option<&str>,
 ) -> Result<()> {
     let path = lease_marker_path(home, provider);
     let body = serde_json::to_vec(&LeaseMarker {
         group: group.to_owned(),
         digest: digest(content),
         session_expires_at,
-        host: host.map(str::to_owned),
+        host: None,
+        login: None,
         default_profile_digest: if provider == "aws" {
             aws_default_digest(content)
         } else {
@@ -214,31 +216,106 @@ pub fn is_lease_managed(provider: &str, home: Option<&Path>) -> bool {
         .ok()
         .and_then(|dir| read_marker(&dir, provider));
     marker.is_some_and(|marker| match provider {
-        // Only the GitHub CLI can read its keyring. `settle_gh_lease` removes a stale marker.
+        // Only the GitHub CLI can read its keyring. `settle_gh_lease` verifies the stored owner.
         "gh" => true,
         _ => leased_content(provider, home).is_some_and(|bytes| marker.matches(&bytes)),
     })
 }
 
-/// Forget a GitHub lease once this machine has signed out or signed in on its own.
+/// The GitHub badge describes the selected account. An inactive account can retain its lease.
+pub(super) fn is_active_gh_lease(
+    home: Option<&Path>,
+    report: Option<&ProviderStatusReport>,
+) -> bool {
+    let marker = resolve_home(home)
+        .ok()
+        .and_then(|home| read_marker(&home, "gh"));
+    let account = report.and_then(|report| report.account.as_ref());
+    marker.zip(account).is_some_and(|(marker, account)| {
+        account.credential_type != CredentialType::EnvironmentToken
+            && marker
+                .login
+                .zip(account.login.as_deref())
+                .is_some_and(|(leased, login)| leased.eq_ignore_ascii_case(login))
+            && account.host.as_deref().is_some_and(|host| {
+                marker
+                    .host
+                    .unwrap_or_else(gh_host)
+                    .eq_ignore_ascii_case(host)
+            })
+    })
+}
+
+const GH_LEASE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Old markers can be matched to a native account by their credential digest.
+async fn gh_lease_owner<'a>(
+    ctx: &ProviderContext,
+    host: &str,
+    marker: &LeaseMarker,
+    accounts: &'a [ProviderAccount],
+) -> Result<Option<&'a ProviderAccount>> {
+    let mut token_error = None;
+    for account in accounts {
+        if marker
+            .login
+            .as_deref()
+            .is_some_and(|login| !login.eq_ignore_ascii_case(&account.id))
+            || account.account.credential_type == CredentialType::EnvironmentToken
+        {
+            continue;
+        }
+        match gh_token(ctx, host, Some(&account.id), false).await {
+            Ok(token) if marker.matches(token.as_bytes()) => return Ok(Some(account)),
+            Ok(_) => {}
+            Err(error) => token_error = Some(error),
+        }
+    }
+    if let Some(error) = token_error {
+        return Err(error);
+    }
+    // An environment credential can hide the real active account from native status.
+    if accounts
+        .iter()
+        .any(|account| account.account.credential_type == CredentialType::EnvironmentToken)
+    {
+        return Err(bad(
+            "GitHub account ownership cannot be checked under an environment token",
+        ));
+    }
+    Ok(None)
+}
+
+/// Forget a lease when its credential is removed or replaced, even while another account is active.
 pub(crate) async fn settle_gh_lease(ctx: &ProviderContext, status: ProviderAuthState) {
     let Ok(home) = home_dir(ctx) else { return };
-    let Some(marker) = read_marker(&home, "gh") else {
+    let Some(mut marker) = read_marker(&home, "gh") else {
         return;
     };
-    let host = marker.host.unwrap_or_else(gh_host);
-    let replaced = match status {
-        ProviderAuthState::Authenticated => gh_token(ctx, &host, None, false)
-            .await
-            .is_ok_and(|token| digest(token.as_bytes()) != marker.digest),
-        ProviderAuthState::Unauthenticated => gh_token(ctx, &host, None, false)
-            .await
-            .map_or(true, |token| digest(token.as_bytes()) != marker.digest),
-        _ => false,
-    };
-    if replaced {
-        let _ = fs::remove_file(lease_marker_path(&home, "gh"));
+    if !matches!(
+        status,
+        ProviderAuthState::Authenticated | ProviderAuthState::Unauthenticated
+    ) {
+        return;
     }
+    let host = marker.host.clone().unwrap_or_else(gh_host);
+    let path = lease_marker_path(&home, "gh");
+    let _ = timeout(GH_LEASE_TIMEOUT, async {
+        let report = GhProvider::status_on_host(ctx, &host, GH_LEASE_TIMEOUT).await?;
+        match gh_lease_owner(ctx, &host, &marker, &report.accounts).await? {
+            Some(owner) if marker.login.is_none() => {
+                marker.login = Some(owner.id.clone());
+                marker.host = Some(host);
+                save(&path, &serde_json::to_vec(&marker)?)?;
+            }
+            Some(_) => {}
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        Result::Ok(())
+    })
+    .await;
 }
 
 pub(crate) fn aws_lease_session_expires_at(home: &Path) -> Option<i64> {
@@ -1053,27 +1130,70 @@ async fn import_gh(
 ) -> Result<bool> {
     let host = req_str(&bundle.payload, "host")?;
     let token = req_str(&bundle.payload, "token")?;
+    let home = home_dir(ctx)?;
+    let mut previous = None;
     if renew {
-        if read_marker(&home_dir(ctx)?, "gh")
-            .and_then(|marker| marker.host)
-            .is_some_and(|leased_host| !leased_host.eq_ignore_ascii_case(host))
+        let Some(marker) = read_marker(&home, "gh") else {
+            return Ok(false);
+        };
+        if Some(marker.group.as_str()) != group
+            || marker
+                .host
+                .as_deref()
+                .is_some_and(|leased_host| !leased_host.eq_ignore_ascii_case(host))
         {
             return Ok(false);
         }
-        let current = gh_token(ctx, host, None, false)
-            .await
-            .ok()
-            .map(String::into_bytes);
-        if !may_renew(ctx, "gh", group, current)? {
+        let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
+        let owner = timeout(
+            GH_LEASE_TIMEOUT,
+            gh_lease_owner(ctx, host, &marker, &report.accounts),
+        )
+        .await
+        .map_err(|_| AuthError::Timeout("GitHub lease verification".into()))??;
+        if owner.is_none() {
             return Ok(false);
         }
+        previous = report.accounts.into_iter().find(|account| account.active);
     }
     let mut cmd = cmd_for(ctx);
     cmd.args(["auth", "login", "--hostname", host, "--with-token"]);
     let _ = run_capture(cmd, Some(&format!("{token}\n"))).await?;
-    if let Some(g) = group {
-        write_marker(&home_dir(ctx)?, "gh", g, token.as_bytes(), None, Some(host))?;
+    let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
+    let active = report.accounts.iter().find(|account| account.active);
+    if !gh_token(ctx, host, None, false)
+        .await
+        .is_ok_and(|current| current == token)
+    {
+        return Err(bad("GitHub no longer has the imported credential selected"));
     }
+    let persist = (|| {
+        let login = report
+            .account
+            .and_then(|account| account.login)
+            .ok_or_else(|| bad("imported GitHub account did not verify as authenticated"))?;
+        if let Some(group) = group {
+            let marker = LeaseMarker {
+                group: group.into(),
+                digest: digest(token.as_bytes()),
+                session_expires_at: None,
+                host: Some(host.into()),
+                login: Some(login),
+                default_profile_digest: None,
+            };
+            save(
+                &lease_marker_path(&home, "gh"),
+                &serde_json::to_vec(&marker)?,
+            )?;
+        }
+        Result::Ok(())
+    })();
+    if let Some(previous) = previous
+        && active.is_some_and(|active| !active.id.eq_ignore_ascii_case(&previous.id))
+    {
+        GhProvider::switch_on_host(ctx, host, &previous.id, GH_LEASE_TIMEOUT).await?;
+    }
+    persist?;
     Ok(true)
 }
 
@@ -1240,7 +1360,7 @@ fn import_vercel(
     let body = serde_json::to_vec_pretty(&json!({ "token": token }))?;
     save(&vercel_dir(ctx.home.as_deref())?.join("auth.json"), &body)?;
     if let Some(g) = group {
-        write_marker(&home_dir(ctx)?, "vercel", g, token.as_bytes(), None, None)?;
+        write_marker(&home_dir(ctx)?, "vercel", g, token.as_bytes(), None)?;
     }
     Ok(true)
 }
@@ -1503,7 +1623,7 @@ fn import_aws(
     );
     save(&creds_path, merged.as_bytes())?;
     if let Some(g) = group {
-        write_marker(&home, "aws", g, merged.as_bytes(), session_expires_at, None)?;
+        write_marker(&home, "aws", g, merged.as_bytes(), session_expires_at)?;
     }
     Ok(true)
 }
@@ -1544,7 +1664,7 @@ fn import_claude(
     let body = serde_json::to_vec_pretty(&existing)?;
     save(&creds_path, &body)?;
     if let Some(g) = group {
-        write_marker(&home, "claude", g, &token, None, None)?;
+        write_marker(&home, "claude", g, &token, None)?;
     }
     Ok(true)
 }
@@ -2126,10 +2246,22 @@ printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
             r#"case "$1 $2" in
   "auth token")
     [ "$3 $4" = '--hostname git.example.test' ] || exit 2
-    [ "$5" = '--no-refresh' ] || [ "$5 $6" = '--user octo' ] || exit 2
-    cat "$HOME/token" ;;
-  "auth status") cat "$HOME/status.json" ;;
-  "auth login") cat > "$HOME/token" ;;
+    login=octo
+    if [ "$5" = '--user' ]; then login="$6"
+    elif [ -f "$HOME/active" ]; then login=$(cat "$HOME/active"); fi
+    if [ "$login" = 'bob' ]; then echo local-bob; else cat "$HOME/token"; fi ;;
+  "auth status")
+    if [ -f "$HOME/status.json" ]; then
+      cat "$HOME/status.json"
+    elif [ ! -f "$HOME/token" ]; then
+      echo '{"hosts":{}}'
+    elif [ "$(cat "$HOME/active")" = 'bob' ]; then
+      echo '{"hosts":{"git.example.test":[{"login":"octo","state":"success","active":false},{"login":"bob","state":"success","active":true}]}}'
+    else
+      echo '{"hosts":{"git.example.test":[{"login":"octo","state":"success","active":true},{"login":"bob","state":"success","active":false}]}}'
+    fi ;;
+  "auth login") cat > "$HOME/token"; printf octo > "$HOME/active" ;;
+  "auth switch") printf '%s' "$6" > "$HOME/active" ;;
 esac
 "#,
         );
@@ -2189,11 +2321,18 @@ esac
         let renewed = export_verified_credential("gh", &src_ctx, Some(&verified))
             .await
             .unwrap();
+        fs::write(dst.path().join("active"), "bob").unwrap();
+        settle_gh_lease(&dst_ctx, Authenticated).await;
+        assert!(managed(), "switching away must keep the lease");
         for (group, accepted) in [("other", false), ("grp", true)] {
             let result = import_credential(&renewed, &dst_ctx, Some(group), true).await;
             assert_eq!(result.unwrap(), accepted, "{group}");
         }
         assert_eq!(held(), "gho_2\n");
+        assert_eq!(
+            fs::read_to_string(dst.path().join("active")).unwrap(),
+            "bob"
+        );
 
         // A local sign-in is kept, whether or not a check has noticed it yet.
         fs::write(dst.path().join("token"), "gho_local\n").unwrap();

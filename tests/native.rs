@@ -424,6 +424,73 @@ fn github_waits_for_native_approval_and_checks_the_same_host() {
 }
 
 #[test]
+fn github_overlapping_sign_ins_take_their_restore_points_in_order() {
+    let fx = Fixture::new(
+        "gh",
+        r#"#!/bin/sh
+case "$1 $2" in
+  'auth status')
+    active=$(/bin/cat "$HOME/active")
+    printf '{"hosts":{"git.example.com":['
+    sep=
+    for user in alice bob carol; do
+      selected=false
+      if [ "$active" = "$user" ]; then selected=true; fi
+      printf '%s{"login":"%s","active":%s,"state":"success"}' "$sep" "$user" "$selected"
+      sep=,
+    done
+    printf ']}}' ;;
+  'auth switch') printf '%s' "$6" > "$HOME/active" ;;
+  'auth login')
+    echo '! First copy your one-time code: ABCD-1234' >&2
+    echo 'Open this URL to continue in your web browser: https://git.example.com/login/device' >&2
+    exec /bin/sleep 30 ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    let active = fx.0.path().join("active");
+    fs::write(&active, "alice").unwrap();
+    let first = fx.run(
+        &["provider", "login", "gh", "--account", "bob", "--ttl", "10"],
+        None,
+    );
+    let (selection, first, second) = std::thread::scope(|scope| {
+        let carol = scope.spawn(|| {
+            fx.run(
+                &[
+                    "provider",
+                    "login",
+                    "gh",
+                    "--account",
+                    "carol",
+                    "--ttl",
+                    "10",
+                ],
+                None,
+            )
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        let selection = fs::read_to_string(&active).unwrap();
+        let first = fx.run(
+            &["session", "cancel", first["session_id"].as_str().unwrap()],
+            None,
+        );
+        let second = carol.join().unwrap();
+        let second = fx.run(
+            &["session", "cancel", second["session_id"].as_str().unwrap()],
+            None,
+        );
+        (selection, first, second)
+    });
+    fx.cleanup();
+    assert_eq!(first["status"], "cancelled");
+    assert_eq!(second["status"], "cancelled");
+    assert_eq!(selection, "bob");
+    assert_eq!(fs::read_to_string(active).unwrap(), "alice");
+}
+
+#[test]
 fn github_cancel_waits_for_slow_restoration_and_surfaces_failure() {
     for flag in ["restore-slow", "restore-fails"] {
         let fx = Fixture::new("gh", GH);

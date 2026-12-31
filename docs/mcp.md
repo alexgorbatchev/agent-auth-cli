@@ -106,7 +106,7 @@ For `issue-tracker` (alias `issue-tracker-cli`), discovery requires both Issue T
 
 `provider_login` requests the scope through GitHub device approval. It can update the active stored credential and refuses to switch a different active login or replace a controlling environment token. Relay the URL and code and call `session_wait` to verify the grant. The [account selection rules](../README.md#issue-tracker-cli) apply on the target machine. Usage, logout and fleet sync are unsupported for this provider.
 
-For providers with `supports_accounts` (`gh`, `gcloud`, `amp`, `twg`, `aws`, `airlift`), `provider_status` returns every stored native account and marks the active or saved-default one. `provider_switch` is available only where `supports_account_switch` is true (`gh`, `gcloud`, `amp`). `twg`, `aws`, and `airlift` profiles are selected by their native environment variables for the duration of one operation. A provider with more than one account is refused by fleet credential sync.
+For providers with `supports_accounts` (`gh`, `gcloud`, `amp`, `twg`, `aws`, `airlift`), `provider_status` returns every stored native account and marks the active or saved-default one. `provider_switch` is available only where `supports_account_switch` is true (`gh`, `gcloud`, `amp`). `twg`, `aws`, and `airlift` profiles are selected by their native environment variables for the duration of one operation. A provider with more than one account is refused by fleet credential sync. GitHub dashboard reports retain the stored account list when verification of the active account fails. Switching away from a leased GitHub account preserves its lease, and renewal preserves the selected account.
 
 ### Local Sessions and Dashboard
 

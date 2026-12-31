@@ -333,7 +333,7 @@ export function ProviderCard({
       </div>
 
       {accounts.length > 0 && card.descriptor.supports_accounts ? (
-        <div className="account-list flex flex-col items-start gap-1 md:pl-10" data-testid="ProviderCard--accounts">
+        <div className="account-list flex flex-col items-start gap-1 pl-10" data-testid="ProviderCard--accounts">
           {accounts.map((account) => {
             const label = account.account.identity?.value ?? account.account.profile ?? account.id;
             const detail =
@@ -341,14 +341,14 @@ export function ProviderCard({
             return (
               <div
                 key={account.id}
-                className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs"
+                className="flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs"
               >
                 <span className="max-w-[220px] truncate font-medium" title={label}>
                   {label}
                 </span>
                 {detail ? <span className="truncate text-muted-foreground">{detail}</span> : null}
                 {account.active ? (
-                  <Badge variant="success">Active</Badge>
+                  <Badge variant={isSignedIn ? "success" : "outline"}>Active</Badge>
                 ) : card.descriptor.supports_account_switch ? (
                   <Button
                     type="button"

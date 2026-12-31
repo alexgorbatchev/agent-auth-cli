@@ -218,12 +218,13 @@ pub async fn run_worker_inner(
 
     let start_timeout = Duration::from_secs(args.start_timeout_secs);
     let started_at = tokio::time::Instant::now();
-    let mut gh_login = if provider.id() == "gh" && args.account.is_some() {
-        // Coordinate with dashboard lease checks before native login can change the active user.
+    let mut gh_login = if provider.id() == "gh" {
+        // A login can change the active user before it has finished. A second login must
+        // take its restore point after the first login commits or rolls back.
         let runtime = fs::File::open(&args.runtime_dir)?;
         tokio::time::timeout(start_timeout, async {
             loop {
-                match runtime.try_lock_shared() {
+                match runtime.try_lock() {
                     Ok(()) => return Ok(()),
                     Err(fs::TryLockError::Error(err)) => return Err(err),
                     Err(fs::TryLockError::WouldBlock) => {
@@ -233,7 +234,7 @@ pub async fn run_worker_inner(
             }
         })
         .await
-        .map_err(|_| AuthError::Timeout("waiting for GitHub lease verification".into()))??;
+        .map_err(|_| AuthError::Timeout("waiting for another GitHub operation".into()))??;
         Some(runtime)
     } else {
         None

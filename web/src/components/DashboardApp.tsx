@@ -555,14 +555,8 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     const { machine, providerId } = parseCardKey(key, isHub);
     updateCardUi(key, (prev) => ({ ...prev, busyAction: "switch" }));
     try {
-      const report = await postProviderSwitch(machine, providerId, account, handleUnauthorized);
-      const current = findCard(key);
-      if (current && !isHub) {
-        putMachineCard({
-          ...current,
-          check: { ...current.check, report },
-        });
-      }
+      // The live event carries the full card, including fields outside the switch response.
+      await postProviderSwitch(machine, providerId, account, handleUnauthorized);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Switch failed");
     } finally {

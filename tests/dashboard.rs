@@ -886,11 +886,13 @@ case "$1 $2" in
     active=$(/bin/cat "$HOME/active")
     if [ "$active" = 'new' ]; then
       printf '{"hosts":{"github.com":[{"login":"old","state":"success","active":false},{"login":"new","state":"success","active":true}]}}'
+    elif [ -f "$HOME/expired" ]; then
+      printf '{"hosts":{"github.com":[{"login":"old","state":"error","error":"HTTP 401","active":true},{"login":"new","state":"success","active":false}]}}'
     else
       printf '{"hosts":{"github.com":[{"login":"old","state":"success","active":true},{"login":"new","state":"success","active":false}]}}'
     fi ;;
   'auth switch') printf '%s' "$6" > "$HOME/active" ;;
-  'auth token') printf 'fake-token-%s' "$(/bin/cat "$HOME/active")" ;;
+  'auth token') printf 'fake-token-%s' "$6" ;;
   'auth login')
     until [ -f "$HOME/challenge-ready" ]; do /bin/sleep 0.05; done
     printf '%s\n' '! First copy your one-time code: ABCD-1234' >&2
@@ -959,7 +961,7 @@ esac
     let (started, starting): (Value, _) = tokio::join!(launch, check_startup);
     let id = started["session_id"].as_str().unwrap();
     assert!(starting["session"].is_null(), "{starting}");
-    assert_eq!(starting["fleet_managed"], true);
+    assert_eq!(starting["fleet_managed"], false);
 
     let (status, body) = server.post("/api/providers/gh/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
@@ -968,7 +970,7 @@ esac
             active_login(card, "new") && card["check"]["state"] == "idle"
         })
         .await;
-    assert_eq!(checked["fleet_managed"], true);
+    assert_eq!(checked["fleet_managed"], false);
     assert!(lease.exists());
 
     let (status, cancelled) = server
@@ -982,14 +984,36 @@ esac
     assert_eq!(restored["fleet_managed"], true);
     assert!(lease.exists());
 
-    fs::write(fx.home.join("active"), "new").unwrap();
+    fs::write(fx.home.join("expired"), "").unwrap();
     let (status, body) = server.post("/api/providers/gh/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let rejected = server
+        .wait_card("gh", |card| card["check"]["report"]["status"] == "error")
+        .await;
+    assert_eq!(
+        rejected["check"]["report"]["error"]["reason"],
+        "credentials_rejected"
+    );
+    assert_eq!(rejected["check"]["report"]["accounts"][1]["id"], "new");
+    let (status, switched) = server
+        .post("/api/providers/gh/switch", json!({"account":"new"}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(switched["account"]["login"], "new");
     let switched = server
         .wait_card("gh", |card| active_login(card, "new"))
         .await;
     assert_eq!(switched["fleet_managed"], false);
-    assert!(!lease.exists());
+    assert!(lease.exists());
+    fs::remove_file(fx.home.join("expired")).unwrap();
+    let (status, _) = server
+        .post("/api/providers/gh/switch", json!({"account":"old"}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let restored = server
+        .wait_card("gh", |card| active_login(card, "old"))
+        .await;
+    assert_eq!(restored["fleet_managed"], true);
     fx.reap_sessions().await;
     server.stop().await;
 }

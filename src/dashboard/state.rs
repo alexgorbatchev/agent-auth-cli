@@ -11,7 +11,7 @@ use crate::{
         AuthMethodChoice, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION, SessionSnapshot,
         SessionState, WorkerRequest, WorkerResponse, now_rfc3339,
     },
-    providers::{ProviderAdapter, ProviderContext, ProviderRegistry},
+    providers::{ProviderAdapter, ProviderContext, ProviderRegistry, gh::GhProvider},
     sandbox::Sandbox,
     session::{
         client, store,
@@ -212,7 +212,14 @@ impl Dashboard {
         let sync_mode = super::sync::sync_mode(id);
         let sync_leased = sync_mode == super::sync::SyncMode::Lease
             && descriptor.available
-            && super::sync::is_lease_managed(id, self.settings.provider_home.as_deref());
+            && if id == "gh" {
+                super::sync::is_active_gh_lease(
+                    self.settings.provider_home.as_deref(),
+                    report.as_ref(),
+                )
+            } else {
+                super::sync::is_lease_managed(id, self.settings.provider_home.as_deref())
+            };
         ProviderCard {
             fleet_capable: fleet_home.is_some(),
             fleet_managed: fleet_home
@@ -345,8 +352,7 @@ impl Dashboard {
         self.spawn_job(async move {
             let report = this.run_status(adapter.as_ref()).await;
             let _guard = this.login_locks[adapter.id()].lock().await;
-            // Workers hold a shared lock while a targeted GitHub sign-in can change the
-            // native selection, including before startup is published and during rollback.
+            // A GitHub worker holds the runtime lock through native startup and cleanup.
             if adapter.id() == "gh"
                 && lock(&this.inner).providers[adapter.id()].check_generation == generation
                 && let Ok(runtime) = fs::File::open(&this.settings.runtime_dir)
@@ -381,6 +387,9 @@ impl Dashboard {
 
     async fn run_status(&self, adapter: &dyn ProviderAdapter) -> Option<ProviderStatusReport> {
         let result = match self.context(adapter) {
+            Ok(ctx) if adapter.id() == "gh" => {
+                GhProvider::dashboard_status(&ctx, CHECK_TIMEOUT).await
+            }
             Ok(ctx) => adapter.status(&ctx, CHECK_TIMEOUT).await,
             Err(err) => Err(err),
         };
@@ -522,6 +531,23 @@ impl Dashboard {
                 serde_json::json!({ "error": "provider CLI is not available on target host" }),
             );
         };
+        let _gh_operation = if provider == "gh" {
+            let Ok(runtime) = fs::File::open(&self.settings.runtime_dir) else {
+                return (
+                    422,
+                    serde_json::json!({"error": "cannot open the GitHub operation lock"}),
+                );
+            };
+            if runtime.try_lock().is_err() {
+                return (
+                    423,
+                    serde_json::json!({"error": "GitHub has another operation in progress"}),
+                );
+            }
+            Some(runtime)
+        } else {
+            None
+        };
         match super::sync::import_credential(&bundle, &ctx, group.as_deref(), renew).await {
             Ok(true) => {}
             Ok(false) => {
@@ -533,10 +559,11 @@ impl Dashboard {
             Err(err) => return (422, serde_json::json!({ "error": err.to_string() })),
         }
         let report = self.run_status(adapter.as_ref()).await;
-        self.settle_lease(adapter.as_ref(), report.as_ref()).await;
-        let ok = report
-            .as_ref()
-            .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
+        // GitHub verifies the installed account before restoring the user's selection.
+        let ok = provider == "gh"
+            || report
+                .as_ref()
+                .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
         self.update(&provider, |entry| entry.finish_check(report));
         if ok {
             (200, serde_json::Value::Null)
@@ -575,7 +602,12 @@ impl Dashboard {
                 "Status check failed",
             )
         })?;
-        self.settle_lease(adapter.as_ref(), Some(&report)).await;
+        if id == "gh"
+            && let Ok(runtime) = fs::File::open(&self.settings.runtime_dir)
+            && runtime.try_lock().is_ok()
+        {
+            self.settle_lease(adapter.as_ref(), Some(&report)).await;
+        }
         self.update(&id, |entry| entry.finish_check(Some(report.clone())));
         Ok(report)
     }

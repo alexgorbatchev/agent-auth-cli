@@ -174,7 +174,12 @@ impl Target {
 
     // gh exits successfully even for failed checks in JSON mode. Only return
     // the selected identity and known diagnostics, never raw provider output.
-    async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
+    async fn status(
+        &self,
+        ctx: &ProviderContext,
+        limit: Duration,
+        keep_accounts_on_error: bool,
+    ) -> Result<ProviderStatusReport> {
         let (host, entries) = self.entries(ctx, limit).await?;
         let accounts = self.account_list(&host, &entries);
         let selector = match self {
@@ -193,11 +198,9 @@ impl Target {
             });
         };
         let env = entry.uses_environment_token();
-        match entry.state {
-            AccountState::Success => {}
-            AccountState::Timeout => {
-                return Err(AuthError::Timeout("GitHub did not respond".into()));
-            }
+        let error = match entry.state {
+            AccountState::Success => None,
+            AccountState::Timeout => Some(AuthError::Timeout("GitHub did not respond".into())),
             AccountState::Error | AccountState::RefreshExpired => {
                 let error = entry.error.to_ascii_lowercase();
                 if entry.state == AccountState::RefreshExpired
@@ -211,20 +214,32 @@ impl Target {
                     .iter()
                     .any(|needle| error.contains(needle))
                 {
-                    return Err(self.failed(
+                    Some(self.failed(
                         FailureReason::CredentialsRejected,
                         if env {
                             "GitHub rejected the environment token. Update or unset it."
                         } else {
                             "GitHub rejected the stored credentials. Sign in again."
                         },
-                    ));
+                    ))
+                } else {
+                    Some(self.failed(
+                        FailureReason::VerificationFailed,
+                        "Cannot verify GitHub access. Check connectivity and host configuration.",
+                    ))
                 }
-                return Err(self.failed(
-                    FailureReason::VerificationFailed,
-                    "Cannot verify GitHub access. Check connectivity and host configuration.",
-                ));
             }
+        };
+        if let Some(error) = error {
+            if keep_accounts_on_error {
+                return Ok(ProviderStatusReport {
+                    status: ProviderAuthState::Error,
+                    accounts,
+                    error: Some(error.to_detail(ctx.home.as_deref())),
+                    ..self.signed_out()
+                });
+            }
+            return Err(error);
         }
         if !entry.valid_login() {
             return Err(self.invalid());
@@ -650,6 +665,44 @@ fn valid_host(host: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
 }
 
+impl GhProvider {
+    pub(crate) async fn dashboard_status(
+        ctx: &ProviderContext,
+        limit: Duration,
+    ) -> Result<ProviderStatusReport> {
+        Target::GitHub {
+            host: selected_host(),
+        }
+        .status(ctx, limit, true)
+        .await
+    }
+
+    pub(crate) async fn status_on_host(
+        ctx: &ProviderContext,
+        host: &str,
+        limit: Duration,
+    ) -> Result<ProviderStatusReport> {
+        Target::GitHub {
+            host: Some(host.into()),
+        }
+        .status(ctx, limit, true)
+        .await
+    }
+
+    pub(crate) async fn switch_on_host(
+        ctx: &ProviderContext,
+        host: &str,
+        login: &str,
+        limit: Duration,
+    ) -> Result<()> {
+        Target::GitHub {
+            host: Some(host.into()),
+        }
+        .switch_host(ctx, host, login, limit)
+        .await
+    }
+}
+
 #[async_trait]
 impl ProviderAdapter for GhProvider {
     fn id(&self) -> &'static str {
@@ -674,7 +727,7 @@ impl ProviderAdapter for GhProvider {
         Target::GitHub {
             host: selected_host(),
         }
-        .status(ctx, limit)
+        .status(ctx, limit, false)
         .await
     }
     async fn switch_account(
@@ -762,7 +815,7 @@ impl ActiveLogin for DeviceLogin {
                 let mut verify_ctx = self.ctx.clone();
                 verify_ctx.account = None;
                 self.target
-                    .status(&verify_ctx, Duration::from_secs(15))
+                    .status(&verify_ctx, Duration::from_secs(15), false)
                     .await?
                     .account
                     .filter(|account| {

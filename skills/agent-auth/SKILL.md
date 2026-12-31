@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-last_modified: 2026-12-31 15:04
+last_modified: 2026-12-31 15:22
   status: current
 ---
 
