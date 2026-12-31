@@ -12,8 +12,8 @@ use crate::{
     error::{AuthError, FailureReason, Result},
     process,
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, AuthMethodChoice, ProviderDescriptor,
-        ProviderStatusReport, ProviderUsageReport,
+        AccountInfo, AuthChallenge, AuthMethod, AuthMethodChoice, ProviderAccount,
+        ProviderDescriptor, ProviderStatusReport, ProviderUsageReport,
     },
     sandbox::Sandbox,
 };
@@ -34,6 +34,8 @@ pub struct ProviderContext {
     pub claude_console: bool,
     pub claude_sso: bool,
     pub claude_email: Option<String>,
+    /// Native account selector for providers that store more than one account.
+    pub account: Option<String>,
     pub sandbox: Arc<Sandbox>,
 }
 
@@ -89,6 +91,12 @@ pub trait ProviderAdapter: Send + Sync {
     fn supports_usage(&self) -> bool {
         false
     }
+    fn supports_accounts(&self) -> bool {
+        false
+    }
+    fn supports_account_switch(&self) -> bool {
+        false
+    }
 
     fn descriptor(&self, explicit: Option<&Path>) -> ProviderDescriptor {
         ProviderDescriptor {
@@ -100,6 +108,8 @@ pub trait ProviderAdapter: Send + Sync {
             supported_methods: self.supported_methods().to_vec(),
             supports_logout: self.supports_logout(),
             supports_usage: self.supports_usage(),
+            supports_accounts: self.supports_accounts(),
+            supports_account_switch: self.supports_account_switch(),
         }
     }
 
@@ -147,12 +157,41 @@ pub trait ProviderAdapter: Send + Sync {
         Err(self.unsupported("logout"))
     }
 
+    async fn switch_account(
+        &self,
+        _ctx: &ProviderContext,
+        _account: &str,
+        _timeout: Duration,
+    ) -> Result<()> {
+        Err(self.unsupported("switch"))
+    }
+
     async fn start_session(
         &self,
         method: AuthMethod,
         ctx: &ProviderContext,
         start_timeout: Duration,
     ) -> Result<Box<dyn ActiveLogin>>;
+}
+
+/// Resolve a client-supplied selector against the provider's freshly enumerated accounts.
+pub(crate) fn select_account<'a>(
+    accounts: &'a [ProviderAccount],
+    selector: &str,
+) -> Result<&'a ProviderAccount> {
+    accounts
+        .iter()
+        .find(|a| a.id == selector)
+        .or_else(|| {
+            accounts
+                .iter()
+                .find(|a| a.id.eq_ignore_ascii_case(selector))
+        })
+        .ok_or_else(|| {
+            AuthError::InvalidInput(format!(
+                "Account {selector:?} is not one of the provider's stored accounts."
+            ))
+        })
 }
 
 async fn stop_login(child: &mut tokio::process::Child) {
@@ -290,6 +329,7 @@ impl ProviderRegistry {
             claude_console: false,
             claude_sso: false,
             claude_email: None,
+            account: None,
             sandbox,
         })
     }

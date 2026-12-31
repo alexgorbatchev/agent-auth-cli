@@ -86,6 +86,7 @@ impl ProviderAdapter for RemarkableProvider {
                 ProviderAuthState::Unauthenticated
             },
             account: connected.then(account),
+            accounts: Vec::new(),
             error: None,
         })
     }

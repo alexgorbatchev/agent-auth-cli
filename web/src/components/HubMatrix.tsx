@@ -87,6 +87,7 @@ export interface IHubMatrixProps {
   onRequestLogout: StringCallback;
   onCancelLogout: StringCallback;
   onConfirmLogout: StringCallback;
+  onSwitchAccount: (key: string, account: string) => void;
   onRefreshSsh: VoidCallback;
   onManageSsh: VoidCallback;
   onUnlockSshKey: SshKeyRowActionCallback;
@@ -197,6 +198,7 @@ export function HubMatrix({
   onRequestLogout,
   onCancelLogout,
   onConfirmLogout,
+  onSwitchAccount,
   onRefreshSsh,
   onManageSsh,
   onUnlockSshKey,
@@ -739,6 +741,7 @@ export function HubMatrix({
                     onRequestLogout={onRequestLogout}
                     onCancelLogout={onCancelLogout}
                     onConfirmLogout={onConfirmLogout}
+                    onSwitchAccount={onSwitchAccount}
                   />
                 ) : canShowHostSsh(activeMachine, selectedKey) ? (
                   <SshSummary

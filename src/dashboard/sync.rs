@@ -492,6 +492,38 @@ struct AirliftConfig {
     profiles: std::collections::BTreeMap<String, AirliftProfile>,
 }
 
+/// Profile names in the Airlift configuration and the currently selected one.
+pub(crate) fn airlift_profiles(ctx: &ProviderContext) -> Result<(Vec<String>, String)> {
+    let empty = |default: String| (Vec::new(), default);
+    let Ok(path) = airlift_config_path(ctx) else {
+        return Ok(empty("default".into()));
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return Ok(empty("default".into()));
+    };
+    let cfg: AirliftConfig = toml::from_str(&text).map_err(|_| bad("invalid Airlift config"))?;
+    let selected = ctx
+        .extra_env
+        .get("AIRLIFT_PROFILE")
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            (ctx.home.is_none())
+                .then(|| std::env::var("AIRLIFT_PROFILE").ok())
+                .flatten()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| {
+            if cfg.default_profile.is_empty() {
+                "default".to_owned()
+            } else {
+                cfg.default_profile.clone()
+            }
+        });
+    Ok((cfg.profiles.into_keys().collect(), selected))
+}
+
 #[derive(Clone, Default, Deserialize)]
 struct AirliftProfile {
     #[serde(default)]
@@ -1286,6 +1318,7 @@ mod tests {
             binary: bin.to_path_buf(),
             home: Some(dir.to_path_buf()),
             extra_env: Default::default(),
+            account: None,
             sandbox: Arc::new(Sandbox::new_in(dir, "sync-test").unwrap()),
             claude_console: false,
             claude_email: None,

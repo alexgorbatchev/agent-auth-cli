@@ -186,6 +186,34 @@ fn short_tempdir() -> tempfile::TempDir {
         .unwrap()
 }
 
+fn write_fake_gh_accounts(root: &Path) -> PathBuf {
+    let path = root.join("fake-gh-accounts");
+    let script = r#"#!/bin/sh
+case "$1 $2" in
+  "auth status")
+    /bin/cat "$HOME/gh-accounts" ;;
+  "auth switch")
+    case "$*" in
+      *"--user alt"*) echo '{"hosts":{"github.com":[{"active":false,"state":"success","login":"dana"},{"active":true,"state":"success","login":"alt"}]}}' > "$HOME/gh-accounts" ;;
+      *"--user dana"*) echo '{"hosts":{"github.com":[{"active":true,"state":"success","login":"dana"},{"active":false,"state":"success","login":"alt"}]}}' > "$HOME/gh-accounts" ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+"#;
+    write_exec(&path, script);
+    path
+}
+
+fn write_gh_accounts_state(home: &Path) {
+    fs::create_dir_all(home).unwrap();
+    fs::write(
+        home.join("gh-accounts"),
+        r#"{"hosts":{"github.com":[{"active":true,"state":"success","login":"dana"},{"active":false,"state":"success","login":"alt"}]}}"#,
+    )
+    .unwrap();
+}
+
 fn test_config(tmp: &Path) -> McpConfig {
     McpConfig {
         runtime_dir: tmp.join("rt"),
@@ -259,7 +287,7 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
     assert_eq!(lines[3]["result"], json!({}));
 
     let tools = lines[4]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 32);
+    assert_eq!(tools.len(), 34);
     let unlock_request = tools
         .iter()
         .find(|tool| tool["name"] == "remote_ssh_request")
@@ -270,7 +298,7 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
     assert!(unlock_guidance.contains("verified public pin"));
     assert!(unlock_guidance.contains("trusted terminal"));
     let names: HashSet<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 34);
     for name in &names {
         let entry = format!("`{name}`");
         assert!(
@@ -305,6 +333,8 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
     assert!(names.contains("provider_status"));
     assert!(names.contains("provider_usage"));
     assert!(names.contains("provider_login"));
+    assert!(names.contains("provider_switch"));
+    assert!(names.contains("remote_switch"));
     assert!(names.contains("session_wait"));
     for tool_name in ["provider_login", "remote_login"] {
         let tool = tools.iter().find(|tool| tool["name"] == tool_name).unwrap();
@@ -349,6 +379,9 @@ async fn mcp_local_provider_and_session_lifecycle() {
     let helper = tmp.path().join("fake-gh");
     write_exec(&helper, include_str!("fixtures/issue-tracker-gh"));
     cfg.provider_bins.insert("issue-tracker".into(), helper);
+    write_gh_accounts_state(&tmp.path().join("home"));
+    cfg.provider_bins
+        .insert("gh".into(), write_fake_gh_accounts(tmp.path()));
 
     // 1. provider_list
     let list = call_tool(&cfg, "provider_list", json!({})).await;
@@ -365,6 +398,46 @@ async fn mcp_local_provider_and_session_lifecycle() {
     let status = call_tool(&cfg, "provider_status", json!({"provider": "codex"})).await;
     assert_ne!(status["isError"], json!(true));
     assert_eq!(status["structuredContent"]["status"], "unauthenticated");
+
+    // 2b. provider_switch + account-scoped status on a multi-account provider.
+    let gh_status = call_tool(&cfg, "provider_status", json!({"provider": "gh"})).await;
+    assert_eq!(
+        gh_status["structuredContent"]["accounts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let switched = call_tool(
+        &cfg,
+        "provider_switch",
+        json!({"provider": "gh", "account": "alt"}),
+    )
+    .await;
+    assert_eq!(
+        switched["structuredContent"]["account"]["login"], "alt",
+        "{switched}"
+    );
+    let bad_switch = call_tool(
+        &cfg,
+        "provider_switch",
+        json!({"provider": "gh", "account": "missing"}),
+    )
+    .await;
+    assert_eq!(
+        bad_switch["structuredContent"]["error"]["code"],
+        "invalid_input"
+    );
+    let unsupported_switch = call_tool(
+        &cfg,
+        "provider_switch",
+        json!({"provider": "codex", "account": "x"}),
+    )
+    .await;
+    assert_eq!(
+        unsupported_switch["structuredContent"]["error"]["code"],
+        "unsupported_operation"
+    );
 
     // 3. provider_login (device code) -> session_list -> session_status -> session_wait
     let login = call_tool(&cfg, "provider_login", json!({"provider": "codex"})).await;
@@ -482,7 +555,7 @@ async fn mcp_local_provider_and_session_lifecycle() {
     let reports = all_status["structuredContent"]["providers"]
         .as_array()
         .unwrap();
-    assert_eq!(reports.len(), 3);
+    assert_eq!(reports.len(), 4);
     assert!(reports.contains(&tracker["structuredContent"]));
 
     let all_usage = call_tool(&cfg, "provider_usage", json!({})).await;
@@ -492,7 +565,7 @@ async fn mcp_local_provider_and_session_lifecycle() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
 
     // 9. Error cases: unsupported usage/logout, provider_bin without provider, validation errors
@@ -589,9 +662,11 @@ async fn mcp_tokens_remote_and_fleet_end_to_end() {
             .await;
     });
 
+    write_gh_accounts_state(&machine_home);
     let mut dash_bins = BTreeMap::new();
     dash_bins.insert("codex".into(), codex_bin.clone());
     dash_bins.insert("claude".into(), claude_bin.clone());
+    dash_bins.insert("gh".into(), write_fake_gh_accounts(tmp.path()));
     let bound_dash = BoundDashboard::bind(ServeOptions {
         listen: "127.0.0.1:0".parse().unwrap(),
         public_url: None,
@@ -599,7 +674,7 @@ async fn mcp_tokens_remote_and_fleet_end_to_end() {
         hub: Some(HubLink::new(&connect_url, machine_token).unwrap()),
         settings: DashboardSettings {
             auth: AuthMode::Token,
-            providers: vec!["codex".into(), "claude".into()],
+            providers: vec!["codex".into(), "claude".into(), "gh".into()],
             runtime_dir: machine_rt.clone(),
             worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
             provider_home: Some(machine_home.clone()),
@@ -669,7 +744,7 @@ async fn mcp_tokens_remote_and_fleet_end_to_end() {
         // Checks finish in any order, and the calls below need every one of them.
         if machine["state"] == "online"
             && machine["providers"].as_array().is_some_and(|providers| {
-                providers.len() == 2 && providers.iter().all(|p| p["check"]["report"].is_object())
+                providers.len() == 3 && providers.iter().all(|p| p["check"]["report"].is_object())
             })
         {
             online = true;
@@ -678,6 +753,17 @@ async fn mcp_tokens_remote_and_fleet_end_to_end() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(online, "workstation did not connect to hub in time");
+
+    let remote_switch = call_tool(
+        &cfg,
+        "remote_switch",
+        json!({"machine": "workstation", "provider": "gh", "account": "alt"}),
+    )
+    .await;
+    assert_eq!(
+        remote_switch["structuredContent"]["account"]["login"], "alt",
+        "{remote_switch}"
+    );
 
     // Remote status (machine overview + single provider), login, submit on workstation for claude.
     let m_overview = call_tool(&cfg, "remote_status", json!({"machine": "workstation"})).await;

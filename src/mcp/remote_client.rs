@@ -554,17 +554,34 @@ impl CliTokenClient {
         provider: &str,
         method: &str,
         machine: Option<&str>,
+        account: Option<&str>,
     ) -> Result<SessionSnapshot> {
         store::validate_session_id(provider)?;
         let prefix = machine_prefix(machine)?;
+        let mut body = json!({ "method": method });
+        if let Some(account) = account {
+            body["account"] = json!(account);
+        }
         let mut snap: SessionSnapshot = self
-            .request(
-                &format!("{prefix}/providers/{provider}/login"),
-                Some(json!({ "method": method })),
-            )
+            .request(&format!("{prefix}/providers/{provider}/login"), Some(body))
             .await?;
         rewrite_remote_prompt(&mut snap);
         Ok(snap)
+    }
+
+    pub async fn switch_account(
+        &self,
+        provider: &str,
+        account: &str,
+        machine: Option<&str>,
+    ) -> Result<Value> {
+        store::validate_session_id(provider)?;
+        let prefix = machine_prefix(machine)?;
+        self.request(
+            &format!("{prefix}/providers/{provider}/switch"),
+            Some(json!({ "account": account })),
+        )
+        .await
     }
 
     pub async fn submit(

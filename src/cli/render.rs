@@ -72,14 +72,17 @@ pub fn render_provider_list(
                     p.aliases.join(",")
                 };
                 buf.push_str(&format!(
-                    "provider:{} aliases:{} binary:{} available:{} default_method:{} methods:{} supports_logout:{} supports_usage:{}\n",
+                    "provider:{} aliases:{} binary:{} available:{} default_method:{} methods:{} supports_logout:{} supports_usage:{} supports_accounts:{} supports_account_switch:{}\n",
                     p.id,
                     aliases,
                     p.binary,
                     p.available,
                     p.default_method,
                     methods.join(","),
-                    p.supports_logout, p.supports_usage
+                    p.supports_logout,
+                    p.supports_usage,
+                    p.supports_accounts,
+                    p.supports_account_switch
                 ));
             }
             write_folded(out, &buf, home)
@@ -95,6 +98,7 @@ pub fn render_provider_list(
                 "Methods",
                 "Logout",
                 "Usage",
+                "Accounts",
             ]);
             for p in &report.providers {
                 let methods: Vec<&str> = p.supported_methods.iter().map(|m| m.as_str()).collect();
@@ -112,6 +116,13 @@ pub fn render_provider_list(
                     &methods.join(", "),
                     if p.supports_logout { "yes" } else { "no" },
                     if p.supports_usage { "yes" } else { "no" },
+                    if p.supports_account_switch {
+                        "switch"
+                    } else if p.supports_accounts {
+                        "select"
+                    } else {
+                        "no"
+                    },
                 ]);
             }
             write_folded(out, &format!("{table}\n"), home)
@@ -135,6 +146,12 @@ pub fn render_provider_status(
             if let Some(acct) = &report.account {
                 append_account_kv(&mut buf, acct);
             }
+            for account in &report.accounts {
+                buf.push_str(&format!(
+                    "account:{} active:{}\n",
+                    account.id, account.active
+                ));
+            }
             if let Some(err) = &report.error {
                 buf.push_str(&error_fields(err, "\n"));
                 buf.push('\n');
@@ -151,6 +168,20 @@ pub fn render_provider_status(
             let mut buf = format!("{tag} {}: {}\n", report.provider, report.status);
             if let Some(acct) = &report.account {
                 append_account_human(&mut buf, acct);
+            }
+            if !report.accounts.is_empty() {
+                buf.push_str("  Accounts:\n");
+                for account in &report.accounts {
+                    let marker = if account.active { "*" } else { " " };
+                    let label = account
+                        .account
+                        .identity
+                        .as_ref()
+                        .map(|identity| identity.parts().1)
+                        .or(account.account.profile.as_deref())
+                        .unwrap_or(account.id.as_str());
+                    buf.push_str(&format!("    {marker} {label} ({})\n", account.id));
+                }
             }
             if let Some(err) = &report.error {
                 buf.push_str(&format!("  error: {} ({})\n", err.message, err.code));
@@ -508,6 +539,9 @@ pub fn render_session_snapshot(
             if let Some(code) = &snap.user_code {
                 buf.push_str(&format!("user_code:{code}\n"));
             }
+            if let Some(account) = &snap.target_account {
+                buf.push_str(&format!("target_account:{account}\n"));
+            }
             if let Some(expected) = &snap.expected_input {
                 buf.push_str(&format!(
                     "expected_input:{}\ninput_required:{}\nprompt:{}\n",
@@ -543,6 +577,9 @@ pub fn render_session_snapshot(
             }
             if let Some(code) = &snap.user_code {
                 buf.push_str(&format!("  User Code: {code}\n"));
+            }
+            if let Some(account) = &snap.target_account {
+                buf.push_str(&format!("  Account:   {account}\n"));
             }
             if let Some(expected) = &snap.expected_input
                 && !snap.status.is_terminal()
@@ -993,6 +1030,7 @@ mod tests {
                 ],
                 ..Default::default()
             }),
+            accounts: Vec::new(),
             error: None,
         };
         let mut agent = Vec::new();
@@ -1038,6 +1076,7 @@ mod tests {
                         usage_buckets: Vec::new(),
                         ..AccountInfo::default()
                     }),
+                    accounts: Vec::new(),
                     error: None,
                 },
                 ProviderStatusReport {
@@ -1045,6 +1084,7 @@ mod tests {
                     provider: "claude".into(),
                     status: ProviderAuthState::Error,
                     account: None,
+                    accounts: Vec::new(),
                     error: Some(err_detail.clone()),
                 },
             ],
@@ -1113,6 +1153,7 @@ mod tests {
                             prompt: "Open URL".into(),
                         }),
                         account: list_report.providers[1].account.clone(),
+                        target_account: None,
                         expires_at: "2026-11-28T00:00:00Z".into(),
                         error: (state == SessionState::Failed).then(|| err_detail.clone()),
                     },

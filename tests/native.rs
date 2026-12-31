@@ -241,9 +241,13 @@ const GH: &str = r#"#!/bin/sh
 [ "$GH_BROWSER" = "$BROWSER" ] && [ "$NO_BROWSER" = 1 ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 3
 echo SECRET >&2
 case "$*" in
-  "auth status --active --json hosts --no-refresh"|"auth status --active --json hosts --no-refresh --hostname git.example.com")
+  "auth status --json hosts --no-refresh"|"auth status --json hosts --no-refresh --hostname git.example.com")
     if [ -f "$HOME/status" ]; then /bin/cat "$HOME/status"; else echo '{"hosts":{}}'; fi ;;
-  "auth login --web --skip-ssh-key")
+  "auth switch --hostname git.example.com --user octo")
+    echo '{"hosts":{"git.example.com":[{"active":true,"state":"success","login":"octo"},{"active":false,"state":"success","login":"other"}]}}' > "$HOME/status" ;;
+  "auth switch --hostname git.example.com --user other")
+    echo '{"hosts":{"git.example.com":[{"active":false,"state":"success","login":"octo"},{"active":true,"state":"success","login":"other"}]}}' > "$HOME/status" ;;
+  "auth login --web --skip-ssh-key"|"auth login --web --skip-ssh-key --hostname git.example.com")
     if [ -f "$HOME/env" ]; then echo "The value of the GH_TOKEN environment variable is being used for authentication." >&2; exit 1; fi
     echo '! First copy your one-time code: ABCD-1234' >&2
     echo 'Open this URL to continue in your web browser: https://git.example.com/login/device' >&2
@@ -253,7 +257,7 @@ case "$*" in
 esac
 "#;
 const ACCOUNTS: &str = r#"{"hosts":{"git.example.com":[
-    {"active":false,"state":"success","login":"SECRET"},
+    {"active":false,"state":"success","login":"other"},
     {"active":true,"state":"success","login":"octo","token":"SECRET","tokenSource":"GH_ENTERPRISE_TOKEN"}
 ]}}"#;
 
@@ -358,7 +362,7 @@ fn github_respects_explicit_host_and_config_and_rejects_unexpected_links() {
         r#"#!/bin/sh
 [ "$GH_CONFIG_DIR" = "$HOME/custom" ] || exit 1
 case "$*" in
-  "auth status --active --json hosts --no-refresh --hostname git.example.com")
+  "auth status --json hosts --no-refresh --hostname git.example.com")
     echo '{"hosts":{"github.com":[{"active":true,"state":"success","login":"other"}],"git.example.com":[{"active":true,"state":"success","login":"selected"}]}}' ;;
   "auth login --web --skip-ssh-key")
     echo '! First copy your one-time code: ABCD-1234' >&2
@@ -1253,4 +1257,204 @@ fn airlift_status_logout_and_challenge_validation_work() {
     let after = fx.run(&["provider", "status", "airlift"], None);
     assert_eq!(after["status"], "unauthenticated", "{after}");
     fx.cleanup();
+}
+
+#[test]
+fn multi_account_providers_list_target_and_switch_native_accounts() {
+    // GitHub CLI: one host, several stored logins, native switch and account-scoped login.
+    let gh = Fixture::new("gh", GH);
+    fs::write(gh.0.path().join("status"), ACCOUNTS).unwrap();
+    let report = gh.run(&["provider", "status", "gh"], None);
+    assert_eq!(report["accounts"].as_array().unwrap().len(), 2, "{report}");
+    assert_eq!(report["accounts"][0]["id"], "other");
+    assert_eq!(report["accounts"][0]["active"], false);
+    assert_eq!(report["accounts"][1]["id"], "octo");
+    assert_eq!(report["accounts"][1]["active"], true);
+    let switched = gh.run(&["provider", "switch", "gh", "other"], None);
+    assert_eq!(switched["account"]["login"], "other", "{switched}");
+    assert_eq!(
+        gh.run(&["provider", "status", "gh", "--account", "octo"], None)["account"]["login"],
+        "octo"
+    );
+    assert_eq!(
+        gh.run(&["provider", "switch", "gh", "missing"], None)["error"]["code"],
+        "invalid_input"
+    );
+    let snap = gh.run(
+        &[
+            "provider",
+            "login",
+            "gh",
+            "--account",
+            "octo",
+            "--ttl",
+            "10",
+        ],
+        None,
+    );
+    assert_eq!(snap["status"], "awaiting_input", "{snap}");
+    assert_eq!(snap["target_account"], "octo");
+    gh.run(
+        &["session", "cancel", snap["session_id"].as_str().unwrap()],
+        None,
+    );
+    gh.cleanup();
+
+    // Google Cloud: listing, switching and re-authenticating a named existing account.
+    let cloud = Fixture::new("gcloud", include_str!("fixtures/tools"));
+    fs::write(cloud.0.path().join("approved-gcloud"), "").unwrap();
+    fs::write(cloud.0.path().join("gcloud-other"), "").unwrap();
+    let report = cloud.run(&["provider", "status", "gcloud"], None);
+    assert_eq!(report["accounts"][0]["id"], "dana@example.com", "{report}");
+    assert_eq!(report["accounts"][1]["id"], "sam@example.com");
+    let switched = cloud.run(&["provider", "switch", "gcloud", "sam@example.com"], None);
+    assert_eq!(
+        switched["account"]["email"], "sam@example.com",
+        "{switched}"
+    );
+    let snap = cloud.run(
+        &[
+            "provider",
+            "login",
+            "gcloud",
+            "--account",
+            "dana@example.com",
+            "--ttl",
+            "10",
+        ],
+        None,
+    );
+    assert_eq!(snap["status"], "awaiting_input", "{snap}");
+    assert_eq!(snap["target_account"], "dana@example.com");
+    cloud.run(
+        &["session", "cancel", snap["session_id"].as_str().unwrap()],
+        None,
+    );
+    cloud.cleanup();
+
+    // Amp: saved accounts with native switching; account login is browser-driven.
+    let amp = Fixture::new("amp", include_str!("fixtures/tools"));
+    fs::write(amp.0.path().join("approved-amp"), "").unwrap();
+    let report = amp.run(&["provider", "status", "amp"], None);
+    assert_eq!(report["accounts"].as_array().unwrap().len(), 2, "{report}");
+    assert_eq!(report["accounts"][1]["id"], "dana@example.com");
+    assert!(report["accounts"][1]["active"] == true);
+    amp.run(&["provider", "switch", "amp", "wrong@example.com"], None);
+    assert_eq!(
+        amp.run(&["provider", "switch", "amp", "missing"], None)["error"]["code"],
+        "invalid_input"
+    );
+    assert_eq!(
+        amp.run(
+            &["provider", "login", "amp", "--account", "dana@example.com"],
+            None
+        )["error"]["code"],
+        "invalid_input"
+    );
+    amp.cleanup();
+
+    // TWG: profiles are listed and targeted; new profile names create native profiles.
+    let twg = Fixture::new("twg", TWG);
+    fs::write(
+        twg.0.path().join("identity"),
+        r#"{"command":"user.get","data":{"email":"dana@example.com","accountId":"test:1"}}"#,
+    )
+    .unwrap();
+    let report = twg.run(&["provider", "status", "twg"], None);
+    let ids: Vec<&str> = report["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["work", "personal"], "{report}");
+    assert!(report["accounts"][0]["active"] == true);
+    let selected = twg.run(
+        &["provider", "status", "twg", "--account", "personal"],
+        None,
+    );
+    assert_eq!(selected["account"]["profile"], "personal", "{selected}");
+    assert_eq!(
+        twg.run(
+            &["provider", "logout", "twg", "--account", "personal"],
+            None
+        )["status"],
+        "logged_out"
+    );
+    let snap = twg.run(
+        &[
+            "provider",
+            "login",
+            "twg",
+            "--account",
+            "newprof",
+            "--ttl",
+            "10",
+        ],
+        None,
+    );
+    assert_eq!(snap["status"], "awaiting_input", "{snap}");
+    assert_eq!(snap["target_account"], "newprof");
+    twg.run(
+        &["session", "cancel", snap["session_id"].as_str().unwrap()],
+        None,
+    );
+    twg.cleanup();
+
+    // AWS: profiles in the native config are selectable for one operation.
+    let aws = Fixture::new("aws", include_str!("fixtures/tools"));
+    fs::write(aws.0.path().join("approved-aws"), "").unwrap();
+    fs::create_dir_all(aws.0.path().join(".aws")).unwrap();
+    fs::write(
+        aws.0.path().join(".aws/config"),
+        "[default]\nregion = us-east-1\n[profile work]\nregion = us-east-1\n[profile staging]\nregion = eu-west-1\n",
+    )
+    .unwrap();
+    let report = aws.run(&["provider", "status", "aws"], None);
+    let ids: Vec<&str> = report["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["default", "staging", "work"], "{report}");
+    assert!(report["accounts"][0]["active"] == true);
+    let work = aws.run(&["provider", "status", "aws", "--account", "work"], None);
+    assert_eq!(work["account"]["profile"], "work", "{work}");
+    assert_eq!(
+        aws.run(&["provider", "status", "aws", "--account", "missing"], None)["error"]["code"],
+        "invalid_input"
+    );
+    aws.cleanup();
+
+    // Airlift: TOML profiles are listed and selected through the native profile variable.
+    let airlift = Fixture::new("airlift", include_str!("fixtures/tools"));
+    fs::write(airlift.0.path().join("approved-airlift"), "").unwrap();
+    let config_dir = airlift.0.path().join("Library/Application Support/airlift");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::write(
+        config_dir.join("config.toml"),
+        "default_profile = \"work\"\n[profiles.work]\napi_url = \"https://airlift.example.com\"\ntoken = \"tok\"\n[profiles.personal]\napi_url = \"https://personal.example.com\"\n",
+    )
+    .unwrap();
+    let report = airlift.run(&["provider", "status", "airlift"], None);
+    let ids: Vec<&str> = report["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["personal", "work"], "{report}");
+    assert!(report["accounts"][1]["active"] == true);
+    let personal = airlift.run(
+        &["provider", "status", "airlift", "--account", "personal"],
+        None,
+    );
+    assert_eq!(personal["account"]["profile"], "personal", "{personal}");
+    let logged_out = airlift.run(
+        &["provider", "logout", "airlift", "--account", "personal"],
+        None,
+    );
+    assert_eq!(logged_out["status"], "logged_out", "{logged_out}");
+    airlift.cleanup();
 }

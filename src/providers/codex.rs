@@ -371,6 +371,7 @@ impl ProviderAdapter for CodexProvider {
             provider: self.id().to_owned(),
             status,
             account,
+            accounts: Vec::new(),
             error: None,
         })
     }

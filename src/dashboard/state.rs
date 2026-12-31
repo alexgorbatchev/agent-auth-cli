@@ -18,6 +18,7 @@ use crate::{
         worker::{self, StartSessionOptions},
     },
 };
+use axum::http::StatusCode;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -377,6 +378,7 @@ impl Dashboard {
                 provider: adapter.id().to_owned(),
                 status: ProviderAuthState::Error,
                 account: None,
+                accounts: Vec::new(),
                 error: Some(err.to_detail(self.home())),
             }),
         }
@@ -447,6 +449,19 @@ impl Dashboard {
                 serde_json::json!({ "error": "provider CLI is not available on source host" }),
             );
         };
+        if adapter.supports_accounts()
+            && adapter
+                .status(&ctx, CHECK_TIMEOUT)
+                .await
+                .is_ok_and(|report| report.accounts.len() > 1)
+        {
+            return (
+                422,
+                serde_json::json!({
+                    "error": "source has multiple accounts; select one before syncing"
+                }),
+            );
+        }
         match super::sync::export_credential(provider, &ctx).await {
             Ok(bundle) => (
                 200,
@@ -509,8 +524,43 @@ impl Dashboard {
         }
     }
 
+    /// Switch the provider's active native account and return a fresh status report.
+    pub async fn switch_account(
+        self: &Arc<Self>,
+        id: &str,
+        account: &str,
+    ) -> std::result::Result<ProviderStatusReport, ApiError> {
+        let adapter = self.adapter(id)?;
+        if !adapter.supports_account_switch() {
+            let err = adapter.unsupported("switch");
+            return Err(ApiError::from_auth(&err, self.home()));
+        }
+        let id = adapter.id().to_owned();
+        let _guard = self.login_locks[&id].lock().await;
+        let ctx = self
+            .context(adapter.as_ref())
+            .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        adapter
+            .switch_account(&ctx, account, LOGOUT_TIMEOUT)
+            .await
+            .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        let report = self.run_status(adapter.as_ref()).await.ok_or_else(|| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "provider_error",
+                "Status check failed",
+            )
+        })?;
+        self.update(&id, |entry| entry.finish_check(Some(report.clone())));
+        Ok(report)
+    }
+
     /// Start a provider logout; 409 `unsupported_operation` when the provider has none.
-    pub async fn logout(self: &Arc<Self>, id: &str) -> std::result::Result<ProviderCard, ApiError> {
+    pub async fn logout(
+        self: &Arc<Self>,
+        id: &str,
+        account: Option<&str>,
+    ) -> std::result::Result<ProviderCard, ApiError> {
         let adapter = self.adapter(id)?;
         if !adapter.supports_logout() {
             let err = adapter.unsupported("logout");
@@ -528,9 +578,13 @@ impl Dashboard {
         });
         if started {
             let this = Arc::clone(self);
+            let account = account.map(str::to_owned);
             self.spawn_job(async move {
                 let result = match this.context(adapter.as_ref()) {
-                    Ok(ctx) => adapter.logout(&ctx, LOGOUT_TIMEOUT).await,
+                    Ok(mut ctx) => {
+                        ctx.account = account;
+                        adapter.logout(&ctx, LOGOUT_TIMEOUT).await
+                    }
                     Err(err) => Err(err),
                 };
                 let error = result.err().map(|err| err.to_detail(this.home()));
@@ -549,6 +603,7 @@ impl Dashboard {
         self: &Arc<Self>,
         id: &str,
         method: &str,
+        account: Option<&str>,
     ) -> std::result::Result<SessionSnapshot, ApiError> {
         let adapter = self.adapter(id)?;
         let choice = AuthMethodChoice::from_str(method)
@@ -580,6 +635,7 @@ impl Dashboard {
             claude_console: false,
             claude_sso: false,
             claude_email: None,
+            account: account.map(str::to_owned),
         };
         let snapshot = worker::start_detached_session(&opts)
             .await
@@ -852,6 +908,49 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn switch_account_updates_the_active_native_account() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::Builder::new()
+            .prefix("aas-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let status = |active: &str| {
+            serde_json::json!({"hosts":{"github.com":[
+                {"active": active == "dana", "state":"success","login":"dana"},
+                {"active": active == "dana-ops", "state":"success","login":"dana-ops"}
+            ]}})
+            .to_string()
+        };
+        fs::write(home.join("status"), status("dana")).unwrap();
+        let gh = tmp.path().join("gh");
+        fs::write(
+            &gh,
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'auth status') cat \"$HOME/status\" ;;\n  'auth switch') case \"$*\" in *'--user dana-ops'*) echo '{\"hosts\":{\"github.com\":[{\"active\":false,\"state\":\"success\",\"login\":\"dana\"},{\"active\":true,\"state\":\"success\",\"login\":\"dana-ops\"}]}}' > \"$HOME/status\" ;; *) exit 1 ;; esac ;;\n  *) exit 1 ;;\nesac\n",
+        )
+        .unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let dashboard = Dashboard::new(DashboardSettings {
+            auth: AuthMode::None,
+            providers: vec!["gh".into()],
+            runtime_dir: tmp.path().join("rt"),
+            worker_exe: PathBuf::from("/bin/true"),
+            provider_home: Some(home),
+            provider_bins: BTreeMap::from([("gh".into(), gh)]),
+            fold_home: None,
+        })
+        .unwrap();
+        let report = dashboard.switch_account("gh", "dana-ops").await.unwrap();
+        assert_eq!(report.account.unwrap().login.as_deref(), Some("dana-ops"));
+        assert_eq!(report.accounts.len(), 2);
+        assert!(report.accounts[1].active);
+        let error = dashboard.switch_account("gh", "missing").await.unwrap_err();
+        assert_eq!(error.body.error.code, "invalid_input");
+        dashboard.stop().await;
+    }
+
+    #[tokio::test]
     async fn run_status_returns_none_when_binary_is_missing_and_clears_entry() {
         let tmp = tempfile::Builder::new()
             .prefix("aas-")
@@ -879,6 +978,7 @@ mod tests {
                 provider: "codex".into(),
                 status: ProviderAuthState::Unauthenticated,
                 account: None,
+                accounts: Vec::new(),
                 error: None,
             }),
             ..ProviderEntry::default()

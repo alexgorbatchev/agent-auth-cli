@@ -4,7 +4,8 @@ use crate::{
     error::{AuthError, FailureReason, Result},
     protocol::{
         AccountIdentity, AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInput,
-        ExpectedInputKind, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
+        ExpectedInputKind, ProviderAccount, ProviderAuthState, ProviderStatusReport,
+        SCHEMA_VERSION,
     },
 };
 use async_trait::async_trait;
@@ -36,9 +37,28 @@ fn environment_token() -> bool {
         .any(|k| setting(k).is_some())
 }
 
+fn selected_profile(ctx: &ProviderContext) -> Option<String> {
+    if let Some(account) = &ctx.account {
+        return Some(account.clone());
+    }
+    if let Some(profile) = ctx.extra_env.get("TWG_PROFILE") {
+        return (!profile.trim().is_empty()).then(|| profile.clone());
+    }
+    setting("TWG_PROFILE")
+}
+
+fn valid_new_profile(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.eq_ignore_ascii_case("default")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 fn command(ctx: &ProviderContext, verb: &str) -> Result<Command> {
     // TWG 1.6 routes whoami by site but logout only by profile or default.
-    if verb == "logout" && setting("TWG_SITE").is_some() && setting("TWG_PROFILE").is_none() {
+    if verb == "logout" && setting("TWG_SITE").is_some() && selected_profile(ctx).is_none() {
         return Err(failed(
             FailureReason::Configuration,
             "Set TWG_PROFILE before signing out. A site alone cannot select the profile to remove.",
@@ -51,6 +71,16 @@ fn command(ctx: &ProviderContext, verb: &str) -> Result<Command> {
             "Unset the Atlassian environment token before changing saved credentials.",
         ));
     }
+    let mut selected;
+    let ctx = if let Some(account) = &ctx.account {
+        selected = ctx.clone();
+        selected
+            .extra_env
+            .insert("TWG_PROFILE".into(), account.clone());
+        &selected
+    } else {
+        ctx
+    };
     let mut cmd = Command::new(&ctx.binary);
     ctx.apply_env(&mut cmd);
     cmd.arg(verb)
@@ -59,8 +89,9 @@ fn command(ctx: &ProviderContext, verb: &str) -> Result<Command> {
         .env_remove("AGENT_AUTH_NOOP_OPENER_LOG")
         .env("NO_COLOR", "1");
     // Login distinguishes explicit site selection from a default in the environment.
-    for (key, flag) in [("TWG_SITE", "--site"), ("TWG_PROFILE", "--profile")] {
-        if let Some(value) = setting(key) {
+    let profile = selected_profile(ctx);
+    for (value, flag) in [(setting("TWG_SITE"), "--site"), (profile, "--profile")] {
+        if let Some(value) = value {
             if value.starts_with('-')
                 || value.len() > 255
                 || value
@@ -76,6 +107,105 @@ fn command(ctx: &ProviderContext, verb: &str) -> Result<Command> {
         }
     }
     Ok(cmd)
+}
+
+fn profile_rows(value: &Value) -> Option<&Vec<Value>> {
+    let candidates = [
+        &value["profiles"],
+        &value["data"]["profiles"],
+        &value["items"],
+        &value["data"]["items"],
+    ];
+    candidates
+        .into_iter()
+        .find_map(Value::as_array)
+        .or_else(|| value.as_array())
+}
+
+async fn account_list(ctx: &ProviderContext, limit: Duration) -> Result<Vec<ProviderAccount>> {
+    let mut cmd = Command::new(&ctx.binary);
+    ctx.apply_env(&mut cmd);
+    cmd.args([
+        "auth",
+        "profile",
+        "list",
+        "--output",
+        "json",
+        "--output-summary",
+        "none",
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .kill_on_drop(true)
+    .env_remove("TWG_AGENT_DEFAULTS")
+    .env_remove("TWG_PROFILE")
+    .env_remove("TWG_SITE");
+    let child = cmd
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| super::launch_failed("twg", e))?;
+    let out = timeout(limit, child.wait_with_output())
+        .await
+        .map_err(|_| AuthError::Timeout("Atlassian profile list".into()))??;
+    let invalid = || {
+        failed(
+            FailureReason::InvalidResponse,
+            "Cannot verify Atlassian profiles. Check TWG CLI, connectivity and site.",
+        )
+    };
+    let value: Value = serde_json::from_slice(&out.stdout).map_err(|_| invalid())?;
+    if !out.status.success() || value["ok"] == false {
+        return Err(invalid());
+    }
+    let rows = profile_rows(&value).ok_or_else(invalid)?;
+    let mut accounts = Vec::new();
+    for row in rows {
+        let Some(name) = ["name", "profile", "id"]
+            .iter()
+            .find_map(|key| row[*key].as_str())
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let mut account = AccountInfo {
+            profile: Some(name.to_owned()),
+            host: ["site", "host", "hostname"]
+                .iter()
+                .find_map(|key| row[*key].as_str())
+                .map(str::to_owned),
+            credential_type: CredentialType::StoredToken,
+            auth_method: Some("Atlassian TWG".into()),
+            ..Default::default()
+        };
+        if let Some(identity) = ["email", "account", "user"]
+            .iter()
+            .find_map(|key| row[*key].as_str())
+            .and_then(|value| {
+                if value.contains('@') && !value.chars().any(char::is_whitespace) {
+                    Some(AccountIdentity::Email(value.into()))
+                } else if !value.is_empty()
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b":-_".contains(&b))
+                {
+                    Some(AccountIdentity::AccountId(value.into()))
+                } else {
+                    None
+                }
+            })
+        {
+            account = account.with_identity(identity);
+        }
+        let active = ["default", "isDefault", "is_default", "active"]
+            .iter()
+            .any(|key| row[*key] == true);
+        accounts.push(ProviderAccount {
+            id: name.to_owned(),
+            account,
+            active,
+        });
+    }
+    Ok(accounts)
 }
 
 async fn report(ctx: &ProviderContext, verb: &str, limit: Duration) -> Result<Value> {
@@ -185,14 +315,22 @@ impl ProviderAdapter for TwgProvider {
     fn supports_logout(&self) -> bool {
         true
     }
+    fn supports_accounts(&self) -> bool {
+        true
+    }
 
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
+        let accounts = account_list(ctx, limit).await.unwrap_or_default();
+        if let Some(selector) = ctx.account.as_deref() {
+            super::select_account(&accounts, selector)?;
+        }
         let result = report(ctx, "whoami", limit).await?;
         let mut status = ProviderStatusReport {
             schema_version: SCHEMA_VERSION,
             provider: self.id().into(),
             status: ProviderAuthState::Unauthenticated,
             account: None,
+            accounts,
             error: None,
         };
         if !result.is_null() {
@@ -222,7 +360,7 @@ impl ProviderAdapter for TwgProvider {
             status.account = Some(
                 AccountInfo {
                     host: setting("TWG_SITE"),
-                    profile: setting("TWG_PROFILE"),
+                    profile: selected_profile(ctx),
                     credential_type: if environment_token() {
                         CredentialType::EnvironmentToken
                     } else {
@@ -238,6 +376,10 @@ impl ProviderAdapter for TwgProvider {
     }
 
     async fn logout(&self, ctx: &ProviderContext, limit: Duration) -> Result<()> {
+        if let Some(selector) = ctx.account.as_deref() {
+            let accounts = account_list(ctx, limit).await?;
+            super::select_account(&accounts, selector)?;
+        }
         let result = report(ctx, "logout", limit).await?;
         if result["success"] != true
             || result["delegated"] == true
@@ -257,9 +399,36 @@ impl ProviderAdapter for TwgProvider {
         ctx: &ProviderContext,
         limit: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
-        let mut cmd = command(ctx, "login")?;
+        let mut selected = ctx.clone();
+        let mut new_profile = None;
+        if let Some(name) = ctx.account.as_deref() {
+            let accounts = account_list(ctx, limit).await?;
+            if let Ok(existing) = super::select_account(&accounts, name) {
+                selected.account = Some(existing.id.clone());
+            } else if valid_new_profile(name) {
+                // A new name creates another native TWG login profile.
+                selected.account = None;
+                selected
+                    .extra_env
+                    .insert("TWG_PROFILE".into(), String::new());
+                new_profile = Some(name.to_owned());
+            } else {
+                return Err(AuthError::InvalidInput(format!(
+                    "Profile {name:?} is not stored and is not a valid new profile name."
+                )));
+            }
+        }
+        let mut cmd = command(&selected, "login")?;
+        if let Some(name) = &new_profile {
+            cmd.arg("--new-profile").arg(name);
+        } else if selected.account.is_some() {
+            cmd.arg("--force");
+        }
         cmd.args(["--oauth", "--output", "text"])
             .env("TWG_PLAIN_TUI", "1");
+        if let Some(name) = new_profile {
+            selected.account = Some(name);
+        }
         let (term, mut child) = Terminal::spawn(cmd, "twg", super::terminal::StdinMode::Pty)
             .map_err(|e| super::launch_failed("twg", e))?;
         match timeout(limit, term.challenge()).await.unwrap_or_else(|_| {
@@ -268,7 +437,7 @@ impl ProviderAdapter for TwgProvider {
             ))
         }) {
             Ok(challenge) => Ok(Box::new(Login {
-                ctx: ctx.clone(),
+                ctx: selected,
                 term,
                 child,
                 challenge,

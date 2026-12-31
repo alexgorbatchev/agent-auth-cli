@@ -88,6 +88,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
                 json!({
                     "provider": { "type": "string", "description": "Optional provider ID or alias (omit to check all installed providers)" },
                     "timeout_secs": { "type": "integer", "minimum": 1, "default": 15, "description": "Status check timeout in seconds" },
+                    "account": { "type": "string", "description": "Optional account selector for providers that support accounts" },
                     "home": { "type": "string", "description": "Optional provider home directory override" },
                     "provider_bin": { "type": "string", "description": "Optional provider CLI executable path (requires naming provider)" }
                 }),
@@ -102,6 +103,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
                 json!({
                     "provider": { "type": "string", "description": "Optional provider ID or alias (omit to check all installed providers)" },
                     "timeout_secs": { "type": "integer", "minimum": 1, "default": 15, "description": "Usage fetch timeout in seconds" },
+                    "account": { "type": "string", "description": "Optional account selector for providers that support accounts" },
                     "home": { "type": "string", "description": "Optional provider home directory override" },
                     "provider_bin": { "type": "string", "description": "Optional provider CLI executable path (requires naming provider)" }
                 }),
@@ -120,6 +122,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
                     "start_timeout_secs": { "type": "integer", "minimum": 1, "default": 20, "description": "Startup timeout while waiting for auth URL" },
                     "home": { "type": "string", "description": "Optional provider home directory override" },
                     "provider_bin": { "type": "string", "description": "Optional provider CLI executable path" },
+                    "account": { "type": "string", "description": "Optional native account or profile selector; omit to add a new account where the CLI supports it" },
                     "console": { "type": "boolean", "default": false, "description": "Use Anthropic Console API billing (claude only)" },
                     "sso": { "type": "boolean", "default": false, "description": "Use SSO sign-in (claude only)" },
                     "email": { "type": "string", "description": "Prefill email address on login page (claude only)" }
@@ -135,12 +138,28 @@ pub fn definitions() -> Vec<ToolDefinition> {
                 json!({
                     "provider": { "type": "string", "description": "Provider ID or alias to sign out" },
                     "timeout_secs": { "type": "integer", "minimum": 1, "default": 15, "description": "Logout timeout in seconds" },
+                    "account": { "type": "string", "description": "Optional native account or profile selector" },
                     "home": { "type": "string", "description": "Optional provider home directory override" },
                     "provider_bin": { "type": "string", "description": "Optional provider CLI executable path" }
                 }),
                 &["provider"],
             ),
             annotations: dest.clone(),
+        },
+        ToolDefinition {
+            name: "provider_switch",
+            description: "Select the active native account for a provider whose CLI stores an active account selection.",
+            input_schema: schema(
+                json!({
+                    "provider": { "type": "string", "description": "Provider ID or alias" },
+                    "account": { "type": "string", "description": "Account selector from provider_status" },
+                    "timeout_secs": { "type": "integer", "minimum": 1, "default": 15, "description": "Switch timeout in seconds" },
+                    "home": { "type": "string", "description": "Optional provider home directory override" },
+                    "provider_bin": { "type": "string", "description": "Optional provider CLI executable path" }
+                }),
+                &["provider", "account"],
+            ),
+            annotations: act_idem.clone(),
         },
         ToolDefinition {
             name: "session_list",
@@ -264,6 +283,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
                 json!({
                     "provider": { "type": "string", "description": "Provider ID on the target machine" },
                     "method": { "type": "string", "enum": ["auto", "device", "oauth", "pairing", "api_key"], "default": "auto", "description": "Auth method on the target machine" },
+                    "account": { "type": "string", "description": "Optional native account or profile selector" },
                     "machine": { "type": "string", "description": "Enrolled machine name for hub actions" },
                     "url": { "type": "string", "description": "Dashboard or hub base URL" },
                     "token_file": { "type": "string", "description": "Path to scoped CLI token file" }
@@ -271,6 +291,21 @@ pub fn definitions() -> Vec<ToolDefinition> {
                 &["provider"],
             ),
             annotations: act.clone(),
+        },
+        ToolDefinition {
+            name: "remote_switch",
+            description: "Switch the active native account on a remote dashboard or enrolled hub machine.",
+            input_schema: schema(
+                json!({
+                    "provider": { "type": "string", "description": "Provider ID on the target machine" },
+                    "account": { "type": "string", "description": "Account selector from remote status" },
+                    "machine": { "type": "string", "description": "Enrolled machine name for hub actions" },
+                    "url": { "type": "string", "description": "Dashboard or hub base URL" },
+                    "token_file": { "type": "string", "description": "Path to scoped CLI token file" }
+                }),
+                &["provider", "account"],
+            ),
+            annotations: act_idem.clone(),
         },
         ToolDefinition {
             name: "remote_submit",
@@ -448,6 +483,7 @@ pub async fn dispatch(config: &McpConfig, name: &str, args: Map<String, Value>) 
         "provider_usage" => handle_provider_usage(config, &args).await,
         "provider_login" => handle_provider_login(config, &args).await,
         "provider_logout" => handle_provider_logout(config, &args).await,
+        "provider_switch" => handle_provider_switch(config, &args).await,
         "session_list" => handle_session_list(config).await,
         "session_status" => handle_session_status(config, &args).await,
         "session_wait" => handle_session_wait(config, &args).await,
@@ -459,6 +495,7 @@ pub async fn dispatch(config: &McpConfig, name: &str, args: Map<String, Value>) 
         "token_revoke" => handle_token_revoke(config, &args).await,
         "remote_status" => handle_remote_status(config, &args).await,
         "remote_login" => handle_remote_login(config, &args).await,
+        "remote_switch" => handle_remote_switch(config, &args).await,
         "remote_submit" => handle_remote_submit(config, &args).await,
         "remote_cancel" => handle_remote_cancel(config, &args).await,
         "remote_receive" => handle_remote_receive(config, &args).await,
@@ -653,8 +690,9 @@ async fn handle_provider_status(config: &McpConfig, args: &Map<String, Value>) -
     if let Some(provider_id) = opt_str(args, "provider")? {
         let adapter = registry.get(provider_id)?;
         let bin = explicit_bin_arg.or_else(|| config.provider_bins.get(adapter.id()).cloned());
-        let ctx =
+        let mut ctx =
             registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
+        ctx.account = opt_str(args, "account")?.map(ToOwned::to_owned);
         let report = adapter.status(&ctx, timeout).await?;
         Ok(serde_json::to_value(report)?)
     } else {
@@ -680,6 +718,7 @@ async fn handle_provider_status(config: &McpConfig, args: &Map<String, Value>) -
                         provider: adapter.id().to_owned(),
                         status: ProviderAuthState::Error,
                         account: None,
+                        accounts: Vec::new(),
                         error: Some(err.to_detail(fold_home)),
                     },
                 },
@@ -689,6 +728,7 @@ async fn handle_provider_status(config: &McpConfig, args: &Map<String, Value>) -
                     provider: adapter.id().to_owned(),
                     status: ProviderAuthState::Error,
                     account: None,
+                    accounts: Vec::new(),
                     error: Some(err.to_detail(fold_home)),
                 },
             };
@@ -720,8 +760,9 @@ async fn handle_provider_usage(config: &McpConfig, args: &Map<String, Value>) ->
             return Err(adapter.unsupported("usage"));
         }
         let bin = explicit_bin_arg.or_else(|| config.provider_bins.get(adapter.id()).cloned());
-        let ctx =
+        let mut ctx =
             registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
+        ctx.account = opt_str(args, "account")?.map(ToOwned::to_owned);
         let report = adapter.usage(&ctx, timeout).await?;
         Ok(serde_json::to_value(report)?)
     } else {
@@ -799,6 +840,7 @@ async fn handle_provider_login(config: &McpConfig, args: &Map<String, Value>) ->
         claude_console: opt_bool(args, "console", false)?,
         claude_sso: opt_bool(args, "sso", false)?,
         claude_email: opt_str(args, "email")?.map(ToOwned::to_owned),
+        account: opt_str(args, "account")?.map(ToOwned::to_owned),
     };
     let snapshot = worker::start_detached_session(&opts).await?;
     Ok(serde_json::to_value(snapshot)?)
@@ -820,13 +862,38 @@ async fn handle_provider_logout(config: &McpConfig, args: &Map<String, Value>) -
         "mcp-logout",
         &config.worker_exe,
     )?);
-    let ctx = registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
+    let mut ctx =
+        registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
+    ctx.account = opt_str(args, "account")?.map(ToOwned::to_owned);
     adapter.logout(&ctx, timeout).await?;
     let report = ProviderLogoutReport {
         schema_version: SCHEMA_VERSION,
         provider: adapter.id().to_owned(),
         status: "logged_out".into(),
     };
+    Ok(serde_json::to_value(report)?)
+}
+
+async fn handle_provider_switch(config: &McpConfig, args: &Map<String, Value>) -> Result<Value> {
+    let registry = ProviderRegistry::new();
+    let provider_id = req_str(args, "provider")?;
+    let adapter = registry.get(provider_id)?;
+    if !adapter.supports_account_switch() {
+        return Err(adapter.unsupported("switch"));
+    }
+    let account = req_str(args, "account")?;
+    let timeout = Duration::from_secs(opt_u64(args, "timeout_secs", 15)?);
+    let home_override = resolve_home(config, args)?;
+    let bin = resolve_provider_bin(config, args, adapter.id())?;
+    store::ensure_runtime_dir(&config.runtime_dir)?;
+    let sandbox = Arc::new(Sandbox::new_for_exe(
+        &config.runtime_dir,
+        "mcp-switch",
+        &config.worker_exe,
+    )?);
+    let ctx = registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
+    adapter.switch_account(&ctx, account, timeout).await?;
+    let report = adapter.status(&ctx, timeout).await?;
     Ok(serde_json::to_value(report)?)
 }
 
@@ -911,9 +978,18 @@ async fn handle_remote_login(config: &McpConfig, args: &Map<String, Value>) -> R
     let cli = resolve_cli_client(config, args)?;
     let provider = req_str(args, "provider")?;
     let method = opt_str(args, "method")?.unwrap_or("auto");
+    let account = opt_str(args, "account")?;
     let machine = opt_str(args, "machine")?;
-    let snap = cli.login(provider, method, machine).await?;
+    let snap = cli.login(provider, method, machine, account).await?;
     Ok(serde_json::to_value(snap)?)
+}
+
+async fn handle_remote_switch(config: &McpConfig, args: &Map<String, Value>) -> Result<Value> {
+    let cli = resolve_cli_client(config, args)?;
+    let provider = req_str(args, "provider")?;
+    let account = req_str(args, "account")?;
+    let machine = opt_str(args, "machine")?;
+    cli.switch_account(provider, account, machine).await
 }
 
 async fn handle_remote_submit(config: &McpConfig, args: &Map<String, Value>) -> Result<Value> {

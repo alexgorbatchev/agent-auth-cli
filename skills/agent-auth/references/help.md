@@ -37,6 +37,7 @@ Use `agent-auth help [COMMAND...]` to query any documented command path. The gen
 - `agent-auth help provider login`
 - `agent-auth help provider logout`
 - `agent-auth help provider status`
+- `agent-auth help provider switch`
 - `agent-auth help provider usage`
 - `agent-auth help token`
 - `agent-auth help token list`
@@ -53,6 +54,7 @@ Use `agent-auth help [COMMAND...]` to query any documented command path. The gen
 - `agent-auth help remote receive`
 - `agent-auth help remote status`
 - `agent-auth help remote submit`
+- `agent-auth help remote switch`
 - `agent-auth help session`
 - `agent-auth help session cancel`
 - `agent-auth help session list`

@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-31 09:00
+  last_modified: 2026-12-31 12:00
   status: current
 ---
 
@@ -21,7 +21,13 @@ Check `provider status` for sign-in. A null `account.identity` can still mean au
 on `account.credential_type` and use `auth_method` only for display. The TWG profile is in
 `account.profile`; `workspace` is reserved for an actual workspace. On failure read `error.code`,
 optional `error.reason`, `retryable` and `hint`, and recheck status before retrying a credential
-change. `provider list` shows installation (`available`), `supports_usage` and `supports_logout`.
+change. `provider list` shows installation (`available`), `supports_usage`, `supports_logout`,
+`supports_accounts` and `supports_account_switch`. Providers with accounts return `accounts[]`
+(`id`, `account`, `active`) in status; the top-level `account` is the active or selected account.
+Use a listed `id` with `--account` on status, login, logout or usage. Only providers with
+`supports_account_switch` (`gh`, `gcloud`, `amp`) accept `provider switch <name> <account>`.
+`twg`, `aws` and `airlift` store profiles selected by their own environment variables, so their
+selector applies to one operation and does not change another tool's environment.
 
 ## Non-blocking sign-in
 
@@ -43,10 +49,13 @@ Provider rules:
 - `gcloud`, `fly`, and `aws`: submit the browser code through stdin. Warn the user that Fly.io resets saved WireGuard peers and per-login settings before approval.
 - `docker`, `vercel`, `amp`, `airlift` and `android-fleet`: relay the device link and code, then wait. For `npm`, relay only the web link and wait. Docker Hub and npm use the public registries. Airlift and android-fleet logout clear only the local sign-in without revoking fleet-shared tokens on the server.
 - `twg`: check the target machine's `TWG_SITE` and `TWG_PROFILE`, relay the activation URL and code,
-  then wait. Never request tokens or accept terms for the user. Get explicit approval before sign-out:
-  it removes the profile and all its local tokens.
+  then wait. `--account <existing>` refreshes that profile; a new safe name creates a profile with
+  `--new-profile`. Never request tokens or accept terms for the user. Get explicit approval before
+  sign-out: `provider logout twg --account <profile>` removes that profile and all its local tokens.
 - `gh`: relay the URL and device code, then wait. Respect the machine's GitHub host and token
-  environment. Never request a user token.
+  environment. `provider status gh` lists all stored logins on the host; `provider switch gh <login>`
+  switches the active one, and `provider login gh --account <login>` switches to and re-authenticates
+  it. Never request a user token.
 - `issue-tracker`: check the [selected GitHub account](references/providers.md#issue-tracker) and
   `project` scope separately from `gh`. Relay the device link and code, then wait.
 - `remarkable`: get explicit consent before replacing credentials. Use a fresh code per machine,

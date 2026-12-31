@@ -1,10 +1,17 @@
 use super::*;
-use crate::protocol::{AccountIdentity, CredentialType, ErrorDetail};
+use crate::{
+    protocol::{AccountIdentity, CredentialType, ErrorDetail, ProviderAccount},
+    providers::select_account,
+};
 use serde_json::Value;
 
 pub(super) enum AccountStatus {
     Authenticated(AccountInfo),
     Unauthenticated(Option<ErrorDetail>),
+}
+
+fn identity_value(identity: &AccountIdentity) -> String {
+    identity.parts().1.to_owned()
 }
 
 fn identity(value: &str) -> Option<AccountIdentity> {
@@ -26,6 +33,188 @@ fn identity(value: &str) -> Option<AccountIdentity> {
 }
 
 impl Tool {
+    pub(super) fn is_multi_account(self) -> bool {
+        matches!(self, Self::Gcloud | Self::Amp)
+    }
+
+    fn multi_status_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Gcloud => &["auth", "list", "--format=json"],
+            Self::Amp => &["account", "list", "--json"],
+            _ => unreachable!("single-account tools have no account list command"),
+        }
+    }
+
+    fn accounts_from_json(self, stdout: &str) -> Result<Vec<ProviderAccount>> {
+        let bad = || {
+            self.fail(
+                FailureReason::InvalidResponse,
+                "The CLI did not return a recognizable account list.",
+            )
+        };
+        if self.overrides() {
+            return Err(self.fail(
+                FailureReason::CredentialConflict,
+                "Account listing is overridden by environment credentials.",
+            ));
+        }
+        let value: Value = serde_json::from_str(stdout).map_err(|_| bad())?;
+        let mut accounts = Vec::new();
+        match self {
+            Self::Gcloud => {
+                let rows = value.as_array().ok_or_else(bad)?;
+                for row in rows {
+                    let email = row["account"].as_str().and_then(identity).ok_or_else(bad)?;
+                    let label = identity_value(&email);
+                    accounts.push(ProviderAccount {
+                        id: label.clone(),
+                        account: AccountInfo {
+                            credential_type: CredentialType::Oauth,
+                            ..AccountInfo::default().with_identity(email)
+                        },
+                        active: row["status"] == "ACTIVE",
+                    });
+                }
+            }
+            Self::Amp => {
+                let rows = value["accounts"].as_array().ok_or_else(bad)?;
+                for row in rows {
+                    let Some(identity_kind) = ["email", "username", "name"]
+                        .iter()
+                        .find_map(|key| row[*key].as_str().and_then(identity))
+                    else {
+                        continue;
+                    };
+                    let label = identity_value(&identity_kind);
+                    let active = row["active"] == true
+                        || row["isActive"] == true
+                        || row["current"] == true
+                        || (rows.len() == 1
+                            && row["active"] != false
+                            && row["isActive"] != false
+                            && row["current"] != false);
+                    accounts.push(ProviderAccount {
+                        id: label,
+                        account: AccountInfo {
+                            credential_type: CredentialType::StoredToken,
+                            ..AccountInfo::default().with_identity(identity_kind)
+                        },
+                        active,
+                    });
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(accounts)
+    }
+
+    pub(super) async fn account_list(self, ctx: &ProviderContext) -> Result<Vec<ProviderAccount>> {
+        let mut cmd = self.command(ctx);
+        cmd.args(self.multi_status_args());
+        let out = self.output(cmd).await?;
+        let stdout = strip_ansi(&String::from_utf8_lossy(&out.stdout));
+        if !out.status.success() {
+            return Err(self.fail(
+                FailureReason::CommandFailed,
+                "Account check failed. Check the CLI setup, credential store and connectivity.",
+            ));
+        }
+        self.accounts_from_json(&stdout)
+    }
+
+    /// Status for providers that keep several accounts in native storage.
+    pub(super) async fn multi_status(self, ctx: &ProviderContext) -> Result<ProviderStatusReport> {
+        let accounts = self.account_list(ctx).await?;
+        let selected = match ctx.account.as_deref() {
+            Some(selector) => Some(select_account(&accounts, selector)?.clone()),
+            None => accounts.iter().find(|a| a.active).cloned(),
+        };
+        let (status, account, error) = match selected {
+            Some(account) => (
+                ProviderAuthState::Authenticated,
+                Some(account.account.clone()),
+                None,
+            ),
+            None if accounts.is_empty() => (ProviderAuthState::Unauthenticated, None, None),
+            None => (ProviderAuthState::Unauthenticated, None, None),
+        };
+        Ok(ProviderStatusReport {
+            schema_version: SCHEMA_VERSION,
+            provider: self.id().into(),
+            status,
+            account,
+            accounts,
+            error,
+        })
+    }
+
+    /// Validate a selected profile and point the provider CLI at it for one operation.
+    pub(super) fn profile_context(self, ctx: &ProviderContext) -> Result<ProviderContext> {
+        let key = match self {
+            Self::Aws => "AWS_PROFILE",
+            Self::Airlift => "AIRLIFT_PROFILE",
+            _ => return Ok(ctx.clone()),
+        };
+        let Some(selector) = ctx.account.as_deref() else {
+            return Ok(ctx.clone());
+        };
+        let profiles = self.profile_names(ctx)?;
+        let selected = profiles
+            .iter()
+            .find(|p| *p == selector)
+            .or_else(|| profiles.iter().find(|p| p.eq_ignore_ascii_case(selector)))
+            .ok_or_else(|| {
+                AuthError::InvalidInput(format!(
+                    "Profile {selector:?} is not configured for {}.",
+                    self.id()
+                ))
+            })?;
+        let mut selected_ctx = ctx.clone();
+        selected_ctx.extra_env.insert(key.into(), selected.clone());
+        Ok(selected_ctx)
+    }
+
+    pub(super) fn profile_names(self, ctx: &ProviderContext) -> Result<Vec<String>> {
+        match self {
+            Self::Aws => {
+                let Some(path) = aws::config_path(ctx) else {
+                    return Ok(Vec::new());
+                };
+                let Ok(text) = std::fs::read_to_string(path) else {
+                    return Ok(Vec::new());
+                };
+                Ok(aws::profile_names(&text))
+            }
+            Self::Airlift => {
+                let (names, _) = crate::dashboard::sync::airlift_profiles(ctx)?;
+                Ok(names)
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    pub(super) fn profile_accounts(self, ctx: &ProviderContext) -> Result<Vec<ProviderAccount>> {
+        let active = match self {
+            Self::Aws => aws::active_profile(ctx).unwrap_or_else(|| "default".into()),
+            Self::Airlift => crate::dashboard::sync::airlift_profiles(ctx)?.1,
+            _ => return Ok(Vec::new()),
+        };
+        let mut profiles = self.profile_names(ctx)?;
+        profiles.sort();
+        profiles.dedup();
+        Ok(profiles
+            .into_iter()
+            .map(|profile| ProviderAccount {
+                id: profile.clone(),
+                account: AccountInfo {
+                    profile: Some(profile.clone()),
+                    ..Default::default()
+                },
+                active: profile == active,
+            })
+            .collect())
+    }
+
     fn status_args(self) -> &'static [&'static str] {
         match self {
             Self::Gws => &["auth", "status"],

@@ -9,6 +9,7 @@ import type {
   IFleetSyncResponse,
   IHubSnapshot,
   IProviderCard,
+  IProviderStatusReport,
   ISessionSnapshot,
   ISshAddRequest,
   ISshChallengeRequest,
@@ -109,10 +110,11 @@ export function postProviderLogin(
   providerId: string,
   method: LoginMethod,
   onUnauthorized: VoidCallback,
+  account?: string,
 ): Promise<ISessionSnapshot> {
   return apiRequest<ISessionSnapshot>(
     `${apiBaseFor(machine)}/providers/${encodeURIComponent(providerId)}/login`,
-    { method: "POST", body: { method } },
+    { method: "POST", body: account ? { method, account } : { method } },
     onUnauthorized,
   );
 }
@@ -121,10 +123,24 @@ export function postProviderLogout(
   machine: string | null,
   providerId: string,
   onUnauthorized: VoidCallback,
+  account?: string,
 ): Promise<IProviderCard> {
   return apiRequest<IProviderCard>(
     `${apiBaseFor(machine)}/providers/${encodeURIComponent(providerId)}/logout`,
-    { method: "POST" },
+    { method: "POST", body: account ? { account } : {} },
+    onUnauthorized,
+  );
+}
+
+export function postProviderSwitch(
+  machine: string | null,
+  providerId: string,
+  account: string,
+  onUnauthorized: VoidCallback,
+): Promise<IProviderStatusReport> {
+  return apiRequest<IProviderStatusReport>(
+    `${apiBaseFor(machine)}/providers/${encodeURIComponent(providerId)}/switch`,
+    { method: "POST", body: { account } },
     onUnauthorized,
   );
 }

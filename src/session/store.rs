@@ -21,6 +21,8 @@ pub struct SessionMeta {
     pub worker_pid: u32,
     pub created_at: String,
     pub expires_at: String,
+    #[serde(default)]
+    pub target_account: Option<String>,
 }
 
 /// Resolve the default short per-user runtime directory for Unix domain sockets.
@@ -216,6 +218,7 @@ mod tests {
             worker_pid: 999_999_999,
             created_at: now_rfc3339(),
             expires_at: rfc3339_after(60),
+            target_account: None,
         };
         write_meta(&rt, &meta).unwrap();
         assert_eq!(read_meta(&rt, &id), Some(meta.clone()));

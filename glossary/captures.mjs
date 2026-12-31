@@ -96,7 +96,7 @@ export default {
 
   // Whole windows for the Screens tab, with the entries that show there.
   screens: {
-    "One machine": { path: scene("machine"), parts: [...top, "P01", "P02", "P07", "M01", "M02"] },
+    "One machine": { path: scene("machine"), parts: [...top, "P01", "P02", "P08", "P07", "M01", "M02"] },
     "Filtered providers": { path: scene("machine"), viewport: phone, parts: ["P07"], prepare: filterBy("istrk") },
     "No matching providers": { path: scene("machine"), viewport: phone, parts: ["P07", "E07"], prepare: filterBy("xyz") },
     "Account details and sign-out": {
@@ -203,6 +203,13 @@ export default {
       target: "#card-claude .confirm", spotlight: true,
       viewport: narrow,
       prepare: (page) => page.locator('#card-claude [data-focus="logout"]').click(),
+    },
+    P08: {
+      source: provider('{accounts.length > 0 && card.descriptor.supports_accounts'),
+      path: scene("machine"),
+      target: '#card-gh [data-testid="ProviderCard--accounts"]',
+      viewport: narrow,
+      spotlight: true,
     },
     P07: {
       source: ["web/src/components/ProviderFilter.tsx", "web/src/lib/filterProviders.ts", dashboard("<ProviderFilter"), 'web/src/lib/providerIcons.ts#"issue-tracker":'],

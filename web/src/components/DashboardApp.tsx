@@ -24,6 +24,7 @@ import {
   postProviderCheck,
   postProviderLogin,
   postProviderLogout,
+  postProviderSwitch,
   postSessionCancel,
   postSessionDismiss,
   postSessionSubmit,
@@ -550,6 +551,25 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     }
   }
 
+  async function handleSwitchAccount(key: string, account: string): Promise<void> {
+    const { machine, providerId } = parseCardKey(key, isHub);
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "switch" }));
+    try {
+      const report = await postProviderSwitch(machine, providerId, account, handleUnauthorized);
+      const current = findCard(key);
+      if (current && !isHub) {
+        putMachineCard({
+          ...current,
+          check: { ...current.check, report },
+        });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Switch failed");
+    } finally {
+      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+    }
+  }
+
   async function handleSubmitSession(key: string): Promise<void> {
     const card = findCard(key);
     const session = card?.session;
@@ -809,6 +829,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
             onRequestLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: true }))}
             onCancelLogout={(key) => updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false }))}
             onConfirmLogout={(key) => void handleConfirmLogout(key)}
+            onSwitchAccount={(key, account) => void handleSwitchAccount(key, account)}
             onRefreshSsh={() => void refreshInlineSsh()}
             onManageSsh={() => navigateTo("ssh", effectiveSelectedMachine)}
             onUnlockSshKey={(entry) => setInlineUnlockKey(entry)}
@@ -882,6 +903,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
                         updateCardUi(targetKey, (prev) => ({ ...prev, isConfirmingLogout: false }))
                       }
                       onConfirmLogout={(targetKey) => void handleConfirmLogout(targetKey)}
+                      onSwitchAccount={(targetKey, account) => void handleSwitchAccount(targetKey, account)}
                     />
                   );
                 })}

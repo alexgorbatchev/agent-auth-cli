@@ -80,6 +80,7 @@ export interface IProviderCardProps {
   onRequestLogout: StringCallback;
   onCancelLogout: StringCallback;
   onConfirmLogout: StringCallback;
+  onSwitchAccount: (key: string, account: string) => void;
 }
 
 export function ProviderCard({
@@ -103,6 +104,7 @@ export function ProviderCard({
   onRequestLogout,
   onCancelLogout,
   onConfirmLogout,
+  onSwitchAccount,
 }: IProviderCardProps): ReactElement {
   const [uncopiedUrl, setUncopiedUrl] = useState<string | null>(null);
   const pid = card.descriptor.id;
@@ -113,6 +115,7 @@ export function ProviderCard({
   const isSignedIn = report?.status === "authenticated";
   const facts = accountFactsFor(card);
   const accountSummary = accountSummaryFor(card);
+  const accounts = report?.accounts ?? [];
   const session = card.session;
   const isActive = isSessionActive(session?.status);
   const isBusy = uiState.busyAction !== null || card.check.state === "checking" || card.logout.state === "running";
@@ -151,7 +154,11 @@ export function ProviderCard({
   const inputPlaceholder = session?.method === "pairing" ? "8-character code" : isSecret ? "API key" : "Approval code";
   const isStale = isHub && !isOnline;
   // Without a sign-out command, a signed-in provider can only replace its account.
-  const signInLabel = isSignedIn ? "Sign in again" : "Sign in";
+  const signInLabel = isSignedIn
+    ? card.descriptor.supports_account_switch
+      ? "Add account"
+      : "Sign in again"
+    : "Sign in";
   const expiry = session ? (
     <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
       Expires in {formatCountdown(session.expires_at, nowMs)}
@@ -325,6 +332,42 @@ export function ProviderCard({
         </div>
       </div>
 
+      {accounts.length > 0 && card.descriptor.supports_accounts ? (
+        <div className="account-list flex flex-wrap items-center gap-2 md:pl-10" data-testid="ProviderCard--accounts">
+          {accounts.map((account) => {
+            const label = account.account.identity?.value ?? account.account.profile ?? account.id;
+            const detail =
+              account.account.profile && account.account.profile !== label ? account.account.profile : undefined;
+            return (
+              <div
+                key={account.id}
+                className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs"
+              >
+                <span className="max-w-[220px] truncate font-medium" title={label}>
+                  {label}
+                </span>
+                {detail ? <span className="truncate text-muted-foreground">{detail}</span> : null}
+                {account.active ? (
+                  <Badge variant="success">Active</Badge>
+                ) : card.descriptor.supports_account_switch ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isControlsDisabled}
+                    aria-label={`Switch ${providerName} to ${label}`}
+                    onClick={() => onSwitchAccount(key, account.id)}
+                  >
+                    {uiState.busyAction === "switch" ? <Spinner /> : null}
+                    Switch
+                  </Button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
       {facts.length > 0 ? (
         // Closed, the section has no content and must not take up a gap of the card.
         <div className="has-[>:empty]:hidden">
@@ -467,6 +510,9 @@ export function ProviderCard({
                 <h3 className="m-0 text-sm font-semibold">
                   Sign in to {providerName} · {METHOD_LABELS[session.method] ?? session.method}
                 </h3>
+              ) : null}
+              {session.target_account ? (
+                <p className="m-0 text-xs text-muted-foreground">Account: {session.target_account}</p>
               ) : null}
 
               {pid === "fly" ? (

@@ -75,6 +75,7 @@ async fn worker_supports_status_list_pending_wait_ttl_expiry_and_stale_reap() {
             worker_pid: 999_999_999,
             created_at: now_rfc3339(),
             expires_at: "2000-01-01T00:00:00Z".into(),
+            target_account: None,
         },
     )
     .unwrap();

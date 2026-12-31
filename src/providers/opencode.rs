@@ -421,6 +421,7 @@ fn parse_status(value: &Value) -> Result<ProviderStatusReport> {
                 provider: PROVIDER.into(),
                 status: ProviderAuthState::Unauthenticated,
                 account: None,
+                accounts: Vec::new(),
                 error: Some(needs_auth_error(&reason)),
             });
         }
@@ -444,6 +445,7 @@ fn parse_status(value: &Value) -> Result<ProviderStatusReport> {
             provider: PROVIDER.into(),
             status: ProviderAuthState::Authenticated,
             account: Some(account),
+            accounts: Vec::new(),
             error: None,
         });
     }
@@ -454,6 +456,7 @@ fn parse_status(value: &Value) -> Result<ProviderStatusReport> {
                 provider: PROVIDER.into(),
                 status: ProviderAuthState::Unauthenticated,
                 account: None,
+                accounts: Vec::new(),
                 error: Some(needs_auth_error(&reason)),
             });
         }
@@ -466,6 +469,7 @@ fn parse_status(value: &Value) -> Result<ProviderStatusReport> {
                 auth_method: Some(environment.name),
                 ..Default::default()
             }),
+            accounts: Vec::new(),
             error: None,
         });
     }
@@ -474,6 +478,7 @@ fn parse_status(value: &Value) -> Result<ProviderStatusReport> {
         provider: PROVIDER.into(),
         status: ProviderAuthState::Unauthenticated,
         account: None,
+        accounts: Vec::new(),
         error: None,
     })
 }

@@ -307,6 +307,7 @@ impl ProviderAdapter for AgyProvider {
                 provider: self.id().to_owned(),
                 status: ProviderAuthState::Unauthenticated,
                 account: None,
+                accounts: Vec::new(),
                 error: None,
             });
         }
@@ -320,6 +321,7 @@ impl ProviderAdapter for AgyProvider {
                 provider: self.id().to_owned(),
                 status: ProviderAuthState::Unauthenticated,
                 account: None,
+                accounts: Vec::new(),
                 error: None,
             });
         }
@@ -564,6 +566,7 @@ pub(crate) fn parse_agy_usage_status(raw: &str) -> Option<ProviderStatusReport> 
             usage_buckets,
             ..AccountInfo::default()
         }),
+        accounts: Vec::new(),
         error: None,
     })
 }
