@@ -174,6 +174,20 @@ pub trait ProviderAdapter: Send + Sync {
     ) -> Result<Box<dyn ActiveLogin>>;
 }
 
+/// Reject an account selector for a provider whose native CLI stores only one account.
+pub(crate) fn require_account_support(
+    adapter: &dyn ProviderAdapter,
+    selector: Option<&str>,
+) -> Result<()> {
+    if selector.is_some() && !adapter.supports_accounts() {
+        return Err(AuthError::InvalidInput(format!(
+            "Provider {} does not support account selection.",
+            adapter.id()
+        )));
+    }
+    Ok(())
+}
+
 /// Resolve a client-supplied selector against the provider's freshly enumerated accounts.
 pub(crate) fn select_account<'a>(
     accounts: &'a [ProviderAccount],

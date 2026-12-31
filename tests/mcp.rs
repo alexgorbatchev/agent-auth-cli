@@ -438,6 +438,16 @@ async fn mcp_local_provider_and_session_lifecycle() {
         unsupported_switch["structuredContent"]["error"]["code"],
         "unsupported_operation"
     );
+    let unsupported_logout = call_tool(
+        &cfg,
+        "provider_logout",
+        json!({"provider": "android-fleet", "account": "work"}),
+    )
+    .await;
+    assert_eq!(
+        unsupported_logout["structuredContent"]["error"]["code"],
+        "invalid_input"
+    );
 
     // 3. provider_login (device code) -> session_list -> session_status -> session_wait
     let login = call_tool(&cfg, "provider_login", json!({"provider": "codex"})).await;

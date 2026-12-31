@@ -689,10 +689,12 @@ async fn handle_provider_status(config: &McpConfig, args: &Map<String, Value>) -
 
     if let Some(provider_id) = opt_str(args, "provider")? {
         let adapter = registry.get(provider_id)?;
+        let account = opt_str(args, "account")?.map(ToOwned::to_owned);
+        crate::providers::require_account_support(adapter.as_ref(), account.as_deref())?;
         let bin = explicit_bin_arg.or_else(|| config.provider_bins.get(adapter.id()).cloned());
         let mut ctx =
             registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
-        ctx.account = opt_str(args, "account")?.map(ToOwned::to_owned);
+        ctx.account = account;
         let report = adapter.status(&ctx, timeout).await?;
         Ok(serde_json::to_value(report)?)
     } else {
@@ -759,10 +761,12 @@ async fn handle_provider_usage(config: &McpConfig, args: &Map<String, Value>) ->
         if !adapter.supports_usage() {
             return Err(adapter.unsupported("usage"));
         }
+        let account = opt_str(args, "account")?.map(ToOwned::to_owned);
+        crate::providers::require_account_support(adapter.as_ref(), account.as_deref())?;
         let bin = explicit_bin_arg.or_else(|| config.provider_bins.get(adapter.id()).cloned());
         let mut ctx =
             registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
-        ctx.account = opt_str(args, "account")?.map(ToOwned::to_owned);
+        ctx.account = account;
         let report = adapter.usage(&ctx, timeout).await?;
         Ok(serde_json::to_value(report)?)
     } else {
@@ -828,6 +832,8 @@ async fn handle_provider_login(config: &McpConfig, args: &Map<String, Value>) ->
     let method_str = opt_str(args, "method")?.unwrap_or("auto");
     let choice = AuthMethodChoice::from_str(method_str).map_err(AuthError::InvalidInput)?;
     let method = adapter.resolve_method(choice)?;
+    let account = opt_str(args, "account")?.map(ToOwned::to_owned);
+    crate::providers::require_account_support(adapter.as_ref(), account.as_deref())?;
     let opts = StartSessionOptions {
         worker_exe: config.worker_exe.clone(),
         runtime_dir: config.runtime_dir.clone(),
@@ -840,7 +846,7 @@ async fn handle_provider_login(config: &McpConfig, args: &Map<String, Value>) ->
         claude_console: opt_bool(args, "console", false)?,
         claude_sso: opt_bool(args, "sso", false)?,
         claude_email: opt_str(args, "email")?.map(ToOwned::to_owned),
-        account: opt_str(args, "account")?.map(ToOwned::to_owned),
+        account,
     };
     let snapshot = worker::start_detached_session(&opts).await?;
     Ok(serde_json::to_value(snapshot)?)
@@ -853,6 +859,8 @@ async fn handle_provider_logout(config: &McpConfig, args: &Map<String, Value>) -
     if !adapter.supports_logout() {
         return Err(adapter.unsupported("logout"));
     }
+    let account = opt_str(args, "account")?.map(ToOwned::to_owned);
+    crate::providers::require_account_support(adapter.as_ref(), account.as_deref())?;
     let timeout = Duration::from_secs(opt_u64(args, "timeout_secs", 15)?);
     let home_override = resolve_home(config, args)?;
     let bin = resolve_provider_bin(config, args, adapter.id())?;
@@ -864,7 +872,7 @@ async fn handle_provider_logout(config: &McpConfig, args: &Map<String, Value>) -
     )?);
     let mut ctx =
         registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
-    ctx.account = opt_str(args, "account")?.map(ToOwned::to_owned);
+    ctx.account = account;
     adapter.logout(&ctx, timeout).await?;
     let report = ProviderLogoutReport {
         schema_version: SCHEMA_VERSION,

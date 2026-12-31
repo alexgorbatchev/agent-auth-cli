@@ -57,6 +57,8 @@ struct ProviderEntry {
     checking: bool,
     checked_at: Option<String>,
     report: Option<ProviderStatusReport>,
+    /// Incremented when a switch publishes a new selection so older checks cannot overwrite it.
+    status_epoch: u64,
     /// Non-terminal sessions keyed by id, each with its worker's creation time.
     live: BTreeMap<String, (String, SessionSnapshot)>,
     last_terminal: Option<SessionSnapshot>,
@@ -76,6 +78,14 @@ impl ProviderEntry {
                 self.checked_at = None;
                 self.report = None;
             }
+        }
+    }
+
+    fn finish_check_at(&mut self, report: Option<ProviderStatusReport>, epoch: u64) {
+        if self.status_epoch == epoch {
+            self.finish_check(report);
+        } else {
+            self.checking = false;
         }
     }
 
@@ -328,11 +338,14 @@ impl Dashboard {
             self.emit(&card);
             return Ok(card);
         }
-        inner
-            .providers
-            .get_mut(&id)
-            .expect("every registered provider has an entry")
-            .checking = true;
+        let epoch = {
+            let entry = inner
+                .providers
+                .get_mut(&id)
+                .expect("every registered provider has an entry");
+            entry.checking = true;
+            entry.status_epoch
+        };
         let card = self.build_card(&inner, &id);
         drop(inner);
         self.emit(&card);
@@ -340,7 +353,7 @@ impl Dashboard {
         let this = Arc::clone(self);
         self.spawn_job(async move {
             let report = this.run_status(adapter.as_ref()).await;
-            this.update(adapter.id(), |entry| entry.finish_check(report));
+            this.update(adapter.id(), |entry| entry.finish_check_at(report, epoch));
         });
         Ok(card)
     }
@@ -449,18 +462,21 @@ impl Dashboard {
                 serde_json::json!({ "error": "provider CLI is not available on source host" }),
             );
         };
-        if adapter.supports_accounts()
-            && adapter
-                .status(&ctx, CHECK_TIMEOUT)
-                .await
-                .is_ok_and(|report| report.accounts.len() > 1)
-        {
-            return (
-                422,
-                serde_json::json!({
-                    "error": "source has multiple accounts; select one before syncing"
-                }),
-            );
+        if adapter.supports_accounts() {
+            let verified = match adapter.status(&ctx, CHECK_TIMEOUT).await {
+                Ok(report) if report.status == ProviderAuthState::Authenticated => {
+                    report.accounts.len() == 1
+                }
+                _ => false,
+            };
+            if !verified {
+                return (
+                    422,
+                    serde_json::json!({
+                        "error": "source must have exactly one verified account to export credentials"
+                    }),
+                );
+            }
         }
         match super::sync::export_credential(provider, &ctx).await {
             Ok(bundle) => (
@@ -551,7 +567,10 @@ impl Dashboard {
                 "Status check failed",
             )
         })?;
-        self.update(&id, |entry| entry.finish_check(Some(report.clone())));
+        self.update(&id, |entry| {
+            entry.status_epoch = entry.status_epoch.wrapping_add(1);
+            entry.finish_check(Some(report.clone()));
+        });
         Ok(report)
     }
 
@@ -566,6 +585,8 @@ impl Dashboard {
             let err = adapter.unsupported("logout");
             return Err(ApiError::from_auth(&err, self.home()));
         }
+        crate::providers::require_account_support(adapter.as_ref(), account)
+            .map_err(|err| ApiError::from_auth(&err, self.home()))?;
         let id = adapter.id().to_owned();
         let _guard = self.login_locks[&id].lock().await;
         let (card, started) = self.update(&id, |entry| {
@@ -947,6 +968,111 @@ mod tests {
         assert!(report.accounts[1].active);
         let error = dashboard.switch_account("gh", "missing").await.unwrap_err();
         assert_eq!(error.body.error.code, "invalid_input");
+        dashboard.stop().await;
+    }
+
+    #[tokio::test]
+    async fn credential_export_refuses_an_unverifiable_account_probe() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::Builder::new()
+            .prefix("aas-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let amp = tmp.path().join("amp");
+        fs::write(&amp, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&amp, fs::Permissions::from_mode(0o755)).unwrap();
+        let dashboard = Dashboard::new(DashboardSettings {
+            auth: AuthMode::None,
+            providers: vec!["amp".into()],
+            runtime_dir: tmp.path().join("rt"),
+            worker_exe: PathBuf::from("/bin/true"),
+            provider_home: Some(home),
+            provider_bins: BTreeMap::from([("amp".into(), amp)]),
+            fold_home: None,
+        })
+        .unwrap();
+        let (status, body) = dashboard.export_credential("amp").await;
+        assert_eq!(status, 422);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("exactly one verified account")
+        );
+        dashboard.stop().await;
+
+        let rejected = Dashboard::new(DashboardSettings {
+            auth: AuthMode::None,
+            providers: vec!["android-fleet".into()],
+            runtime_dir: tmp.path().join("rt2"),
+            worker_exe: PathBuf::from("/bin/true"),
+            provider_home: Some(tmp.path().join("home")),
+            provider_bins: BTreeMap::new(),
+            fold_home: None,
+        })
+        .unwrap();
+        let error = rejected
+            .logout("android-fleet", Some("work"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.body.error.code, "invalid_input");
+        rejected.stop().await;
+    }
+
+    #[tokio::test]
+    async fn stale_check_does_not_overwrite_a_published_switch() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::Builder::new()
+            .prefix("aas-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let status = |active: &str| {
+            serde_json::json!({"hosts":{"github.com":[
+                {"active": active == "dana", "state":"success","login":"dana"},
+                {"active": active == "alt", "state":"success","login":"alt"}
+            ]}})
+            .to_string()
+        };
+        fs::write(home.join("status"), status("dana")).unwrap();
+        fs::write(home.join("status-alt"), status("alt")).unwrap();
+        fs::write(home.join("slow-first"), "").unwrap();
+        let gh = tmp.path().join("gh");
+        fs::write(
+            &gh,
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'auth status') old=$(/bin/cat \"$HOME/status\"); if [ -f \"$HOME/slow-first\" ] && [ ! -f \"$HOME/slow-started\" ]; then /usr/bin/touch \"$HOME/slow-started\"; /bin/sleep 0.4; printf '%s' \"$old\"; else printf '%s' \"$old\"; fi ;;\n  'auth switch') case \"$*\" in *'--user alt'*) /bin/cp \"$HOME/status-alt\" \"$HOME/status\" ;; *) exit 1 ;; esac ;;\n  *) exit 1 ;;\nesac\n",
+        )
+        .unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let dashboard = Dashboard::new(DashboardSettings {
+            auth: AuthMode::None,
+            providers: vec!["gh".into()],
+            runtime_dir: tmp.path().join("rt"),
+            worker_exe: PathBuf::from("/bin/true"),
+            provider_home: Some(home.clone()),
+            provider_bins: BTreeMap::from([("gh".into(), gh)]),
+            fold_home: None,
+        })
+        .unwrap();
+        dashboard.check("gh").unwrap();
+        for _ in 0..100 {
+            if home.join("slow-started").exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(home.join("slow-started").exists());
+        let switched = dashboard.switch_account("gh", "alt").await.unwrap();
+        assert_eq!(switched.account.unwrap().login.as_deref(), Some("alt"));
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let card = dashboard.card("gh");
+        let report = card.check.report.unwrap();
+        assert_eq!(report.account.unwrap().login.as_deref(), Some("alt"));
+        assert!(report.accounts.iter().any(|a| a.id == "alt" && a.active));
+        assert_eq!(card.check.state, CheckState::Idle);
         dashboard.stop().await;
     }
 

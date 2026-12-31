@@ -195,6 +195,7 @@ pub async fn run_worker_inner(
             method: args.method.to_string(),
         });
     }
+    crate::providers::require_account_support(provider.as_ref(), args.account.as_deref())?;
 
     let sandbox = Arc::new(Sandbox::new_in(&args.runtime_dir, &args.session_id)?);
     let mut ctx = registry.build_context(

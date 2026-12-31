@@ -356,10 +356,11 @@ impl Target {
         &self,
         ctx: &ProviderContext,
         limit: Duration,
-    ) -> Result<(Command, Option<String>)> {
+    ) -> Result<(Command, Option<String>, Option<RestoreSelection>)> {
         let mut cmd = self.command(ctx);
         let login = ["auth", "login", "--web", "--skip-ssh-key"];
         if matches!(self, Self::GitHub { .. }) {
+            let mut restore = None;
             if let Some(selector) = ctx.account.as_deref() {
                 let (host, entries) = self.entries(ctx, limit).await?;
                 let accounts = self.account_list(&host, &entries);
@@ -372,12 +373,17 @@ impl Target {
                     .is_none_or(|entry| !entry.login.eq_ignore_ascii_case(&target))
                 {
                     self.switch_host(ctx, &host, &target, limit).await?;
+                    restore = current.map(|entry| RestoreSelection {
+                        host: host.clone(),
+                        previous: entry.login,
+                        target,
+                    });
                 }
                 cmd.args(login).args(["--hostname", &host]);
             } else {
                 cmd.args(login);
             }
-            return Ok((cmd, None));
+            return Ok((cmd, None, restore));
         }
 
         // Refresh extends the active credential's scopes. Never switch
@@ -412,7 +418,7 @@ impl Target {
             None
         };
         cmd.args(["--hostname", "github.com", "--scopes", "project"]);
-        Ok((cmd, refreshing))
+        Ok((cmd, refreshing, None))
     }
 
     async fn challenge(&self, lines: &mut Output) -> Result<(String, String, String)> {
@@ -498,23 +504,64 @@ impl Target {
         self.switch_host(ctx, &host, &target, limit).await
     }
 
+    /// Restore the previous active login only if the failed sign-in left the target active.
+    async fn restore_host(
+        &self,
+        ctx: &ProviderContext,
+        restore: &RestoreSelection,
+        limit: Duration,
+    ) {
+        let Ok((host, entries)) = self.entries(ctx, limit).await else {
+            return;
+        };
+        if !host.eq_ignore_ascii_case(&restore.host) {
+            return;
+        }
+        let Ok(Some(active)) = self.select_account(entries, None) else {
+            return;
+        };
+        if active.valid_login() && active.login.eq_ignore_ascii_case(&restore.target) {
+            let _ = self
+                .switch_host(ctx, &restore.host, &restore.previous, limit)
+                .await;
+        }
+    }
+
     async fn start(
         mut self,
         ctx: &ProviderContext,
         limit: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
         let start = Instant::now();
-        let (mut cmd, refreshing) = self.login_command(ctx, limit).await?;
+        let (mut cmd, refreshing, restore) = self.login_command(ctx, limit).await?;
         let expected = match &self {
             Self::GitHub { .. } => ctx.account.clone(),
             Self::IssueTracker { .. } => refreshing.clone(),
         };
         cmd.stdout(Stdio::null()).stderr(Stdio::piped());
         process::configure_process_group(&mut cmd);
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| super::launch_failed(self.id(), e))?;
-        let mut lines = BufReader::new(take_pipe(child.stderr.take(), "gh stderr")?).lines();
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                if let Some(restore) = &restore {
+                    self.restore_host(ctx, restore, Duration::from_secs(15))
+                        .await;
+                }
+                return Err(super::launch_failed(self.id(), err));
+            }
+        };
+        let mut lines = BufReader::new(match take_pipe(child.stderr.take(), "gh stderr") {
+            Ok(lines) => lines,
+            Err(err) => {
+                super::stop_login(&mut child).await;
+                if let Some(restore) = &restore {
+                    self.restore_host(ctx, restore, Duration::from_secs(15))
+                        .await;
+                }
+                return Err(err);
+            }
+        })
+        .lines();
         let result = timeout(
             limit.saturating_sub(start.elapsed()),
             self.challenge(&mut lines),
@@ -525,6 +572,10 @@ impl Target {
             Ok(r) => r,
             Err(err) => {
                 super::stop_login(&mut child).await;
+                if let Some(restore) = &restore {
+                    self.restore_host(ctx, restore, Duration::from_secs(15))
+                        .await;
+                }
                 return Err(err);
             }
         };
@@ -547,6 +598,7 @@ impl Target {
             ctx: ctx.clone(),
             target: self,
             expected,
+            restore,
             challenge,
         }))
     }
@@ -621,12 +673,19 @@ impl ProviderAdapter for GhProvider {
 
 type Output = Lines<BufReader<ChildStderr>>;
 
+struct RestoreSelection {
+    host: String,
+    previous: String,
+    target: String,
+}
+
 struct DeviceLogin {
     child: Child,
     lines: Output,
     ctx: ProviderContext,
     target: Target,
     expected: Option<String>,
+    restore: Option<RestoreSelection>,
     challenge: AuthChallenge,
 }
 
@@ -637,9 +696,9 @@ impl ActiveLogin for DeviceLogin {
     }
     async fn run(
         mut self: Box<Self>,
-        commands: mpsc::Receiver<LoginCommand>,
+        mut commands: mpsc::Receiver<LoginCommand>,
     ) -> Result<AccountInfo> {
-        let result = {
+        let (result, cancel_reply) = {
             let complete = async {
                 let mut failure = None;
                 while let Some(line) = self.lines.next_line().await? {
@@ -657,25 +716,63 @@ impl ActiveLogin for DeviceLogin {
                 }
                 let mut verify_ctx = self.ctx.clone();
                 verify_ctx.account = None;
-                self.target.status(&verify_ctx, Duration::from_secs(15))
+                self.target
+                    .status(&verify_ctx, Duration::from_secs(15))
                     .await?
                     .account
-                    .filter(|account| self.expected.as_deref().is_none_or(|expected| {
-                        account.login.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(expected))
-                    }))
+                    .filter(|account| {
+                        self.expected.as_deref().is_none_or(|expected| {
+                            account
+                                .login
+                                .as_deref()
+                                .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+                        })
+                    })
                     .ok_or_else(|| {
                         self.target.failed(
                             FailureReason::VerificationFailed,
                             match self.target {
                                 Target::GitHub { .. } => "GitHub sign-in could not be verified.",
-                                Target::IssueTracker { .. } => "Could not verify the Issue Tracker account and GitHub project scope.",
+                                Target::IssueTracker { .. } => {
+                                    "Could not verify the Issue Tracker account and GitHub project scope."
+                                }
                             },
                         )
                     })
             };
-            super::finish_login(commands, complete, "Enter the code on GitHub, then wait.").await
+            tokio::pin!(complete);
+            let mut cancel_reply = None;
+            let result = loop {
+                tokio::select! {
+                    result = &mut complete => break result,
+                    command = commands.recv() => match command {
+                        Some(LoginCommand::Submit { reply, .. }) => {
+                            let _ = reply.send(Err(AuthError::InvalidInput(
+                                "Enter the code on GitHub, then wait.".into(),
+                            )));
+                        }
+                        Some(LoginCommand::Cancel { reply }) => {
+                            cancel_reply = Some(reply);
+                            break Err(AuthError::Cancelled);
+                        }
+                        None => break Err(AuthError::Cancelled),
+                    }
+                }
+            };
+            (result, cancel_reply)
         };
+        // Finish cleanup before acknowledging cancellation so the caller sees the restored account.
         super::stop_login(&mut self.child).await;
+        if result.is_err()
+            && let Some(restore) = &self.restore
+        {
+            self.target
+                .restore_host(&self.ctx, restore, Duration::from_secs(15))
+                .await;
+        }
+        if let Some(reply) = cancel_reply {
+            let _ = reply.send(Ok(()));
+        }
         result
     }
 }

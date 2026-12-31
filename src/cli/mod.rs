@@ -305,13 +305,18 @@ async fn execute_inner(
 
                 if let Some(provider_id) = leaf.get_one::<String>("provider") {
                     let adapter = registry.get(provider_id)?;
+                    let account = leaf.get_one::<String>("account").cloned();
+                    crate::providers::require_account_support(
+                        adapter.as_ref(),
+                        account.as_deref(),
+                    )?;
                     let mut ctx = registry.build_context(
                         adapter.as_ref(),
                         explicit_bin,
                         home_override,
                         sandbox,
                     )?;
-                    ctx.account = leaf.get_one::<String>("account").cloned();
+                    ctx.account = account;
                     let report = adapter.status(&ctx, timeout).await?;
                     render::render_provider_status(output, &report, format, home_ref)?;
                     Ok(0)
@@ -378,13 +383,18 @@ async fn execute_inner(
                     if !adapter.supports_usage() {
                         return Err(adapter.unsupported("usage"));
                     }
+                    let account = leaf.get_one::<String>("account").cloned();
+                    crate::providers::require_account_support(
+                        adapter.as_ref(),
+                        account.as_deref(),
+                    )?;
                     let mut ctx = registry.build_context(
                         adapter.as_ref(),
                         explicit_bin,
                         home_override,
                         sandbox,
                     )?;
-                    ctx.account = leaf.get_one::<String>("account").cloned();
+                    ctx.account = account;
                     let report = adapter.usage(&ctx, timeout).await?;
                     render::render_provider_usage(output, &report, format, home_ref)?;
                     Ok(0)
@@ -452,6 +462,8 @@ async fn execute_inner(
                 let choice = AuthMethodChoice::from_str(leaf.get_one::<String>("method").unwrap())
                     .map_err(AuthError::InvalidInput)?;
                 let method = adapter.resolve_method(choice)?;
+                let account = leaf.get_one::<String>("account").cloned();
+                crate::providers::require_account_support(adapter.as_ref(), account.as_deref())?;
                 let opts = StartSessionOptions {
                     worker_exe: environment.worker_exe.clone(),
                     runtime_dir,
@@ -464,7 +476,7 @@ async fn execute_inner(
                     claude_console: leaf.get_flag("console"),
                     claude_sso: leaf.get_flag("sso"),
                     claude_email: leaf.get_one::<String>("email").cloned(),
-                    account: leaf.get_one::<String>("account").cloned(),
+                    account,
                 };
                 let snapshot = worker::start_detached_session(&opts).await?;
                 render::render_session_snapshot(output, &snapshot, format, home_ref)?;
@@ -476,6 +488,8 @@ async fn execute_inner(
                 if !adapter.supports_logout() {
                     return Err(adapter.unsupported("logout"));
                 }
+                let account = leaf.get_one::<String>("account").cloned();
+                crate::providers::require_account_support(adapter.as_ref(), account.as_deref())?;
                 let explicit_bin = leaf
                     .get_one::<PathBuf>("provider-bin")
                     .map(PathBuf::as_path);
@@ -493,7 +507,7 @@ async fn execute_inner(
                     home_override,
                     sandbox,
                 )?;
-                ctx.account = leaf.get_one::<String>("account").cloned();
+                ctx.account = account;
                 adapter.logout(&ctx, timeout).await?;
                 let report = ProviderLogoutReport {
                     schema_version: SCHEMA_VERSION,

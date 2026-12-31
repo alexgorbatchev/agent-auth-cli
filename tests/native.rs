@@ -1162,6 +1162,34 @@ fn aws_login_replaces_a_fleet_lease_but_keeps_configured_keys() {
 }
 
 #[test]
+fn aws_logout_of_a_named_profile_keeps_the_default_lease() {
+    use sha2::{Digest, Sha256};
+
+    let fx = Fixture::new("aws", include_str!("fixtures/tools"));
+    let home = fx.0.path();
+    let config = home.join(".aws/config");
+    let credentials = home.join(".aws/credentials");
+    let marker = home.join(".config/agent-auth/leases/aws.json");
+    fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&config, "[default]\n[profile work]\n").unwrap();
+    let keys = "[default]\naws_access_key_id = ASIALEASED\n\n[work]\naws_access_key_id = WORKKEY\n";
+    fs::write(&credentials, keys).unwrap();
+    let digest: [u8; 32] = Sha256::digest(keys.as_bytes()).into();
+    let marker_body =
+        serde_json::json!({"group": "fleet", "digest": digest, "session_expires_at": 1})
+            .to_string();
+    fs::write(&marker, &marker_body).unwrap();
+    fs::write(home.join("approved-aws"), "").unwrap();
+
+    let out = fx.run(&["provider", "logout", "aws", "--account", "work"], None);
+    assert_eq!(out["status"], "logged_out", "{out}");
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), keys);
+    assert_eq!(fs::read_to_string(&marker).unwrap(), marker_body);
+    assert!(!home.join("approved-aws").exists());
+}
+
+#[test]
 fn android_fleet_reports_the_approved_name_and_signs_out_locally() {
     let fx = Fixture::new("android-fleet", TOOLS);
     let home = fx.0.path();
@@ -1178,6 +1206,13 @@ fn android_fleet_reports_the_approved_name_and_signs_out_locally() {
     assert_eq!(status["status"], "authenticated", "{status}");
     assert_eq!(status["account"]["profile"], "desk");
     assert_eq!(status["account"]["host"], "fleet.example.com");
+
+    let rejected = fx.run(
+        &["provider", "logout", "android-fleet", "--account", "work"],
+        None,
+    );
+    assert_eq!(rejected["error"]["code"], "invalid_input", "{rejected}");
+    assert!(home.join("approved-android-fleet").exists());
 
     let conflict = fx
         .cmd()
@@ -1298,6 +1333,11 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
         &["session", "cancel", snap["session_id"].as_str().unwrap()],
         None,
     );
+    assert_eq!(
+        gh.run(&["provider", "status", "gh"], None)["account"]["login"],
+        "other",
+        "cancelling a targeted login must restore the previous active account"
+    );
     gh.cleanup();
 
     // Google Cloud: listing, switching and re-authenticating a named existing account.
@@ -1374,6 +1414,17 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
         None,
     );
     assert_eq!(selected["account"]["profile"], "personal", "{selected}");
+    let conflict = twg
+        .cmd()
+        .env("TWG_TOKEN", "SECRET")
+        .arg("--json")
+        .args(["provider", "status", "twg", "--account", "personal"])
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    assert!(!String::from_utf8_lossy(&conflict.stderr).contains("SECRET"));
+    let conflict: Value = serde_json::from_slice(&conflict.stderr).unwrap();
+    assert_eq!(conflict["error"]["reason"], "credential_conflict");
     assert_eq!(
         twg.run(
             &["provider", "logout", "twg", "--account", "personal"],

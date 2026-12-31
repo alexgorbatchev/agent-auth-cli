@@ -2,6 +2,7 @@
 //!
 //! Request bodies are parsed in place and never logged or persisted.
 
+use crate::dashboard::api::LogoutRequest;
 use crate::{
     dashboard::{
         api::{
@@ -250,33 +251,29 @@ async fn check(State(app): State<AppState>, Path(id): Path<String>) -> Response 
     }
 }
 
+fn parse_logout_account(body: &[u8]) -> std::result::Result<Option<String>, ApiError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let invalid = || {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Invalid logout request body",
+        )
+    };
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| invalid())?;
+    if !value.is_object() {
+        return Err(invalid());
+    }
+    let request: LogoutRequest = serde_json::from_value(value).map_err(|_| invalid())?;
+    Ok(request.account)
+}
+
 async fn logout(State(app): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
-    let account = if body.iter().all(u8::is_ascii_whitespace) {
-        None
-    } else {
-        let value: serde_json::Value = match serde_json::from_slice(&body) {
-            Ok(value) => value,
-            Err(_) => {
-                return ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_input",
-                    "Invalid request body",
-                )
-                .into_response();
-            }
-        };
-        match value.get("account") {
-            None | Some(serde_json::Value::Null) => None,
-            Some(serde_json::Value::String(account)) => Some(account.clone()),
-            Some(_) => {
-                return ApiError::new(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_input",
-                    "account must be a string",
-                )
-                .into_response();
-            }
-        }
+    let account = match parse_logout_account(&body) {
+        Ok(account) => account,
+        Err(err) => return err.into_response(),
     };
     match app.dashboard.logout(&id, account.as_deref()).await {
         Ok(card) => (StatusCode::ACCEPTED, Json(card)).into_response(),
@@ -351,5 +348,33 @@ async fn ssh(State(app): State<AppState>, body: Bytes) -> Response {
     match crate::ssh::dispatch(action, app.dashboard.provider_home()).await {
         Ok(value) => Json(value).into_response(),
         Err(err) => ApiError::from_auth(&err, dirs::home_dir().as_deref()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_logout_account;
+
+    #[test]
+    fn logout_request_accepts_only_typed_json_objects() {
+        assert_eq!(parse_logout_account(b"").unwrap(), None);
+        assert_eq!(parse_logout_account(b" \n").unwrap(), None);
+        assert_eq!(parse_logout_account(b"{}").unwrap(), None);
+        assert_eq!(parse_logout_account(br#"{"account":null}"#).unwrap(), None);
+        assert_eq!(
+            parse_logout_account(br#"{"account":"work"}"#).unwrap(),
+            Some("work".to_owned())
+        );
+        for invalid in [
+            b"[]".as_slice(),
+            b"\"work\"",
+            br#"{"account":7}"#,
+            br#"{"x":1}"#,
+        ] {
+            assert_eq!(
+                parse_logout_account(invalid).unwrap_err().body.error.code,
+                "invalid_input"
+            );
+        }
     }
 }

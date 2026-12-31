@@ -229,6 +229,13 @@ pub struct SwitchRequest {
     pub account: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogoutRequest {
+    #[serde(default)]
+    pub account: Option<String>,
+}
+
 /// Submitted input is held only in memory long enough to forward it to the worker socket.
 #[derive(Deserialize)]
 pub struct SubmitRequest {

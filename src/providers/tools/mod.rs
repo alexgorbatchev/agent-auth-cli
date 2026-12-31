@@ -281,6 +281,12 @@ impl ProviderAdapter for Tool {
         if !self.supports_logout() {
             return Err(self.unsupported("logout"));
         }
+        if ctx.account.is_some() && !matches!(self, Self::Aws | Self::Airlift) {
+            return Err(AuthError::InvalidInput(format!(
+                "Provider {} does not support account selection for logout.",
+                self.id()
+            )));
+        }
         let ctx = &self.profile_context(ctx)?;
         if self.overrides() {
             return Err(self.fail(
@@ -303,7 +309,10 @@ impl ProviderAdapter for Tool {
                 "Sign-out failed. Check the CLI setup and retry.",
             ));
         }
-        if *self == Self::Aws {
+        if *self == Self::Aws
+            && aws::active_profile(ctx).as_deref().unwrap_or("default") == "default"
+        {
+            // Fleet leases live in the default profile; signing out another profile must not clear them.
             crate::dashboard::sync::clear_aws_lease(ctx)?;
         }
         Ok(())
@@ -314,6 +323,14 @@ impl ProviderAdapter for Tool {
         ctx: &ProviderContext,
         limit: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
+        if ctx.account.is_some()
+            && !matches!(self, Self::Gcloud | Self::Amp | Self::Aws | Self::Airlift)
+        {
+            return Err(AuthError::InvalidInput(format!(
+                "Provider {} does not support account selection for login.",
+                self.id()
+            )));
+        }
         let mut selected = self.profile_context(ctx)?;
         if self.is_multi_account()
             && let Some(selector) = ctx.account.as_deref()

@@ -320,6 +320,12 @@ impl ProviderAdapter for TwgProvider {
     }
 
     async fn status(&self, ctx: &ProviderContext, limit: Duration) -> Result<ProviderStatusReport> {
+        if ctx.account.is_some() && environment_token() {
+            return Err(failed(
+                FailureReason::CredentialConflict,
+                "Unset the Atlassian environment token before selecting a stored profile.",
+            ));
+        }
         let accounts = account_list(ctx, limit).await.unwrap_or_default();
         if let Some(selector) = ctx.account.as_deref() {
             super::select_account(&accounts, selector)?;
