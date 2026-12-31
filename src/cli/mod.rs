@@ -773,8 +773,7 @@ async fn execute_inner(
             Some(("cancel", leaf)) => {
                 let session_id = leaf.get_one::<String>("session-id").unwrap();
                 let snapshot = client::cancel_session(&runtime_dir, session_id).await?;
-                render::render_session_snapshot(output, &snapshot, format, home_ref)?;
-                Ok(0)
+                handle_session_terminal_result(output, snapshot, format, home_ref)
             }
             _ => unreachable!(),
         },

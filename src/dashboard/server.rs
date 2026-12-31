@@ -251,7 +251,7 @@ async fn check(State(app): State<AppState>, Path(id): Path<String>) -> Response 
     }
 }
 
-fn parse_logout_account(body: &[u8]) -> std::result::Result<Option<String>, ApiError> {
+pub(super) fn parse_logout_account(body: &[u8]) -> std::result::Result<Option<String>, ApiError> {
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
@@ -262,11 +262,11 @@ fn parse_logout_account(body: &[u8]) -> std::result::Result<Option<String>, ApiE
             "Invalid logout request body",
         )
     };
-    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| invalid())?;
-    if !value.is_object() {
+    // Serde can also deserialize a struct from a sequence.
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return Err(invalid());
     }
-    let request: LogoutRequest = serde_json::from_value(value).map_err(|_| invalid())?;
+    let request: LogoutRequest = serde_json::from_slice(body).map_err(|_| invalid())?;
     Ok(request.account)
 }
 
@@ -370,6 +370,8 @@ mod tests {
             b"\"work\"",
             br#"{"account":7}"#,
             br#"{"x":1}"#,
+            br#"{"account":"work","account":null}"#,
+            br#"{"account":null,"account":null}"#,
         ] {
             assert_eq!(
                 parse_logout_account(invalid).unwrap_err().body.error.code,

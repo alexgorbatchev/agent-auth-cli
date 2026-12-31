@@ -52,12 +52,6 @@ impl Tool {
                 "The CLI did not return a recognizable account list.",
             )
         };
-        if self.overrides() {
-            return Err(self.fail(
-                FailureReason::CredentialConflict,
-                "Account listing is overridden by environment credentials.",
-            ));
-        }
         let value: Value = serde_json::from_str(stdout).map_err(|_| bad())?;
         let mut accounts = Vec::new();
         match self {
@@ -79,26 +73,36 @@ impl Tool {
             Self::Amp => {
                 let rows = value["accounts"].as_array().ok_or_else(bad)?;
                 for row in rows {
-                    let Some(identity_kind) = ["email", "username", "name"]
+                    let user_id = row["userID"].as_str().filter(|id| {
+                        !id.is_empty()
+                            && id.len() <= 254
+                            && !id.starts_with('-')
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                    });
+                    if row.get("userID").is_some() && user_id.is_none() {
+                        return Err(bad());
+                    }
+                    let identity_kind = ["email", "username", "name"]
                         .iter()
                         .find_map(|key| row[*key].as_str().and_then(identity))
-                    else {
-                        continue;
-                    };
-                    let label = identity_value(&identity_kind);
+                        .or_else(|| user_id.map(|id| AccountIdentity::Login(id.to_owned())))
+                        .ok_or_else(bad)?;
+                    let id = user_id.map_or_else(|| identity_value(&identity_kind), str::to_owned);
                     let active = row["active"] == true
                         || row["isActive"] == true
                         || row["current"] == true
-                        || (rows.len() == 1
+                        || (user_id.is_none()
+                            && rows.len() == 1
                             && row["active"] != false
                             && row["isActive"] != false
                             && row["current"] != false);
+                    let mut account = AccountInfo::default().with_identity(identity_kind);
+                    account.credential_type = CredentialType::StoredToken;
                     accounts.push(ProviderAccount {
-                        id: label,
-                        account: AccountInfo {
-                            credential_type: CredentialType::StoredToken,
-                            ..AccountInfo::default().with_identity(identity_kind)
-                        },
+                        id,
+                        account,
                         active,
                     });
                 }
@@ -109,6 +113,12 @@ impl Tool {
     }
 
     pub(super) async fn account_list(self, ctx: &ProviderContext) -> Result<Vec<ProviderAccount>> {
+        if self.overrides(ctx) {
+            return Err(self.fail(
+                FailureReason::CredentialConflict,
+                "Account listing is overridden by environment credentials.",
+            ));
+        }
         let mut cmd = self.command(ctx);
         cmd.args(self.multi_status_args());
         let out = self.output(cmd).await?;
@@ -122,11 +132,37 @@ impl Tool {
         self.accounts_from_json(&stdout)
     }
 
+    pub(super) fn select_tool_account<'a>(
+        self,
+        accounts: &'a [ProviderAccount],
+        selector: &str,
+    ) -> Result<&'a ProviderAccount> {
+        let by_id = select_account(accounts, selector);
+        if self != Self::Amp || by_id.is_ok() {
+            return by_id;
+        }
+        // Older Amp clients listed only email addresses. Keep accepting those selectors
+        // when the current client supplies a native user ID.
+        let mut matches = accounts.iter().filter(|row| {
+            row.account
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity.parts().1.eq_ignore_ascii_case(selector))
+        });
+        match (matches.next(), matches.next()) {
+            (Some(account), None) => Ok(account),
+            (Some(_), Some(_)) => Err(AuthError::InvalidInput(
+                "The Amp account selector is ambiguous. Use the listed account ID.".into(),
+            )),
+            _ => by_id,
+        }
+    }
+
     /// Status for providers that keep several accounts in native storage.
     pub(super) async fn multi_status(self, ctx: &ProviderContext) -> Result<ProviderStatusReport> {
         let accounts = self.account_list(ctx).await?;
         let selected = match ctx.account.as_deref() {
-            Some(selector) => Some(select_account(&accounts, selector)?.clone()),
+            Some(selector) => Some(self.select_tool_account(&accounts, selector)?.clone()),
             None => accounts.iter().find(|a| a.active).cloned(),
         };
         let (status, account, error) = match selected {
@@ -135,7 +171,6 @@ impl Tool {
                 Some(account.account.clone()),
                 None,
             ),
-            None if accounts.is_empty() => (ProviderAuthState::Unauthenticated, None, None),
             None => (ProviderAuthState::Unauthenticated, None, None),
         };
         Ok(ProviderStatusReport {
@@ -171,20 +206,17 @@ impl Tool {
             })?;
         let mut selected_ctx = ctx.clone();
         selected_ctx.extra_env.insert(key.into(), selected.clone());
+        if self == Self::Aws {
+            selected_ctx
+                .extra_env
+                .insert("AWS_DEFAULT_PROFILE".into(), selected.clone());
+        }
         Ok(selected_ctx)
     }
 
     pub(super) fn profile_names(self, ctx: &ProviderContext) -> Result<Vec<String>> {
         match self {
-            Self::Aws => {
-                let Some(path) = aws::config_path(ctx) else {
-                    return Ok(Vec::new());
-                };
-                let Ok(text) = std::fs::read_to_string(path) else {
-                    return Ok(Vec::new());
-                };
-                Ok(aws::profile_names(&text))
-            }
+            Self::Aws => aws::configured_profiles(ctx),
             Self::Airlift => {
                 let (names, _) = crate::dashboard::sync::airlift_profiles(ctx)?;
                 Ok(names)
@@ -306,7 +338,7 @@ impl Tool {
         };
         let json = || serde_json::from_str::<Value>(&stdout).map_err(|_| bad());
         let mut account = AccountInfo {
-            credential_type: if self.overrides() {
+            credential_type: if self.overrides(ctx) {
                 CredentialType::EnvironmentToken
             } else {
                 CredentialType::StoredToken
@@ -316,7 +348,7 @@ impl Tool {
         let id = match self {
             Self::Gws => {
                 let v = json()?;
-                if self.overrides() || v["token_env_var"] == true {
+                if self.overrides(ctx) || v["token_env_var"] == true {
                     return Err(self.fail(
                         FailureReason::CredentialConflict,
                         "Workspace status cannot verify an external credential override.",
@@ -335,7 +367,7 @@ impl Tool {
                 v["user"].as_str().and_then(identity)
             }
             Self::Gcloud => {
-                if self.overrides() {
+                if self.overrides(ctx) {
                     return Err(self.fail(
                         FailureReason::CredentialConflict,
                         "Google Cloud account selection is overridden by environment credentials.",
@@ -368,7 +400,7 @@ impl Tool {
                 }
             }
             Self::Amp => {
-                if self.overrides() {
+                if self.overrides(ctx) {
                     return Err(self.fail(
                         FailureReason::CredentialConflict,
                         "Amp account list cannot verify an API key override.",
@@ -405,7 +437,7 @@ impl Tool {
                     .filter(|s| !s.is_empty())
                     .ok_or_else(bad)?;
                 let caller_arn = v["Arn"].as_str();
-                if !self.overrides()
+                if !self.overrides(ctx)
                     && let Some(err) = aws::check_session_freshness(
                         ctx,
                         caller_arn,
@@ -416,7 +448,7 @@ impl Tool {
                 }
                 account.workspace = Some(acct_id.to_owned());
                 account.profile = aws::active_profile(ctx);
-                if !self.overrides() {
+                if !self.overrides(ctx) {
                     account.credential_type = CredentialType::Oauth;
                 }
                 let arn_id = caller_arn

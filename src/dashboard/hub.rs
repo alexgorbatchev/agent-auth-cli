@@ -618,7 +618,24 @@ async fn machine_request(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let body: Value = match http::parse_body(&body) {
+    let mut segments = rest.split('/');
+    let result = match (
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+    ) {
+        (Some("providers"), Some(_), Some("logout"), None) => {
+            super::server::parse_logout_account(&body)
+                .map(|account| serde_json::json!({ "account": account }))
+        }
+        (Some("providers"), Some(_), Some("login"), None) => http::parse_body::<
+            super::api::LoginRequest,
+        >(&body)
+        .map(|request| serde_json::json!({ "method": request.method, "account": request.account })),
+        _ => http::parse_body(&body),
+    };
+    let body: Value = match result {
         Ok(v) => v,
         Err(err) => return err.into_response(),
     };

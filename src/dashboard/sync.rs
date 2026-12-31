@@ -5,8 +5,8 @@
 //! access credentials; the source machine retains its refresh token and renews targets centrally.
 use crate::{
     error::{AuthError, Result},
-    protocol::ProviderAuthState,
-    providers::ProviderContext,
+    protocol::{CredentialType, ProviderAccount, ProviderAuthState},
+    providers::{ProviderContext, ProviderRegistry},
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,19 @@ struct LeaseMarker {
     digest: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_profile_digest: Option<[u8; 32]>,
+}
+
+impl LeaseMarker {
+    fn matches(&self, content: &[u8]) -> bool {
+        match self.default_profile_digest {
+            Some(expected) => aws_default_digest(content) == Some(expected),
+            None => digest(content) == self.digest,
+        }
+    }
 }
 
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -153,12 +166,19 @@ fn write_marker(
     group: &str,
     content: &[u8],
     session_expires_at: Option<i64>,
+    host: Option<&str>,
 ) -> Result<()> {
     let path = lease_marker_path(home, provider);
     let body = serde_json::to_vec(&LeaseMarker {
         group: group.to_owned(),
         digest: digest(content),
         session_expires_at,
+        host: host.map(str::to_owned),
+        default_profile_digest: if provider == "aws" {
+            aws_default_digest(content)
+        } else {
+            None
+        },
     })?;
     save(&path, &body)
 }
@@ -196,7 +216,7 @@ pub fn is_lease_managed(provider: &str, home: Option<&Path>) -> bool {
     marker.is_some_and(|marker| match provider {
         // Only the GitHub CLI can read its keyring. `settle_gh_lease` removes a stale marker.
         "gh" => true,
-        _ => leased_content(provider, home).is_some_and(|bytes| digest(&bytes) == marker.digest),
+        _ => leased_content(provider, home).is_some_and(|bytes| marker.matches(&bytes)),
     })
 }
 
@@ -206,11 +226,14 @@ pub(crate) async fn settle_gh_lease(ctx: &ProviderContext, status: ProviderAuthS
     let Some(marker) = read_marker(&home, "gh") else {
         return;
     };
+    let host = marker.host.unwrap_or_else(gh_host);
     let replaced = match status {
-        ProviderAuthState::Authenticated => gh_token(ctx, &gh_host())
+        ProviderAuthState::Authenticated => gh_token(ctx, &host, None, false)
             .await
             .is_ok_and(|token| digest(token.as_bytes()) != marker.digest),
-        ProviderAuthState::Unauthenticated => true,
+        ProviderAuthState::Unauthenticated => gh_token(ctx, &host, None, false)
+            .await
+            .map_or(true, |token| digest(token.as_bytes()) != marker.digest),
         _ => false,
     };
     if replaced {
@@ -224,12 +247,40 @@ pub(crate) fn aws_lease_session_expires_at(home: &Path) -> Option<i64> {
         .session_expires_at
 }
 
+/// Upgrade a legacy whole-file digest while it still proves ownership of the default profile.
+pub(crate) fn scope_aws_lease_to_default(ctx: &ProviderContext) -> Result<()> {
+    let home = home_dir(ctx)?;
+    let creds_path = home.join(".aws/credentials");
+    if crate::providers::tools::aws::credentials_path(ctx).as_deref() != Some(&creds_path) {
+        return Ok(());
+    }
+    if let Some(mut marker) = read_marker(&home, "aws")
+        && marker.default_profile_digest.is_none()
+        && let Ok(content) = fs::read(creds_path)
+        && marker.matches(&content)
+        && let Some(scoped) = aws_default_digest(&content)
+    {
+        marker.default_profile_digest = Some(scoped);
+        save(
+            &lease_marker_path(&home, "aws"),
+            &serde_json::to_vec(&marker)?,
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn clear_aws_lease(ctx: &ProviderContext) -> Result<()> {
     let home = home_dir(ctx)?;
+    let creds_path = home.join(".aws/credentials");
+    // A fleet lease only owns the default profile in the standard credentials file.
+    if !crate::providers::tools::aws::uses_default_profile(ctx)
+        || crate::providers::tools::aws::credentials_path(ctx).as_deref() != Some(&creds_path)
+    {
+        return Ok(());
+    }
     if !is_lease_managed("aws", ctx.home.as_deref()) {
         return Ok(());
     }
-    let creds_path = home.join(".aws/credentials");
     if let Ok(existing) = fs::read_to_string(&creds_path) {
         let stripped = strip_ini_default(&existing);
         if stripped.trim().is_empty() {
@@ -251,8 +302,7 @@ fn may_renew(
 ) -> Result<bool> {
     let marker = read_marker(&home_dir(ctx)?, provider);
     Ok(marker.is_some_and(|marker| {
-        Some(marker.group.as_str()) == group
-            && current.is_some_and(|bytes| digest(&bytes) == marker.digest)
+        Some(marker.group.as_str()) == group && current.is_some_and(|bytes| marker.matches(&bytes))
     }))
 }
 
@@ -297,17 +347,46 @@ async fn run_capture(mut cmd: Command, stdin_data: Option<&str>) -> Result<Strin
 // ---------- Export ----------
 
 pub async fn export_credential(provider: &str, ctx: &ProviderContext) -> Result<CredentialBundle> {
-    let mode = sync_mode(provider);
-    if mode == SyncMode::None {
-        return Err(AuthError::InvalidInput(format!(
-            "{provider} does not support credential sync"
-        )));
+    if sync_mode(provider) == SyncMode::None {
+        return Err(bad(format!("{provider} does not support credential sync")));
     }
+    if ctx.account.is_some() {
+        return Err(bad("credential sync uses the native active account"));
+    }
+    let adapter = ProviderRegistry::new().get(provider)?;
+    let verified = if adapter.supports_accounts() {
+        let report = adapter.status(ctx, Duration::from_secs(15)).await.ok();
+        let report = report.filter(|report| {
+            report.status == ProviderAuthState::Authenticated
+                && matches!(report.accounts.as_slice(), [account] if account.active)
+                && report.account.as_ref().is_some_and(|account| {
+                    account.credential_type != CredentialType::EnvironmentToken
+                        && (provider != "airlift"
+                            || account.profile.as_deref() == Some(report.accounts[0].id.as_str()))
+                })
+        });
+        let Some(report) = report else {
+            return Err(bad(
+                "source must have exactly one verified account to export credentials",
+            ));
+        };
+        report.accounts.into_iter().next()
+    } else {
+        None
+    };
+    export_verified_credential(provider, ctx, verified.as_ref()).await
+}
+
+async fn export_verified_credential(
+    provider: &str,
+    ctx: &ProviderContext,
+    verified: Option<&ProviderAccount>,
+) -> Result<CredentialBundle> {
     match provider {
-        "airlift" => export_airlift(ctx),
+        "airlift" => export_airlift(ctx, verified.map(|account| account.id.as_str())),
         "android-fleet" => export_android_fleet(ctx),
-        "gh" => export_gh(ctx).await,
-        "amp" => export_amp(ctx),
+        "gh" => export_gh(ctx, verified).await,
+        "amp" => export_amp(ctx, verified),
         "npm" => export_npm(ctx),
         "vercel" => export_vercel(ctx).await,
         "fly" => export_fly(ctx),
@@ -328,15 +407,35 @@ fn gh_host() -> String {
 }
 
 /// The CLI renews an expiring token that is close to its end before it prints it.
-async fn gh_token(ctx: &ProviderContext, host: &str) -> Result<String> {
+async fn gh_token(
+    ctx: &ProviderContext,
+    host: &str,
+    login: Option<&str>,
+    refresh: bool,
+) -> Result<String> {
     let mut cmd = cmd_for(ctx);
     cmd.args(["auth", "token", "--hostname", host]);
+    if let Some(login) = login {
+        cmd.args(["--user", login]);
+    }
+    if !refresh {
+        cmd.arg("--no-refresh");
+    }
     Ok(run_capture(cmd, None).await?.trim().to_owned())
 }
 
-async fn export_gh(ctx: &ProviderContext) -> Result<CredentialBundle> {
-    let host = gh_host();
-    let token = gh_token(ctx, &host).await?;
+async fn export_gh(
+    ctx: &ProviderContext,
+    verified: Option<&ProviderAccount>,
+) -> Result<CredentialBundle> {
+    let account = verified.ok_or_else(|| bad("no verified GitHub account"))?;
+    let host = account
+        .account
+        .host
+        .as_deref()
+        .ok_or_else(|| bad("no verified GitHub host"))?;
+    let login = &account.id;
+    let token = gh_token(ctx, host, Some(login), true).await?;
     if token.is_empty() {
         return Err(AuthError::InvalidInput("no GitHub CLI token found".into()));
     }
@@ -345,14 +444,25 @@ async fn export_gh(ctx: &ProviderContext) -> Result<CredentialBundle> {
         "auth",
         "status",
         "--hostname",
-        &host,
+        host,
         "--active",
         "--json",
         "hosts",
+        "--no-refresh",
     ]);
     let status: Value = serde_json::from_str(&run_capture(cmd, None).await?)?;
+    let entry = &status["hosts"][host][0];
+    if entry["state"] != "success"
+        || entry["login"]
+            .as_str()
+            .is_none_or(|name| !name.eq_ignore_ascii_case(login))
+    {
+        return Err(bad(
+            "GitHub no longer reports the verified account as active",
+        ));
+    }
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let expires_at = match status["hosts"][&host][0]["tokenExpiresAt"].as_str() {
+    let expires_at = match entry["tokenExpiresAt"].as_str() {
         Some(text) => match OffsetDateTime::parse(text, &Rfc3339) {
             Ok(exp) if exp.unix_timestamp() > now => exp.unix_timestamp(),
             _ => return Err(bad("GitHub access token is expired")),
@@ -367,23 +477,94 @@ async fn export_gh(ctx: &ProviderContext) -> Result<CredentialBundle> {
     })
 }
 
-fn amp_secrets_path(ctx: &ProviderContext) -> Result<PathBuf> {
-    Ok(xdg_dir(ctx.home.as_deref(), "XDG_DATA_HOME", ".local/share")?.join("amp/secrets.json"))
+fn amp_env(ctx: &ProviderContext, name: &str) -> Option<String> {
+    ctx.extra_env
+        .get(name)
+        .cloned()
+        .or_else(|| std::env::var(name).ok())
+        .filter(|value| !value.is_empty())
 }
 
-fn export_amp(ctx: &ProviderContext) -> Result<CredentialBundle> {
-    let path = amp_secrets_path(ctx)?;
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return Err(bad("no Amp credentials found"));
+fn amp_dir(ctx: &ProviderContext, var: &str, fallback: &str) -> Result<PathBuf> {
+    if let Some(dir) = ctx.extra_env.get(var).map(PathBuf::from)
+        && dir.is_absolute()
+    {
+        return Ok(dir.join("amp"));
+    }
+    Ok(xdg_dir(ctx.home.as_deref(), var, fallback)?.join("amp"))
+}
+
+fn amp_secrets_path(ctx: &ProviderContext) -> Result<PathBuf> {
+    Ok(amp_dir(ctx, "XDG_DATA_HOME", ".local/share")?.join("secrets.json"))
+}
+
+fn amp_key_slot(ctx: &ProviderContext) -> Result<String> {
+    let server = match amp_env(ctx, "AMP_URL") {
+        Some(server) => server,
+        None => {
+            let path = match amp_env(ctx, "AMP_SETTINGS_FILE") {
+                Some(path) => PathBuf::from(path),
+                None => amp_dir(ctx, "XDG_CONFIG_HOME", ".config")?.join("settings.json"),
+            };
+            let settings: Value = match fs::read(&path) {
+                Ok(raw) => serde_json::from_slice(&raw)?,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Value::Null,
+                Err(err) => return Err(err.into()),
+            };
+            settings["amp.url"]
+                .as_str()
+                .unwrap_or("https://ampcode.com/")
+                .into()
+        }
     };
-    let data: Value = serde_json::from_str(&raw)?;
-    let Some(obj) = data.as_object().filter(|m| !m.is_empty()) else {
-        return Err(bad("Amp credentials file is empty"));
-    };
+    let invalid = || bad("invalid Amp server URL");
+    let url = url::Url::parse(&server).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || server.chars().any(char::is_whitespace)
+    {
+        return Err(invalid());
+    }
+    // The native store uses the exact configured URL, including its trailing slash.
+    Ok(format!("apiKey@{server}"))
+}
+
+fn amp_key_id(key: &str) -> String {
+    // The native account list identifies a stored legacy API key by this fingerprint.
+    use std::fmt::Write as _;
+
+    let mut id = String::from("credential:");
+    for byte in digest(key.as_bytes()) {
+        let _ = write!(id, "{byte:02x}");
+    }
+    id
+}
+
+fn export_amp(
+    ctx: &ProviderContext,
+    verified: Option<&ProviderAccount>,
+) -> Result<CredentialBundle> {
+    let unverified = || bad("no file-backed Amp API key for the verified account");
+    let account = verified
+        .filter(|row| row.id.starts_with("credential:"))
+        .ok_or_else(unverified)?;
+    if amp_env(ctx, "AMP_API_KEY").is_some() {
+        return Err(unverified());
+    }
+    let slot = amp_key_slot(ctx)?;
+    let raw = fs::read(amp_secrets_path(ctx)?).map_err(|_| unverified())?;
+    let data: Value = serde_json::from_slice(&raw)?;
+    let key = req_str(&data, &slot).map_err(|_| unverified())?;
+    if amp_key_id(key) != account.id {
+        return Err(unverified());
+    }
     Ok(CredentialBundle {
         provider: "amp".into(),
         mode: SyncMode::Portable,
-        payload: json!({ "secrets": obj }),
+        payload: json!({ "secrets": { (slot): key } }),
         expires_at: None,
     })
 }
@@ -466,6 +647,9 @@ fn fly_value(text: &str, key: &str) -> Option<String> {
 }
 
 fn airlift_config_path(ctx: &ProviderContext) -> Result<PathBuf> {
+    if let Some(val) = ctx.extra_env.get("AIRLIFT_CONFIG") {
+        return Ok(PathBuf::from(val));
+    }
     if ctx.home.is_none()
         && let Some(val) = std::env::var_os("AIRLIFT_CONFIG")
     {
@@ -502,26 +686,24 @@ pub(crate) fn airlift_profiles(ctx: &ProviderContext) -> Result<(Vec<String>, St
         return Ok(empty("default".into()));
     };
     let cfg: AirliftConfig = toml::from_str(&text).map_err(|_| bad("invalid Airlift config"))?;
-    let selected = ctx
-        .extra_env
+    let selected = airlift_active_profile(ctx, &cfg);
+    Ok((cfg.profiles.into_keys().collect(), selected))
+}
+
+fn airlift_active_profile(ctx: &ProviderContext, cfg: &AirliftConfig) -> String {
+    ctx.extra_env
         .get("AIRLIFT_PROFILE")
+        .cloned()
+        .or_else(|| std::env::var("AIRLIFT_PROFILE").ok())
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            (ctx.home.is_none())
-                .then(|| std::env::var("AIRLIFT_PROFILE").ok())
-                .flatten()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        })
         .unwrap_or_else(|| {
             if cfg.default_profile.is_empty() {
                 "default".to_owned()
             } else {
                 cfg.default_profile.clone()
             }
-        });
-    Ok((cfg.profiles.into_keys().collect(), selected))
+        })
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -538,27 +720,21 @@ struct AirliftProfile {
     insecure_skip_verify: bool,
 }
 
-fn export_airlift(ctx: &ProviderContext) -> Result<CredentialBundle> {
+fn export_airlift(
+    ctx: &ProviderContext,
+    verified_profile: Option<&str>,
+) -> Result<CredentialBundle> {
     let path = airlift_config_path(ctx)?;
     let Ok(text) = fs::read_to_string(&path) else {
         return Err(bad("no Airlift credentials found"));
     };
     let cfg: AirliftConfig = toml::from_str(&text).map_err(|_| bad("invalid Airlift config"))?;
-    let active = if ctx.home.is_none() {
-        std::env::var("AIRLIFT_PROFILE")
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-    } else {
-        None
+    let active = airlift_active_profile(ctx, &cfg);
+    if verified_profile.is_some_and(|profile| profile != active) {
+        return Err(bad(
+            "Airlift active profile changed during credential export",
+        ));
     }
-    .unwrap_or_else(|| {
-        if cfg.default_profile.is_empty() {
-            "default".to_owned()
-        } else {
-            cfg.default_profile.clone()
-        }
-    });
     let Some(profile) = cfg.profiles.get(&active) else {
         return Err(bad("no Airlift profile found"));
     };
@@ -701,106 +877,71 @@ async fn export_docker(ctx: &ProviderContext) -> Result<CredentialBundle> {
 async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
     use crate::providers::tools::aws;
 
-    // Trigger native refresh via STS check first so login cache holds fresh STS creds.
     let mut cmd = cmd_for(ctx);
-    cmd.args(["sts", "get-caller-identity", "--output", "json"])
-        .env("AWS_PAGER", "")
-        .env("AWS_CLI_AUTO_PROMPT", "off");
+    aws::command_env(ctx, &mut cmd);
+    cmd.args(["sts", "get-caller-identity", "--output", "json"]);
     let sts_out = run_capture(cmd, None).await?;
-    let caller_arn = serde_json::from_str::<Value>(&sts_out)
-        .ok()
-        .and_then(|v| v.get("Arn").and_then(Value::as_str).map(ToOwned::to_owned));
+    let caller: Value =
+        serde_json::from_str(&sts_out).map_err(|_| bad("invalid AWS caller identity"))?;
+    let caller_arn = req_str(&caller, "Arn")?;
 
     let Some(cache_dir) = aws::login_cache_dir(ctx) else {
         return Err(bad("cannot locate AWS login cache directory"));
     };
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-
-    let mut candidates: Vec<PathBuf> = Vec::new();
     let profile = aws::active_profile(ctx);
     let profile_name = profile.as_deref().unwrap_or("default");
-    if let Some(session_arn) = aws::config_login_session(ctx, profile_name) {
-        let p = cache_dir.join(aws::cache_filename(&session_arn));
-        if p.is_file() {
-            candidates.push(p);
-        }
+    let session_arn = aws::config_login_session(ctx, profile_name);
+    let cache = cache_dir.join(aws::cache_filename(
+        session_arn.as_deref().unwrap_or(caller_arn),
+    ));
+    let cached =
+        fs::read(&cache).map_err(|_| bad("no AWS login cache for the verified profile"))?;
+    let cached: Value =
+        serde_json::from_slice(&cached).map_err(|_| bad("invalid AWS login cache"))?;
+    let access = &cached["accessToken"];
+    let expiry = OffsetDateTime::parse(req_str(access, "expiresAt")?, &Rfc3339)
+        .map_err(|_| bad("invalid AWS login cache expiry"))?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let mut exp = expiry.unix_timestamp();
+    if exp <= now + 30 {
+        return Err(bad("no active AWS STS session in login cache"));
     }
-    if candidates.is_empty()
-        && let Some(arn) = caller_arn.as_deref()
-    {
-        let p = cache_dir.join(aws::cache_filename(arn));
-        if p.is_file() {
-            candidates.push(p);
-        }
-    }
-    if candidates.is_empty() {
-        let Ok(entries) = fs::read_dir(&cache_dir) else {
-            return Err(bad("no AWS login cache found on source host"));
-        };
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) == Some("json") {
-                candidates.push(p);
-            }
-        }
-    }
-
-    let mut best: Option<(i64, Value)> = None;
-    let mut saw_stale_session = false;
-    for p in candidates {
-        let Ok(text) = fs::read_to_string(&p) else {
-            continue;
-        };
-        let Ok(val) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let Some(at) = val.get("accessToken").and_then(Value::as_object) else {
-            continue;
-        };
-        let (Some(key_id), Some(secret), Some(session), Some(exp_str)) = (
-            at.get("accessKeyId").and_then(Value::as_str),
-            at.get("secretAccessKey").and_then(Value::as_str),
-            at.get("sessionToken").and_then(Value::as_str),
-            at.get("expiresAt").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let Ok(exp_dt) = OffsetDateTime::parse(exp_str, &Rfc3339) else {
-            continue;
-        };
-        let mut exp = exp_dt.unix_timestamp();
-        if exp <= now + 30 {
-            continue;
-        }
-        let session_expires_at = aws::parse_id_token_claims(&val)
-            .map(|c| c.iat.saturating_add(aws::LOGIN_SESSION_MAX_AGE_SECS));
-        if let Some(session_exp) = session_expires_at {
-            if session_exp <= now + 30 {
-                saw_stale_session = true;
-                continue;
-            }
-            exp = exp.min(session_exp);
-        }
-        if best.as_ref().is_none_or(|(b_exp, _)| exp > *b_exp) {
-            let mut payload = json!({
-                "access_key_id": key_id,
-                "secret_access_key": secret,
-                "session_token": session,
-            });
-            if let Some(session_exp) = session_expires_at {
-                payload["session_expires_at"] = json!(session_exp);
-            }
-            best = Some((exp, payload));
-        }
-    }
-    let Some((exp, payload)) = best else {
-        if saw_stale_session {
+    let session_expires_at = aws::parse_id_token_claims(&cached)
+        .map(|claims| claims.iat.saturating_add(aws::LOGIN_SESSION_MAX_AGE_SECS));
+    if let Some(session_exp) = session_expires_at {
+        if session_exp <= now + 30 {
             return Err(bad(
                 "AWS login session exceeded the 12-hour limit; re-authenticate with `aws login`",
             ));
         }
-        return Err(bad("no active AWS STS session in login cache"));
-    };
+        exp = exp.min(session_exp);
+    }
+
+    // A configured login_session can remain after the profile starts using another
+    // credential source. Compare the exact credential resolved by the native CLI.
+    let mut cmd = cmd_for(ctx);
+    aws::command_env(ctx, &mut cmd);
+    cmd.args(["configure", "export-credentials", "--format", "process"]);
+    let current = run_capture(cmd, None).await?;
+    let current: Value = serde_json::from_str(&current)
+        .map_err(|_| bad("cannot verify credentials for the AWS profile"))?;
+    let mut payload = json!({});
+    for (cache_key, native_key, payload_key) in [
+        ("accessKeyId", "AccessKeyId", "access_key_id"),
+        ("secretAccessKey", "SecretAccessKey", "secret_access_key"),
+        ("sessionToken", "SessionToken", "session_token"),
+    ] {
+        let cached = req_str(access, cache_key)?;
+        if current[native_key].as_str() != Some(cached) {
+            return Err(bad(
+                "AWS login cache does not match the selected profile's credentials",
+            ));
+        }
+        payload[payload_key] = json!(cached);
+    }
+    if let Some(session_exp) = session_expires_at {
+        payload["session_expires_at"] = json!(session_exp);
+    }
     Ok(CredentialBundle {
         provider: "aws".into(),
         mode: SyncMode::Lease,
@@ -890,7 +1031,7 @@ pub async fn import_credential(
         "airlift" => import_airlift(bundle, ctx).map(|()| true),
         "android-fleet" => import_android_fleet(bundle, ctx).map(|()| true),
         "gh" => import_gh(bundle, ctx, group, renew).await,
-        "amp" => import_amp(bundle, ctx).map(|()| true),
+        "amp" => import_amp(bundle, ctx).await.map(|()| true),
         "npm" => import_npm(bundle, ctx).map(|()| true),
         "vercel" => import_vercel(bundle, ctx, group, renew),
         "fly" => import_fly(bundle, ctx).map(|()| true),
@@ -913,7 +1054,16 @@ async fn import_gh(
     let host = req_str(&bundle.payload, "host")?;
     let token = req_str(&bundle.payload, "token")?;
     if renew {
-        let current = gh_token(ctx, host).await.ok().map(String::into_bytes);
+        if read_marker(&home_dir(ctx)?, "gh")
+            .and_then(|marker| marker.host)
+            .is_some_and(|leased_host| !leased_host.eq_ignore_ascii_case(host))
+        {
+            return Ok(false);
+        }
+        let current = gh_token(ctx, host, None, false)
+            .await
+            .ok()
+            .map(String::into_bytes);
         if !may_renew(ctx, "gh", group, current)? {
             return Ok(false);
         }
@@ -922,25 +1072,59 @@ async fn import_gh(
     cmd.args(["auth", "login", "--hostname", host, "--with-token"]);
     let _ = run_capture(cmd, Some(&format!("{token}\n"))).await?;
     if let Some(g) = group {
-        write_marker(&home_dir(ctx)?, "gh", g, token.as_bytes(), None)?;
+        write_marker(&home_dir(ctx)?, "gh", g, token.as_bytes(), None, Some(host))?;
     }
     Ok(true)
 }
 
-fn import_amp(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
-    let Some(incoming) = bundle.payload.get("secrets").and_then(Value::as_object) else {
-        return Err(bad("missing Amp secrets"));
-    };
-    let path = amp_secrets_path(ctx)?;
-    let mut existing = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Map<String, Value>>(&s).ok())
-        .unwrap_or_default();
-    for (k, v) in incoming {
-        existing.insert(k.clone(), v.clone());
+async fn import_amp(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+    if amp_env(ctx, "AMP_API_KEY").is_some() {
+        return Err(bad(
+            "remove the Amp API key override before importing a stored key",
+        ));
     }
-    let body = serde_json::to_vec_pretty(&existing)?;
-    save(&path, &body)
+    let slot = amp_key_slot(ctx)?;
+    let incoming = &bundle.payload["secrets"];
+    let key =
+        req_str(incoming, &slot).map_err(|_| bad("missing Amp API key for the target server"))?;
+    if incoming.as_object().is_none_or(|keys| keys.len() != 1) {
+        return Err(bad("expected exactly one Amp API key"));
+    }
+    let adapter = ProviderRegistry::new().get("amp")?;
+    let path = amp_secrets_path(ctx)?;
+    let original = match fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    let mut existing: Map<String, Value> = match original.as_deref() {
+        Some(bytes) => serde_json::from_slice(bytes)?,
+        None => Map::new(),
+    };
+    existing.insert(slot, json!(key));
+    let written = serde_json::to_vec_pretty(&existing)?;
+    save(&path, &written)?;
+
+    let expected = amp_key_id(key);
+    let selected = adapter
+        .status(ctx, Duration::from_secs(15))
+        .await
+        .is_ok_and(|status| {
+            status
+                .accounts
+                .iter()
+                .any(|row| row.active && row.id == expected)
+        });
+    if selected {
+        return Ok(());
+    }
+    if fs::read(&path).is_ok_and(|current| current == written) {
+        match original {
+            Some(bytes) => save(&path, &bytes)?,
+            None => fs::remove_file(&path)?,
+        }
+    }
+    Err(bad("Amp did not select the imported API key"))
 }
 
 fn import_npm(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
@@ -1001,7 +1185,7 @@ fn import_vercel(
     let body = serde_json::to_vec_pretty(&json!({ "token": token }))?;
     save(&vercel_dir(ctx.home.as_deref())?.join("auth.json"), &body)?;
     if let Some(g) = group {
-        write_marker(&home_dir(ctx)?, "vercel", g, token.as_bytes(), None)?;
+        write_marker(&home_dir(ctx)?, "vercel", g, token.as_bytes(), None, None)?;
     }
     Ok(true)
 }
@@ -1148,22 +1332,38 @@ async fn import_docker(bundle: &CredentialBundle, ctx: &ProviderContext) -> Resu
     Ok(())
 }
 
+fn aws_default_digest(content: &[u8]) -> Option<[u8; 32]> {
+    let text = std::str::from_utf8(content).ok()?;
+    let mut found = false;
+    let mut in_default = false;
+    let mut settings = Vec::new();
+    for line in text.lines().map(str::trim_end) {
+        if let Some(header) = crate::providers::tools::aws::section_header(line) {
+            in_default = header == "default";
+            if in_default && std::mem::replace(&mut found, true) {
+                return None;
+            }
+        } else if in_default && !line.is_empty() && !line.trim_start().starts_with(['#', ';']) {
+            settings.push(line);
+        }
+    }
+    (!settings.is_empty()).then(|| digest(settings.join("\n").as_bytes()))
+}
+
 fn merge_ini_default(existing: &str, kvs: &[(&str, &str)]) -> String {
     let mut out = Vec::new();
     let mut in_default = false;
     let mut wrote_default = false;
     for line in existing.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        if let Some(header) = crate::providers::tools::aws::section_header(line) {
+            in_default = header == "default";
             if in_default {
-                in_default = false;
-            }
-            if trimmed == "[default]" {
-                in_default = true;
-                wrote_default = true;
-                out.push("[default]".to_owned());
-                for (k, v) in kvs {
-                    out.push(format!("{k} = {v}"));
+                if !wrote_default {
+                    wrote_default = true;
+                    out.push("[default]".to_owned());
+                    for (k, v) in kvs {
+                        out.push(format!("{k} = {v}"));
+                    }
                 }
                 continue;
             }
@@ -1190,9 +1390,8 @@ fn strip_ini_default(existing: &str) -> String {
     let mut out = Vec::new();
     let mut in_default = false;
     for line in existing.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_default = trimmed == "[default]";
+        if let Some(header) = crate::providers::tools::aws::section_header(line) {
+            in_default = header == "default";
             if !in_default {
                 out.push(line.to_owned());
             }
@@ -1249,7 +1448,7 @@ fn import_aws(
     );
     save(&creds_path, merged.as_bytes())?;
     if let Some(g) = group {
-        write_marker(&home, "aws", g, merged.as_bytes(), session_expires_at)?;
+        write_marker(&home, "aws", g, merged.as_bytes(), session_expires_at, None)?;
     }
     Ok(true)
 }
@@ -1290,7 +1489,7 @@ fn import_claude(
     let body = serde_json::to_vec_pretty(&existing)?;
     save(&creds_path, &body)?;
     if let Some(g) = group {
-        write_marker(&home, "claude", g, &token, None)?;
+        write_marker(&home, "claude", g, &token, None, None)?;
     }
     Ok(true)
 }
@@ -1302,11 +1501,15 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
+    const AWS_CALLER: &str = "arn:aws:sts::123456789012:assumed-role/Admin/dana";
+
     fn fake_aws(dir: &Path) -> PathBuf {
         let bin = dir.join("fake-aws");
         fs::write(
             &bin,
-            "#!/bin/sh\n[ \"$*\" = 'sts get-caller-identity --output json' ] || exit 1\necho '{}'\n",
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n  'sts get-caller-identity --output json') echo '{{\"Arn\":\"{AWS_CALLER}\"}}' ;;\n  'configure export-credentials --format process') /bin/cat \"$HOME/current-aws.json\" ;;\n  *) exit 1 ;;\nesac\n"
+            ),
         )
         .unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1366,7 +1569,9 @@ mod tests {
             b"access_token: old-token\nlast_login: 2020-01-01T00:00:00Z\nwire_guard_state:\n  peer: target-keep\n",
         )
         .unwrap();
-        let fly_bundle = export_credential("fly", &src_ctx).await.unwrap();
+        let fly_bundle = export_verified_credential("fly", &src_ctx, None)
+            .await
+            .unwrap();
         assert!(format!("{fly_bundle:?}").contains("[redacted]"));
         import_credential(&fly_bundle, &dst_ctx, None, false)
             .await
@@ -1389,7 +1594,9 @@ mod tests {
             b"save-exact=true\n//registry.npmjs.org/:_authToken=old\n",
         )
         .unwrap();
-        let npm_bundle = export_credential("npm", &src_ctx).await.unwrap();
+        let npm_bundle = export_verified_credential("npm", &src_ctx, None)
+            .await
+            .unwrap();
         import_credential(&npm_bundle, &dst_ctx, None, false)
             .await
             .unwrap();
@@ -1397,22 +1604,6 @@ mod tests {
         assert!(dst_npm.contains("save-exact=true"));
         assert!(dst_npm.contains("//registry.npmjs.org/:_authToken=npm-tok-1"));
         assert!(!dst_npm.contains("=old"));
-
-        // amp
-        save(
-            &amp_secrets_path(&src_ctx).unwrap(),
-            br#"{"apiKey@https://ampcode.com/":"amp-key-1"}"#,
-        )
-        .unwrap();
-        let amp_bundle = export_credential("amp", &src_ctx).await.unwrap();
-        import_credential(&amp_bundle, &dst_ctx, None, false)
-            .await
-            .unwrap();
-        assert!(
-            fs::read_to_string(amp_secrets_path(&dst_ctx).unwrap())
-                .unwrap()
-                .contains("amp-key-1")
-        );
 
         // airlift: preserves other profiles and target TLS overrides
         save(
@@ -1444,7 +1635,9 @@ insecure_skip_verify = true
 "#,
         )
         .unwrap();
-        let airlift_bundle = export_credential("airlift", &src_ctx).await.unwrap();
+        let airlift_bundle = export_verified_credential("airlift", &src_ctx, None)
+            .await
+            .unwrap();
         assert_eq!(airlift_bundle.mode, SyncMode::Portable);
         import_credential(&airlift_bundle, &dst_ctx, None, false)
             .await
@@ -1470,16 +1663,26 @@ insecure_skip_verify = true
         let dst_ctx = test_ctx(dst.path(), &bin);
         let path = android_fleet_path(&src_ctx).unwrap();
 
-        assert!(export_credential("android-fleet", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("android-fleet", &src_ctx, None)
+                .await
+                .is_err()
+        );
         for text in ["not json", r#"{"url":"https://fleet.example.com"}"#] {
             save(&path, text.as_bytes()).unwrap();
-            assert!(export_credential("android-fleet", &src_ctx).await.is_err());
+            assert!(
+                export_verified_credential("android-fleet", &src_ctx, None)
+                    .await
+                    .is_err()
+            );
         }
 
         let saved = json!({"url": "https://fleet.example.com", "token": "tok-1", "name": "desk"});
         save(&path, saved.to_string().as_bytes()).unwrap();
         save(&path.with_file_name("host.json"), b"{}").unwrap();
-        let bundle = export_credential("android-fleet", &src_ctx).await.unwrap();
+        let bundle = export_verified_credential("android-fleet", &src_ctx, None)
+            .await
+            .unwrap();
         assert_eq!(bundle.mode, SyncMode::Portable);
         assert!(!format!("{bundle:?}").contains("tok-1"));
         import_credential(&bundle, &dst_ctx, None, false)
@@ -1512,15 +1715,27 @@ insecure_skip_verify = true
         let src_path = airlift_config_path(&src_ctx).unwrap();
 
         // Missing config file
-        assert!(export_credential("airlift", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("airlift", &src_ctx, None)
+                .await
+                .is_err()
+        );
 
         // Invalid TOML
         save(&src_path, b"not = [valid").unwrap();
-        assert!(export_credential("airlift", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("airlift", &src_ctx, None)
+                .await
+                .is_err()
+        );
 
         // Missing default profile entry
         save(&src_path, b"default_profile = \"missing\"\n").unwrap();
-        assert!(export_credential("airlift", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("airlift", &src_ctx, None)
+                .await
+                .is_err()
+        );
 
         // Empty api_url
         save(
@@ -1528,7 +1743,11 @@ insecure_skip_verify = true
             b"[profiles.default]\napi_url = \"\"\ntoken = \"tok\"\n",
         )
         .unwrap();
-        assert!(export_credential("airlift", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("airlift", &src_ctx, None)
+                .await
+                .is_err()
+        );
 
         // Missing token
         save(
@@ -1536,7 +1755,11 @@ insecure_skip_verify = true
             b"[profiles.default]\napi_url = \"https://airlift.example.com\"\n",
         )
         .unwrap();
-        assert!(export_credential("airlift", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("airlift", &src_ctx, None)
+                .await
+                .is_err()
+        );
 
         // Valid minimal export without org (default_profile empty falls back to "default")
         save(
@@ -1544,7 +1767,9 @@ insecure_skip_verify = true
             b"[profiles.default]\napi_url = \"http://localhost:8080\"\ntoken = \"tok_local\"\n",
         )
         .unwrap();
-        let bundle = export_credential("airlift", &src_ctx).await.unwrap();
+        let bundle = export_verified_credential("airlift", &src_ctx, None)
+            .await
+            .unwrap();
         assert_eq!(bundle.payload["profile"], "default");
         assert!(bundle.payload.get("org").is_none());
         import_credential(&bundle, &dst_ctx, None, false)
@@ -1609,14 +1834,22 @@ cd '{}' || exit 1
             .unwrap()
         };
 
-        assert!(export_credential("vercel", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("vercel", &src_ctx, None)
+                .await
+                .is_err()
+        );
 
         // An expired source login is leased only once its CLI has renewed it.
         save(&src_dir.join("auth.json"), &login("v-old", now - 5)).unwrap();
-        let err = export_credential("vercel", &src_ctx).await.unwrap_err();
+        let err = export_verified_credential("vercel", &src_ctx, None)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("expired"), "{err}");
         save(&src_dir.join("renewed.json"), &login("v-tok-1", now + 3600)).unwrap();
-        let bundle = export_credential("vercel", &src_ctx).await.unwrap();
+        let bundle = export_verified_credential("vercel", &src_ctx, None)
+            .await
+            .unwrap();
         assert_eq!(bundle.mode, SyncMode::Lease);
         assert_eq!(bundle.expires_at, Some(now + 3600));
         assert!(!bundle.payload.to_string().contains("v-refresh"));
@@ -1669,10 +1902,14 @@ cd '{}' || exit 1
 
         // A classic token has no expiry; a sign-in bound to its machine cannot be copied.
         save(&src_dir.join("auth.json"), br#"{"token":"classic"}"#).unwrap();
-        let classic = export_credential("vercel", &src_ctx).await.unwrap();
+        let classic = export_verified_credential("vercel", &src_ctx, None)
+            .await
+            .unwrap();
         assert!(classic.expires_at.is_some_and(|exp| exp > now + 3600));
         save(&src_dir.join("config.json"), br#"{"dpopLogin":true}"#).unwrap();
-        let err = export_credential("vercel", &src_ctx).await.unwrap_err();
+        let err = export_verified_credential("vercel", &src_ctx, None)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("bound to its machine"), "{err}");
     }
 
@@ -1683,6 +1920,93 @@ cd '{}' || exit 1
     }
 
     #[tokio::test]
+    async fn amp_sync_binds_the_api_key_and_preserves_the_target_store() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let expected = amp_key_id("amp-key-1");
+        let bin = script(
+            src.path().join("fake-amp"),
+            &format!(
+                r#"[ "$*" = 'account list --json' ] || exit 2
+if [ -f "$HOME/reject-key" ]; then printf '{{"accounts":[]}}'; exit 0; fi
+grep -q 'amp-key-1' "$XDG_DATA_HOME/amp/secrets.json" || exit 2
+printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
+"#,
+            ),
+        );
+        let mut src_ctx = test_ctx(src.path(), &bin);
+        let mut dst_ctx = test_ctx(dst.path(), &bin);
+        for ctx in [&mut src_ctx, &mut dst_ctx] {
+            ctx.extra_env.insert("AMP_API_KEY".into(), String::new());
+            ctx.extra_env
+                .insert("AMP_URL".into(), "https://amp.example.test".into());
+        }
+        let src_path = amp_secrets_path(&src_ctx).unwrap();
+        let dst_path = amp_secrets_path(&dst_ctx).unwrap();
+        let original = br#"{"apiKey@https://another.example.test/":"unchanged","apiKey@https://amp.example.test":"old-key"}"#;
+        save(&src_path, original).unwrap();
+        save(&dst_path, original).unwrap();
+
+        let verified = ProviderAccount {
+            id: expected,
+            account: Default::default(),
+            active: true,
+        };
+        assert!(
+            export_verified_credential("amp", &src_ctx, Some(&verified))
+                .await
+                .is_err()
+        );
+        save(
+            &src_path,
+            br#"{"apiKey@https://amp.example.test":"amp-key-1","unrelated":"keep-on-source"}"#,
+        )
+        .unwrap();
+        let bundle = export_verified_credential("amp", &src_ctx, Some(&verified))
+            .await
+            .unwrap();
+        assert_eq!(
+            bundle.payload,
+            json!({"secrets": {"apiKey@https://amp.example.test": "amp-key-1"}})
+        );
+
+        fs::write(dst.path().join("reject-key"), "").unwrap();
+        let err = import_credential(&bundle, &dst_ctx, None, false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("did not select"));
+        assert_eq!(fs::read(&dst_path).unwrap(), original);
+        fs::remove_file(dst.path().join("reject-key")).unwrap();
+        import_credential(&bundle, &dst_ctx, None, false)
+            .await
+            .unwrap();
+        let installed: Value = serde_json::from_slice(&fs::read(&dst_path).unwrap()).unwrap();
+        assert_eq!(installed["apiKey@https://amp.example.test"], "amp-key-1");
+        assert_eq!(
+            installed["apiKey@https://another.example.test/"],
+            "unchanged"
+        );
+
+        let invalid = b"damaged store";
+        save(&dst_path, invalid).unwrap();
+        assert!(
+            import_credential(&bundle, &dst_ctx, None, false)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&dst_path).unwrap(), invalid);
+        dst_ctx
+            .extra_env
+            .insert("AMP_URL".into(), "https://different.example.test/".into());
+        assert!(
+            import_credential(&bundle, &dst_ctx, None, false)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&dst_path).unwrap(), invalid);
+    }
+
+    #[tokio::test]
     async fn gh_leases_the_access_token_until_a_local_sign_in_or_sign_out() {
         use ProviderAuthState::{Authenticated, Error, Unauthenticated};
         let src = tempfile::tempdir().unwrap();
@@ -1690,7 +2014,10 @@ cd '{}' || exit 1
         let bin = script(
             src.path().join("fake-gh"),
             r#"case "$1 $2" in
-  "auth token") cat "$HOME/token" ;;
+  "auth token")
+    [ "$3 $4" = '--hostname git.example.test' ] || exit 2
+    [ "$5" = '--no-refresh' ] || [ "$5 $6" = '--user octo' ] || exit 2
+    cat "$HOME/token" ;;
   "auth status") cat "$HOME/status.json" ;;
   "auth login") cat > "$HOME/token" ;;
 esac
@@ -1698,27 +2025,43 @@ esac
         );
         let src_ctx = test_ctx(src.path(), &bin);
         let dst_ctx = test_ctx(dst.path(), &bin);
-        let host = gh_host();
+        let host = "git.example.test";
+        let verified = ProviderAccount {
+            id: "octo".into(),
+            account: crate::protocol::AccountInfo {
+                host: Some(host.into()),
+                ..Default::default()
+            },
+            active: true,
+        };
         let now = OffsetDateTime::now_utc();
         let source = |token: &str, expires: Option<OffsetDateTime>| {
-            let mut entry = json!({"active": true, "state": "success"});
+            let mut entry = json!({"active": true, "state": "success", "login": "octo"});
             if let Some(at) = expires {
                 entry["tokenExpiresAt"] = json!(at.format(&Rfc3339).unwrap());
             }
             fs::write(src.path().join("token"), format!("{token}\n")).unwrap();
-            let status = json!({"hosts": {&host: [entry]}}).to_string();
+            let status = json!({"hosts": {host: [entry]}}).to_string();
             fs::write(src.path().join("status.json"), status).unwrap();
         };
         let held = || fs::read_to_string(dst.path().join("token")).unwrap();
         let managed = || is_lease_managed("gh", Some(dst.path()));
 
         source("gho_plain", None);
-        let plain = export_credential("gh", &src_ctx).await.unwrap();
+        let plain = export_verified_credential("gh", &src_ctx, Some(&verified))
+            .await
+            .unwrap();
         assert!(plain.expires_at.unwrap() > now.unix_timestamp() + 3600);
         source("gho_old", Some(now - time::Duration::minutes(1)));
-        assert!(export_credential("gh", &src_ctx).await.is_err());
+        assert!(
+            export_verified_credential("gh", &src_ctx, Some(&verified))
+                .await
+                .is_err()
+        );
         source("gho_1", Some(now + time::Duration::hours(8)));
-        let bundle = export_credential("gh", &src_ctx).await.unwrap();
+        let bundle = export_verified_credential("gh", &src_ctx, Some(&verified))
+            .await
+            .unwrap();
         assert_eq!(bundle.mode, SyncMode::Lease);
         assert_eq!(bundle.expires_at, Some(now.unix_timestamp() + 8 * 3600));
 
@@ -1733,7 +2076,9 @@ esac
         assert!(managed());
 
         source("gho_2", Some(now + time::Duration::hours(16)));
-        let renewed = export_credential("gh", &src_ctx).await.unwrap();
+        let renewed = export_verified_credential("gh", &src_ctx, Some(&verified))
+            .await
+            .unwrap();
         for (group, accepted) in [("other", false), ("grp", true)] {
             let result = import_credential(&renewed, &dst_ctx, Some(group), true).await;
             assert_eq!(result.unwrap(), accepted, "{group}");
@@ -1755,6 +2100,12 @@ esac
             .await
             .unwrap();
         assert!(managed());
+        settle_gh_lease(&dst_ctx, Unauthenticated).await;
+        assert!(
+            managed(),
+            "an unrelated host check must not clear this lease"
+        );
+        fs::remove_file(dst.path().join("token")).unwrap();
         settle_gh_lease(&dst_ctx, Unauthenticated).await;
         assert!(!managed());
     }
@@ -1779,12 +2130,16 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
         fs::write(src.path().join("renewed.json"), login("new", now + 28_800)).unwrap();
 
         save(&creds, login("fresh", now + 900).as_bytes()).unwrap();
-        let bundle = export_credential("claude", &ctx).await.unwrap();
+        let bundle = export_verified_credential("claude", &ctx, None)
+            .await
+            .unwrap();
         assert_eq!(bundle.payload["claudeAiOauth"]["accessToken"], "fresh");
 
         for left in [240, -600] {
             save(&creds, login("old", now + left).as_bytes()).unwrap();
-            let bundle = export_credential("claude", &ctx).await.unwrap();
+            let bundle = export_verified_credential("claude", &ctx, None)
+                .await
+                .unwrap();
             assert_eq!(bundle.payload["claudeAiOauth"]["accessToken"], "new");
         }
     }
@@ -1818,7 +2173,9 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
             br#"{"mcpOAuth":{"local":"keep"}}"#,
         )
         .unwrap();
-        let claude_bundle = export_credential("claude", &src_ctx).await.unwrap();
+        let claude_bundle = export_verified_credential("claude", &src_ctx, None)
+            .await
+            .unwrap();
         assert!(
             claude_bundle.payload["claudeAiOauth"]
                 .get("refreshToken")
@@ -1870,7 +2227,9 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
             .format(&Rfc3339)
             .unwrap();
         save(
-            &src.path().join(".aws/login/cache/session.json"),
+            &src.path()
+                .join(".aws/login/cache")
+                .join(crate::providers::tools::aws::cache_filename(AWS_CALLER)),
             serde_json::to_vec(&json!({
                 "accessToken": {
                     "accessKeyId": "ASIA1",
@@ -1884,7 +2243,14 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
             .as_slice(),
         )
         .unwrap();
-        let aws_bundle = export_credential("aws", &src_ctx).await.unwrap();
+        save(
+            &src.path().join("current-aws.json"),
+            br#"{"AccessKeyId":"ASIA1","SecretAccessKey":"SEC1","SessionToken":"TOK1"}"#,
+        )
+        .unwrap();
+        let aws_bundle = export_verified_credential("aws", &src_ctx, None)
+            .await
+            .unwrap();
         assert!(aws_bundle.payload.get("refreshToken").is_none());
         assert!(aws_bundle.expires_at.is_some());
         save(
@@ -1902,10 +2268,19 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
         assert!(dst_aws.contains("[prod]"));
         assert!(dst_aws.contains("PRODKEY"));
         assert!(dst_aws.contains("aws_access_key_id = ASIA1"));
+        let creds_path = dst.path().join(".aws/credentials");
+        let edited = dst_aws.replace("PRODKEY", "UPDATED-PRODKEY");
+        save(&creds_path, edited.as_bytes()).unwrap();
+        assert!(is_lease_managed("aws", Some(dst.path())));
         assert!(
             import_credential(&aws_bundle, &dst_ctx, Some("grp2"), true)
                 .await
                 .unwrap()
+        );
+        assert!(
+            fs::read_to_string(&creds_path)
+                .unwrap()
+                .contains("UPDATED-PRODKEY")
         );
         assert!(
             !import_credential(&aws_bundle, &dst_ctx, Some("other"), true)
@@ -1953,9 +2328,7 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
         let cache_file = src
             .path()
             .join(".aws/login/cache")
-            .join(aws::cache_filename(
-                "arn:aws:sts::123456789012:assumed-role/Admin/dana",
-            ));
+            .join(aws::cache_filename(AWS_CALLER));
         save(
             &src.path().join(".aws/config"),
             b"[default]\nlogin_session = arn:aws:sts::123456789012:assumed-role/Admin/dana\n",
@@ -1979,7 +2352,9 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
             .as_slice(),
         )
         .unwrap();
-        let err = export_credential("aws", &src_ctx).await.unwrap_err();
+        let err = export_verified_credential("aws", &src_ctx, None)
+            .await
+            .unwrap_err();
         assert!(
             err.to_string().contains("12-hour limit"),
             "unexpected error: {err}"
@@ -2004,7 +2379,31 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
             .as_slice(),
         )
         .unwrap();
-        let bundle = export_credential("aws", &src_ctx).await.unwrap();
+        let stray = cache_file.with_file_name("unrelated-session.json");
+        fs::rename(&cache_file, &stray).unwrap();
+        let missing = export_verified_credential("aws", &src_ctx, None)
+            .await
+            .unwrap_err();
+        assert!(
+            missing
+                .to_string()
+                .contains("no AWS login cache for the verified profile")
+        );
+        fs::rename(&stray, &cache_file).unwrap();
+        let current = src.path().join("current-aws.json");
+        save(
+            &current,
+            br#"{"AccessKeyId":"OTHER","SecretAccessKey":"SECFRESH","SessionToken":"TOKFRESH"}"#,
+        )
+        .unwrap();
+        let mismatch = export_verified_credential("aws", &src_ctx, None)
+            .await
+            .unwrap_err();
+        assert!(mismatch.to_string().contains("does not match"));
+        save(&current, br#"{"AccessKeyId":"ASIAFRESH","SecretAccessKey":"SECFRESH","SessionToken":"TOKFRESH"}"#).unwrap();
+        let bundle = export_verified_credential("aws", &src_ctx, None)
+            .await
+            .unwrap();
         assert_eq!(bundle.expires_at, Some(expected_session_exp));
         assert_eq!(
             bundle
@@ -2053,9 +2452,10 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
             .as_slice(),
         )
         .unwrap();
-        let docker_bundle = export_credential("docker", &test_ctx(src.path(), &docker_bin))
-            .await
-            .unwrap();
+        let docker_bundle =
+            export_verified_credential("docker", &test_ctx(src.path(), &docker_bin), None)
+                .await
+                .unwrap();
         assert_eq!(docker_bundle.payload["username"], "alice");
         import_credential(
             &docker_bundle,
@@ -2074,7 +2474,7 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
 
         // Unsupported provider rejected
         assert!(
-            export_credential("agy", &test_ctx(src.path(), &docker_bin))
+            export_verified_credential("agy", &test_ctx(src.path(), &docker_bin), None)
                 .await
                 .is_err()
         );

@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-31 12:00
+  last_modified: 2026-12-31 12:15
   status: current
 ---
 
@@ -41,7 +41,7 @@ selector applies to one operation and does not change another tool's environment
    `printf '%s' "$USER_INPUT" | AGENT=1 agent-auth session submit <id> --input-stdin --json`.
    For an expected secret (`expected_input.kind = "secret"`, such as OpenCode API-key sign-in), send the
    secret only through stdin or the masked dashboard field, never through `--input`, chat or logs.
-5. Abandon with `AGENT=1 agent-auth session cancel <id> --json`.
+5. Abandon with `AGENT=1 agent-auth session cancel <id> --json`. Cancellation waits for provider cleanup and returns an error if cleanup fails.
 
 Provider rules:
 

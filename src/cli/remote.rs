@@ -379,6 +379,9 @@ pub async fn execute(
             format!("Complete approval and run remote status {}", snap.provider)
         };
     }
+    if action == "cancel" {
+        return super::handle_session_terminal_result(out, snap, format, home);
+    }
     render::render_session_snapshot(out, &snap, format, home)?;
     Ok(0)
 }

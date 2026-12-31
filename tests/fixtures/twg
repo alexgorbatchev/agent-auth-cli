@@ -10,6 +10,7 @@ if [ -n "${TWG_SITE:-}" ]; then
 fi
 if [ -n "${TWG_PROFILE:-}" ]; then
   [ "$1" = --profile ] && [ "$2" = "$TWG_PROFILE" ] || exit 1
+  [ "$2" != PERSONAL ] || exit 1
   shift 2
 fi
 case "$verb $*" in

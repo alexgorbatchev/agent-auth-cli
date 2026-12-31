@@ -54,6 +54,9 @@ impl ProviderContext {
     }
 }
 
+/// The worker waits this long for the provider to finish cancellation cleanup.
+pub(crate) const LOGIN_CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub enum LoginCommand {
     Submit {
         input: String,

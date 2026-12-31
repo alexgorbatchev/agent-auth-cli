@@ -326,10 +326,16 @@ impl ProviderAdapter for TwgProvider {
                 "Unset the Atlassian environment token before selecting a stored profile.",
             ));
         }
-        let accounts = account_list(ctx, limit).await.unwrap_or_default();
-        if let Some(selector) = ctx.account.as_deref() {
-            super::select_account(&accounts, selector)?;
-        }
+        let accounts = account_list(ctx, limit).await;
+        let mut selected = ctx.clone();
+        let accounts = if let Some(selector) = ctx.account.as_deref() {
+            let accounts = accounts?;
+            selected.account = Some(super::select_account(&accounts, selector)?.id.clone());
+            accounts
+        } else {
+            accounts.unwrap_or_default()
+        };
+        let ctx = &selected;
         let result = report(ctx, "whoami", limit).await?;
         let mut status = ProviderStatusReport {
             schema_version: SCHEMA_VERSION,
@@ -382,11 +388,12 @@ impl ProviderAdapter for TwgProvider {
     }
 
     async fn logout(&self, ctx: &ProviderContext, limit: Duration) -> Result<()> {
+        let mut selected = ctx.clone();
         if let Some(selector) = ctx.account.as_deref() {
             let accounts = account_list(ctx, limit).await?;
-            super::select_account(&accounts, selector)?;
+            selected.account = Some(super::select_account(&accounts, selector)?.id.clone());
         }
-        let result = report(ctx, "logout", limit).await?;
+        let result = report(&selected, "logout", limit).await?;
         if result["success"] != true
             || result["delegated"] == true
             || !(result["credentialsCleared"] == true || result["nothingToRemove"] == true)

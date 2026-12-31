@@ -939,7 +939,7 @@ async fn handle_session_submit(config: &McpConfig, args: &Map<String, Value>) ->
 async fn handle_session_cancel(config: &McpConfig, args: &Map<String, Value>) -> Result<Value> {
     let session_id = req_str(args, "session_id")?;
     let snapshot = client::cancel_session(&config.runtime_dir, session_id).await?;
-    Ok(serde_json::to_value(snapshot)?)
+    finalize_session_snapshot(snapshot)
 }
 
 async fn handle_dashboard_status(config: &McpConfig) -> Result<Value> {
@@ -1014,7 +1014,7 @@ async fn handle_remote_cancel(config: &McpConfig, args: &Map<String, Value>) -> 
     let session_id = req_str(args, "session_id")?;
     let machine = opt_str(args, "machine")?;
     let snap = cli.cancel(session_id, machine).await?;
-    Ok(serde_json::to_value(snap)?)
+    finalize_session_snapshot(snap)
 }
 
 async fn handle_remote_receive(config: &McpConfig, args: &Map<String, Value>) -> Result<Value> {

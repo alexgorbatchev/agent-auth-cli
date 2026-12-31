@@ -57,8 +57,7 @@ struct ProviderEntry {
     checking: bool,
     checked_at: Option<String>,
     report: Option<ProviderStatusReport>,
-    /// Incremented when a switch publishes a new selection so older checks cannot overwrite it.
-    status_epoch: u64,
+    check_generation: u64,
     /// Non-terminal sessions keyed by id, each with its worker's creation time.
     live: BTreeMap<String, (String, SessionSnapshot)>,
     last_terminal: Option<SessionSnapshot>,
@@ -68,6 +67,7 @@ struct ProviderEntry {
 
 impl ProviderEntry {
     fn finish_check(&mut self, report: Option<ProviderStatusReport>) {
+        self.check_generation = self.check_generation.wrapping_add(1);
         self.checking = false;
         match report {
             Some(report) => {
@@ -78,14 +78,6 @@ impl ProviderEntry {
                 self.checked_at = None;
                 self.report = None;
             }
-        }
-    }
-
-    fn finish_check_at(&mut self, report: Option<ProviderStatusReport>, epoch: u64) {
-        if self.status_epoch == epoch {
-            self.finish_check(report);
-        } else {
-            self.checking = false;
         }
     }
 
@@ -278,7 +270,6 @@ impl Dashboard {
             .expect("every registered provider has an entry");
         let result = f(entry);
         let card = self.build_card(&inner, id);
-        drop(inner);
         self.emit(&card);
         (card, result)
     }
@@ -334,26 +325,39 @@ impl Dashboard {
             if !had_check && !had_report {
                 return Ok(card);
             }
-            drop(inner);
             self.emit(&card);
             return Ok(card);
         }
-        let epoch = {
+        let generation = {
             let entry = inner
                 .providers
                 .get_mut(&id)
                 .expect("every registered provider has an entry");
             entry.checking = true;
-            entry.status_epoch
+            entry.check_generation = entry.check_generation.wrapping_add(1);
+            entry.check_generation
         };
         let card = self.build_card(&inner, &id);
-        drop(inner);
         self.emit(&card);
+        drop(inner);
 
         let this = Arc::clone(self);
         self.spawn_job(async move {
             let report = this.run_status(adapter.as_ref()).await;
-            this.update(adapter.id(), |entry| entry.finish_check_at(report, epoch));
+            let _guard = this.login_locks[adapter.id()].lock().await;
+            if lock(&this.inner).providers[adapter.id()].check_generation != generation {
+                return;
+            }
+            this.settle_lease(adapter.as_ref(), report.as_ref()).await;
+            let mut inner = lock(&this.inner);
+            let entry = inner
+                .providers
+                .get_mut(adapter.id())
+                .expect("registered provider");
+            if entry.check_generation == generation {
+                entry.finish_check(report);
+                this.emit(&this.build_card(&inner, adapter.id()));
+            }
         });
         Ok(card)
     }
@@ -372,15 +376,7 @@ impl Dashboard {
 
     async fn run_status(&self, adapter: &dyn ProviderAdapter) -> Option<ProviderStatusReport> {
         let result = match self.context(adapter) {
-            Ok(ctx) => {
-                let result = adapter.status(&ctx, CHECK_TIMEOUT).await;
-                if adapter.id() == "gh"
-                    && let Ok(report) = &result
-                {
-                    super::sync::settle_gh_lease(&ctx, report.status).await;
-                }
-                result
-            }
+            Ok(ctx) => adapter.status(&ctx, CHECK_TIMEOUT).await,
             Err(err) => Err(err),
         };
         match result {
@@ -394,6 +390,19 @@ impl Dashboard {
                 accounts: Vec::new(),
                 error: Some(err.to_detail(self.home())),
             }),
+        }
+    }
+
+    async fn settle_lease(
+        &self,
+        adapter: &dyn ProviderAdapter,
+        report: Option<&ProviderStatusReport>,
+    ) {
+        if adapter.id() == "gh"
+            && let Some(report) = report
+            && let Ok(ctx) = self.context(adapter)
+        {
+            super::sync::settle_gh_lease(&ctx, report.status).await;
         }
     }
 
@@ -456,29 +465,22 @@ impl Dashboard {
                 serde_json::json!({ "error": "provider not enabled on source host" }),
             );
         };
+        let _guard = self.login_locks[adapter.id()].lock().await;
+        if self.card(adapter.id()).logout.state == LogoutState::Running
+            || self.active_session(adapter.id()).await.is_some()
+        {
+            return (
+                423,
+                serde_json::json!({ "error": "provider has an active sign-in or sign-out" }),
+            );
+        }
         let Ok(ctx) = self.context(adapter.as_ref()) else {
             return (
                 422,
                 serde_json::json!({ "error": "provider CLI is not available on source host" }),
             );
         };
-        if adapter.supports_accounts() {
-            let verified = match adapter.status(&ctx, CHECK_TIMEOUT).await {
-                Ok(report) if report.status == ProviderAuthState::Authenticated => {
-                    report.accounts.len() == 1
-                }
-                _ => false,
-            };
-            if !verified {
-                return (
-                    422,
-                    serde_json::json!({
-                        "error": "source must have exactly one verified account to export credentials"
-                    }),
-                );
-            }
-        }
-        match super::sync::export_credential(provider, &ctx).await {
+        match super::sync::export_credential(adapter.id(), &ctx).await {
             Ok(bundle) => (
                 200,
                 serde_json::to_value(&bundle).unwrap_or(serde_json::Value::Null),
@@ -526,6 +528,7 @@ impl Dashboard {
             Err(err) => return (422, serde_json::json!({ "error": err.to_string() })),
         }
         let report = self.run_status(adapter.as_ref()).await;
+        self.settle_lease(adapter.as_ref(), report.as_ref()).await;
         let ok = report
             .as_ref()
             .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
@@ -567,10 +570,8 @@ impl Dashboard {
                 "Status check failed",
             )
         })?;
-        self.update(&id, |entry| {
-            entry.status_epoch = entry.status_epoch.wrapping_add(1);
-            entry.finish_check(Some(report.clone()));
-        });
+        self.settle_lease(adapter.as_ref(), Some(&report)).await;
+        self.update(&id, |entry| entry.finish_check(Some(report.clone())));
         Ok(report)
     }
 
@@ -973,6 +974,7 @@ mod tests {
 
     #[tokio::test]
     async fn credential_export_refuses_an_unverifiable_account_probe() {
+        use sha2::{Digest, Sha256};
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::Builder::new()
             .prefix("aas-")
@@ -981,14 +983,14 @@ mod tests {
         let home = tmp.path().join("home");
         fs::create_dir_all(&home).unwrap();
         let amp = tmp.path().join("amp");
-        fs::write(&amp, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::write(&amp, "#!/bin/sh\n[ \"$*\" = 'account list --json' ] || exit 1\n/bin/cat \"$HOME/accounts.json\"\n").unwrap();
         fs::set_permissions(&amp, fs::Permissions::from_mode(0o755)).unwrap();
         let dashboard = Dashboard::new(DashboardSettings {
             auth: AuthMode::None,
             providers: vec!["amp".into()],
             runtime_dir: tmp.path().join("rt"),
             worker_exe: PathBuf::from("/bin/true"),
-            provider_home: Some(home),
+            provider_home: Some(home.clone()),
             provider_bins: BTreeMap::from([("amp".into(), amp)]),
             fold_home: None,
         })
@@ -1001,6 +1003,62 @@ mod tests {
                 .unwrap()
                 .contains("exactly one verified account")
         );
+        let data_dir = home.join(".local/share/amp");
+        fs::create_dir_all(&data_dir).unwrap();
+        let account_key = "account-key";
+        fs::write(
+            data_dir.join("secrets.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "apiKey@https://ampcode.com/": account_key,
+                "apiKey@https://other.example.test/": "other-key"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let accounts = home.join("accounts.json");
+        fs::write(
+            &accounts,
+            r#"{"accounts":[{"active":true,"email":"dana@example.com","userID":"user-1"},{"active":false}]}"#,
+        )
+        .unwrap();
+        let (status, _) = dashboard.export_credential("amp").await;
+        assert_eq!(status, 422);
+
+        fs::write(
+            &accounts,
+            r#"{"accounts":[{"active":true,"email":"dana@example.com"}]}"#,
+        )
+        .unwrap();
+        let (status, body) = dashboard.export_credential("amp").await;
+        assert_eq!(status, 422);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("file-backed Amp API key")
+        );
+
+        let fingerprint: String = Sha256::digest(account_key.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let account_id = format!("credential:{fingerprint}");
+        fs::write(
+            &accounts,
+            serde_json::to_vec(&serde_json::json!({
+                "accounts": [{"active": true, "email": "dana@example.com", "userID": account_id}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (status, body) = dashboard.export_credential("amp").await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            body["payload"],
+            serde_json::json!({"secrets": {"apiKey@https://ampcode.com/": account_key}})
+        );
+        dashboard.update("amp", |entry| entry.logout_running = true);
+        assert_eq!(dashboard.export_credential("amp").await.0, 423);
         dashboard.stop().await;
 
         let rejected = Dashboard::new(DashboardSettings {
@@ -1039,11 +1097,23 @@ mod tests {
         };
         fs::write(home.join("status"), status("dana")).unwrap();
         fs::write(home.join("status-alt"), status("alt")).unwrap();
-        fs::write(home.join("slow-first"), "").unwrap();
+        fs::write(home.join("delay"), "first").unwrap();
         let gh = tmp.path().join("gh");
         fs::write(
             &gh,
-            "#!/bin/sh\ncase \"$1 $2\" in\n  'auth status') old=$(/bin/cat \"$HOME/status\"); if [ -f \"$HOME/slow-first\" ] && [ ! -f \"$HOME/slow-started\" ]; then /usr/bin/touch \"$HOME/slow-started\"; /bin/sleep 0.4; printf '%s' \"$old\"; else printf '%s' \"$old\"; fi ;;\n  'auth switch') case \"$*\" in *'--user alt'*) /bin/cp \"$HOME/status-alt\" \"$HOME/status\" ;; *) exit 1 ;; esac ;;\n  *) exit 1 ;;\nesac\n",
+            r#"#!/bin/sh
+case "$1 $2" in
+  'auth status')
+    old=$(/bin/cat "$HOME/status")
+    gate=$(/bin/cat "$HOME/delay" 2>/dev/null)
+    if [ -n "$gate" ] && /bin/mkdir "$HOME/$gate-started" 2>/dev/null; then
+      while [ ! -f "$HOME/$gate-release" ]; do /bin/sleep 0.02; done
+    fi
+    printf '%s' "$old" ;;
+  'auth switch') case "$*" in *'--user alt'*) /bin/cp "$HOME/status-alt" "$HOME/status" ;; *) exit 1 ;; esac ;;
+  *) exit 1 ;;
+esac
+"#,
         )
         .unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1057,22 +1127,48 @@ mod tests {
             fold_home: None,
         })
         .unwrap();
-        dashboard.check("gh").unwrap();
-        for _ in 0..100 {
-            if home.join("slow-started").exists() {
-                break;
+        let wait_started = |phase: &'static str| {
+            let path = home.join(format!("{phase}-started"));
+            async move {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    while !path.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .unwrap();
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(home.join("slow-started").exists());
+        };
+        dashboard.check("gh").unwrap();
+        wait_started("first").await;
         let switched = dashboard.switch_account("gh", "alt").await.unwrap();
         assert_eq!(switched.account.unwrap().login.as_deref(), Some("alt"));
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        let card = dashboard.card("gh");
+        fs::write(home.join("delay"), "second").unwrap();
+        dashboard.check("gh").unwrap();
+        wait_started("second").await;
+        fs::write(home.join("first-release"), "").unwrap();
+        let wait_finished = || async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(result) = lock(&dashboard.jobs).try_join_next() {
+                        result.unwrap();
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        wait_finished().await;
+        let card = dashboard.check("gh").unwrap();
+        assert_eq!(card.check.state, CheckState::Checking);
         let report = card.check.report.unwrap();
         assert_eq!(report.account.unwrap().login.as_deref(), Some("alt"));
         assert!(report.accounts.iter().any(|a| a.id == "alt" && a.active));
-        assert_eq!(card.check.state, CheckState::Idle);
+        fs::write(home.join("second-release"), "").unwrap();
+        wait_finished().await;
+        assert_eq!(dashboard.card("gh").check.state, CheckState::Idle);
         dashboard.stop().await;
     }
 

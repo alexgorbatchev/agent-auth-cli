@@ -5,7 +5,7 @@ use crate::{
         AuthMethod, ExpectedInput, ExpectedInputKind, SCHEMA_VERSION, SessionSnapshot,
         SessionState, StartupAck, WorkerRequest, WorkerResponse, now_rfc3339, rfc3339_after,
     },
-    providers::{LoginCommand, ProviderRegistry},
+    providers::{LOGIN_CLEANUP_TIMEOUT, LoginCommand, ProviderRegistry},
     sandbox::Sandbox,
     session::store::{self, SessionMeta},
 };
@@ -111,7 +111,8 @@ pub async fn start_detached_session(opts: &StartSessionOptions) -> Result<Sessio
 
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
-    let wait_budget = Duration::from_secs(opts.start_timeout_secs.saturating_add(5));
+    let wait_budget =
+        Duration::from_secs(opts.start_timeout_secs.saturating_add(5)) + LOGIN_CLEANUP_TIMEOUT;
     let read_res = tokio::time::timeout(wait_budget, reader.read_line(&mut line)).await;
 
     match read_res {
@@ -232,8 +233,6 @@ pub async fn run_worker_inner(
         expires_at: expires_at_str.clone(),
         target_account: args.account.clone(),
     };
-    store::write_meta(&args.runtime_dir, &meta)?;
-
     let initial_snapshot = SessionSnapshot {
         schema_version: SCHEMA_VERSION,
         session_id: args.session_id.clone(),
@@ -249,9 +248,26 @@ pub async fn run_worker_inner(
         error: None,
     };
 
-    let ack_line = serde_json::to_string(&StartupAck::Ready(Box::new(initial_snapshot.clone())))?;
-    writeln!(startup_out, "{ack_line}")?;
-    startup_out.flush()?;
+    let publish = (|| -> Result<()> {
+        store::write_meta(&args.runtime_dir, &meta)?;
+        let ack_line =
+            serde_json::to_string(&StartupAck::Ready(Box::new(initial_snapshot.clone())))?;
+        writeln!(startup_out, "{ack_line}")?;
+        startup_out.flush()?;
+        Ok(())
+    })();
+    if let Err(err) = publish {
+        let (commands, receiver) = mpsc::channel(1);
+        let (reply, _ack) = oneshot::channel();
+        let _ = commands.try_send(LoginCommand::Cancel { reply });
+        return match tokio::time::timeout(LOGIN_CLEANUP_TIMEOUT, active.run(receiver)).await {
+            Ok(Err(AuthError::Cancelled) | Ok(_)) => Err(err),
+            Ok(Err(cleanup_error)) => Err(cleanup_error),
+            Err(_) => Err(AuthError::Timeout(
+                "Provider did not finish sign-in cleanup".into(),
+            )),
+        };
+    }
     if detach_stdout_after_ack {
         redirect_stdout_to_devnull();
     }
@@ -261,7 +277,7 @@ pub async fn run_worker_inner(
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(4);
 
     let bg_state_tx = state_tx.clone();
-    let provider_handle = tokio::spawn(async move {
+    let mut provider_handle = tokio::spawn(async move {
         let outcome = active.run(cmd_rx).await;
         bg_state_tx.send_modify(|snap| {
             if snap.status.is_terminal() {
@@ -295,7 +311,8 @@ pub async fn run_worker_inner(
     let mut sigterm =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
 
-    loop {
+    let mut shutdown_state = state_rx.clone();
+    let expired = loop {
         tokio::select! {
             accept_res = listener.accept() => {
                 if let Ok((stream, _)) = accept_res {
@@ -319,46 +336,65 @@ pub async fn run_worker_inner(
                     sleep.as_mut().await;
                 }
             }, if post_complete_sleep.is_some() => {
-                break;
+                break false;
             }
             _ = &mut ttl_sleep => {
-                let (reply_tx, reply_rx) = oneshot::channel();
-                let _ = cmd_tx.send(LoginCommand::Cancel { reply: reply_tx }).await;
-                let _ = tokio::time::timeout(Duration::from_secs(2), reply_rx).await;
-                state_tx.send_modify(|snap| {
-                    if !snap.status.is_terminal() {
-                        snap.status = SessionState::Expired;
-                    }
-                });
-                break;
+                break true;
             }
             _ = shutdown_rx.recv() => {
                 // Allow response flush to settle before tearing down socket.
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                break;
+                break false;
             }
             _ = tokio::signal::ctrl_c() => {
-                let (reply_tx, reply_rx) = oneshot::channel();
-                let _ = cmd_tx.send(LoginCommand::Cancel { reply: reply_tx }).await;
-                let _ = tokio::time::timeout(Duration::from_secs(2), reply_rx).await;
-                break;
+                break false;
             }
             _ = async {
                 if let Some(sig) = sigterm.as_mut() {
                     sig.recv().await;
                 }
             }, if sigterm.is_some() => {
-                let (reply_tx, reply_rx) = oneshot::channel();
-                let _ = cmd_tx.send(LoginCommand::Cancel { reply: reply_tx }).await;
-                let _ = tokio::time::timeout(Duration::from_secs(2), reply_rx).await;
-                break;
+                break false;
             }
         }
-    }
+    };
 
-    drop(cmd_tx);
-    let _ = tokio::time::timeout(Duration::from_secs(3), provider_handle).await;
+    if !shutdown_state.borrow().status.is_terminal()
+        && cancel_login(&cmd_tx, &mut shutdown_state).await.is_err()
+    {
+        provider_handle.abort();
+    }
+    if expired {
+        state_tx.send_modify(|snap| {
+            if snap.status == SessionState::Cancelled || !snap.status.is_terminal() {
+                snap.status = SessionState::Expired;
+            }
+        });
+    }
+    let _ = (&mut provider_handle).await;
     Ok(())
+}
+
+async fn cancel_login(
+    commands: &mpsc::Sender<LoginCommand>,
+    state: &mut watch::Receiver<SessionSnapshot>,
+) -> Result<SessionSnapshot> {
+    if state.borrow().status.is_terminal() {
+        return Ok(state.borrow().clone());
+    }
+    let (reply, _ack) = oneshot::channel();
+    match tokio::time::timeout(LOGIN_CLEANUP_TIMEOUT, async {
+        let _ = commands.send(LoginCommand::Cancel { reply }).await;
+        state
+            .wait_for(|snap| snap.status.is_terminal())
+            .await
+            .map(|snap| snap.clone())
+    })
+    .await
+    {
+        Ok(Ok(snapshot)) => Ok(snapshot),
+        _ => Err(AuthError::Timeout("waiting for sign-in cleanup".into())),
+    }
 }
 
 async fn handle_client(
@@ -396,24 +432,18 @@ async fn handle_client(
             let _ =
                 write_response(&mut write_half, &WorkerResponse::Snapshot(Box::new(snap))).await;
         }
-        WorkerRequest::Cancel => {
-            let current = state_rx.borrow().clone();
-            if !current.status.is_terminal() {
-                let (reply_tx, reply_rx) = oneshot::channel();
-                let _ = cmd_tx.send(LoginCommand::Cancel { reply: reply_tx }).await;
-                let _ = tokio::time::timeout(Duration::from_secs(4), reply_rx).await;
-                state_tx.send_modify(|snap| {
-                    if !snap.status.is_terminal() {
-                        snap.status = SessionState::Cancelled;
-                        snap.error = None;
-                    }
-                });
+        WorkerRequest::Cancel => match cancel_login(&cmd_tx, &mut state_rx).await {
+            Ok(snap) => {
+                let _ = write_response(&mut write_half, &WorkerResponse::Snapshot(Box::new(snap)))
+                    .await;
+                let _ = shutdown_tx.send(()).await;
             }
-            let snap = state_rx.borrow().clone();
-            let _ =
-                write_response(&mut write_half, &WorkerResponse::Snapshot(Box::new(snap))).await;
-            let _ = shutdown_tx.send(()).await;
-        }
+            Err(err) => {
+                let _ =
+                    write_response(&mut write_half, &WorkerResponse::Error(err.to_detail(None)))
+                        .await;
+            }
+        },
         WorkerRequest::Watch => loop {
             let snap = state_rx.borrow_and_update().clone();
             let done = snap.status.is_terminal();

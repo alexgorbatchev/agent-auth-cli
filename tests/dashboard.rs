@@ -53,6 +53,7 @@ if args[:2] == ["auth", "status"]:
     sys.exit(0)
 
 if args[:2] == ["auth", "logout"]:
+    open(os.path.join(home, "logout-ran"), "a").close()
     if os.path.exists(state):
         os.remove(state)
     sys.exit(0)
@@ -294,11 +295,16 @@ impl Server {
     }
 
     async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        self.post_raw(path, body.to_string()).await
+    }
+
+    async fn post_raw(&self, path: &str, body: impl Into<reqwest::Body>) -> (StatusCode, Value) {
         let mut req = self
             .http
             .post(format!("{}{path}", self.base))
             .header(header::ORIGIN, &self.base)
-            .json(&body);
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body);
         if let Some(cookie) = &self.cookie {
             req = req.header(header::COOKIE, cookie);
         }
@@ -835,6 +841,16 @@ async fn login_submit_cancel_dismiss_and_logout_stream_over_sse() {
     let card = server.card("claude").await;
     assert_eq!(card["session"]["status"], "cancelled");
 
+    let (status, rejected) = server
+        .post_raw(
+            "/api/providers/claude/logout",
+            r#"{"account":"work","account":null}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(rejected["error"]["code"], "invalid_input");
+    assert!(!fx.home.join("logout-ran").exists());
+    assert!(fx.home.join(".claude-auth.json").exists());
     let (status, card) = server.post("/api/providers/claude/logout", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(card["logout"]["state"], "running");
@@ -1615,6 +1631,16 @@ async fn twg_hub_uses_only_the_selected_machine_profile() {
         provider(&signed_in, "twg")["descriptor"]["supports_usage"],
         false
     );
+    let (status, rejected) = hub
+        .server
+        .post_raw(
+            "/api/machines/build-box/providers/twg/logout",
+            r#"{"account":"work","account":null}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(rejected["error"]["code"], "invalid_input");
+    assert!(fx.home.join("identity").exists());
     let (status, _) = hub
         .server
         .post("/api/machines/build-box/providers/twg/logout", json!({}))

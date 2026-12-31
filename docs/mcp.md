@@ -100,7 +100,7 @@ Unknown JSON-RPC methods (`-32601`), malformed JSON (`-32700`), invalid request 
 | `provider_logout` | destructive | `provider` | `timeout_secs` (15), `account`, `home`, `provider_bin` | Signs out using the provider's native logout command, optionally targeting one profile. |
 | `provider_switch` | write (idempotent) | `provider`, `account` | `timeout_secs` (15), `home`, `provider_bin` | Changes the stored active account on a provider that supports native switching and returns its refreshed status. |
 
-`account` is an opaque selector from a listed account in `provider_status`; `provider_switch` and invalid selectors return `invalid_input`. `provider_login` with an `account` re-authenticates that stored account where the CLI supports targeting (for `twg`, a new safe profile name creates a profile). Omitting `account` adds or refreshes through the native flow.
+`account` is an opaque selector from a listed account in `provider_status`. Invalid selectors return `invalid_input`. `provider_login` with an `account` re-authenticates that stored account where the CLI supports targeting (for `twg`, a new safe profile name creates a profile). Omitting `account` adds or refreshes through the native flow.
 
 For `issue-tracker` (alias `issue-tracker-cli`), discovery requires both Issue Tracker and GitHub CLI. A `provider_bin` override selects the `gh` executable. `provider_status` checks the selected GitHub.com login for the `project` scope without reading issues. A stored login missing that scope reports `unauthenticated` with reason `access_denied`. An environment token missing that scope reports `credential_conflict`.
 
@@ -116,7 +116,7 @@ For providers with `supports_accounts` (`gh`, `gcloud`, `amp`, `twg`, `aws`, `ai
 | `session_status` | read-only | `session_id` | — | Non-blocking poll of an active session's current `SessionSnapshot`. |
 | `session_wait` | read-only | `session_id` | `timeout_secs` (30, max 300) | Bounded wait for completion; returns the current `SessionSnapshot` cleanly if still pending when the timeout elapses, or `isError: true` on `failed`/`expired`. |
 | `session_submit` | write | `session_id` | `input`, `timeout_secs` (30, max 300) | Submits an authorization code, callback URL or API-key secret to the session worker and waits for completion. Secret input is forwarded verbatim and never logged or persisted. |
-| `session_cancel` | destructive | `session_id` | — | Cancels an active session, terminates its worker process group, and removes its socket and metadata. |
+| `session_cancel` | destructive | `session_id` | — | Cancels an active session and waits for provider cleanup before removing its socket and metadata. Reports cleanup failure as `isError: true`. |
 | `dashboard_status` | read-only | — | — | Reports whether a local dashboard is running for the runtime directory (never returns access tokens). |
 
 ### CLI Token Administration
@@ -139,7 +139,7 @@ Requires a scoped CLI bearer token (`url` + `token_file`).
 | `remote_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`\|`api_key`), `account`, `machine`, `url`, `token_file` | Starts a non-blocking sign-in on a remote dashboard or enrolled hub machine using the requested method, optionally targeting a native account selector. |
 | `remote_switch` | write (idempotent) | `provider`, `account` | `machine`, `url`, `token_file` | Changes the stored active account on a remote machine and returns the refreshed status report. |
 | `remote_submit` | write | `session_id`, `input` | `machine`, `url`, `token_file` | Submits a code, callback URL or API-key secret to a remote sign-in session. Secret input is forwarded verbatim and never logged or persisted. |
-| `remote_cancel` | destructive | `session_id` | `machine`, `url`, `token_file` | Cancels a remote sign-in session. |
+| `remote_cancel` | destructive | `session_id` | `machine`, `url`, `token_file` | Cancels a remote sign-in session. Reports cleanup failure as `isError: true`. |
 | `remote_receive` | write (idempotent) | — | `url`, `token_file`, `home`, `provider_bin` | Installs and verifies a hub-managed Codex grant locally using a group-scoped Receive Codex token; preserves independent local logins and never returns the raw grant. |
 | `remote_upgrade_status` | read-only | — | `url`, `token_file` | Shows fleet versions, policies, and rollout progress (requires an upgrade-only hub token). |
 | `remote_upgrade_apply` | write | — | `machine`, `url`, `token_file` | Queues upgrading the hub and automatic machines, or includes a manual `machine`. |
@@ -170,7 +170,7 @@ Requires hub administrator access (`url` + `dashboard_token_file`).
 | `fleet_codex_start` | write | `machines` | `url`, `dashboard_token_file` | Starts a Codex fleet device-code approval on the hub for eligible signed-out machines. |
 | `fleet_codex_status` | read-only | `id` | `url`, `dashboard_token_file` | Polls a Codex fleet approval job's status, challenge, and per-machine delivery results. |
 | `fleet_codex_cancel` | destructive | `id` | `url`, `dashboard_token_file` | Cancels a pending Codex fleet approval job. |
-| `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`airlift`, `amp`, `android-fleet`, `docker`, `fly`, `npm`) or leases credentials that their source renews (`aws`, `claude`, `gh`, `vercel`) from `source` to `targets` in memory over the hub WebSocket. |
+| `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`airlift`, `amp`, `android-fleet`, `docker`, `fly`, `npm`) or leases credentials that their source renews (`aws`, `claude`, `gh`, `vercel`) from `source` to `targets` in memory over the hub WebSocket. Providers with account lists require a single verified active source account. AWS exports only cache credentials matching the native CLI selection. Amp sync requires a file-backed API key whose fingerprint matches the native account ID and the same server on both machines. OAuth sign-ins stay local. |
 
 ### Embedded Skill Documentation
 

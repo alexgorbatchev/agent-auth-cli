@@ -68,17 +68,21 @@ impl Tool {
             Self::Fly => {
                 cmd.env("FLY_NO_UPDATE_CHECK", "1");
             }
-            Self::Aws => {
-                cmd.env("AWS_PAGER", "").env("AWS_CLI_AUTO_PROMPT", "off");
+            Self::Aws => aws::command_env(ctx, &mut cmd),
+            Self::Airlift => {
+                if ctx.home.is_some() && !ctx.extra_env.contains_key("AIRLIFT_CONFIG") {
+                    cmd.env_remove("AIRLIFT_CONFIG");
+                }
+                cmd.env("AGENT", "1");
             }
-            Self::Airlift | Self::AndroidFleet => {
+            Self::AndroidFleet => {
                 cmd.env("AGENT", "1");
             }
             _ => {}
         }
         cmd
     }
-    fn overrides(self) -> bool {
+    fn overrides(self, ctx: &ProviderContext) -> bool {
         let keys: &[&str] = match self {
             Self::Gws => &[
                 "GOOGLE_WORKSPACE_CLI_TOKEN",
@@ -103,11 +107,15 @@ impl Tool {
             Self::Airlift => &["AIRLIFT_TOKEN"],
             Self::AndroidFleet => &["ANDROID_FLEET_TOKEN"],
         };
-        keys.iter()
-            .any(|k| std::env::var_os(k).is_some_and(|s| !s.is_empty()))
+        keys.iter().any(|k| {
+            ctx.extra_env.get(*k).map_or_else(
+                || std::env::var_os(k).is_some_and(|s| !s.is_empty()),
+                |value| !value.is_empty(),
+            )
+        })
     }
     fn login(self, ctx: &ProviderContext) -> Result<Command> {
-        if self.overrides() {
+        if self.overrides(ctx) {
             return Err(self.fail(
                 FailureReason::CredentialConflict,
                 "An environment credential may override the saved account. Remove the override before signing in.",
@@ -225,6 +233,12 @@ impl ProviderAdapter for Tool {
                 .map_err(|_| AuthError::Timeout(format!("{} account check", self.id())))?;
         }
         let ctx = &self.profile_context(ctx)?;
+        if ctx.account.is_some() && self.overrides(ctx) {
+            return Err(self.fail(
+                FailureReason::CredentialConflict,
+                "Remove the environment credential override before selecting a stored account.",
+            ));
+        }
         let outcome = timeout(limit, self.account_status(ctx))
             .await
             .map_err(|_| AuthError::Timeout(format!("{} account check", self.id())))??;
@@ -241,7 +255,7 @@ impl ProviderAdapter for Tool {
             provider: self.id().into(),
             status,
             account,
-            accounts: self.profile_accounts(ctx).unwrap_or_default(),
+            accounts: self.profile_accounts(ctx)?,
             error,
         })
     }
@@ -255,7 +269,7 @@ impl ProviderAdapter for Tool {
             return Err(self.unsupported("switch"));
         }
         let accounts = self.account_list(ctx).await?;
-        let target = super::select_account(&accounts, selector)?.id.clone();
+        let target = self.select_tool_account(&accounts, selector)?.id.clone();
         let mut cmd = self.command(ctx);
         match self {
             Self::Gcloud => {
@@ -288,11 +302,14 @@ impl ProviderAdapter for Tool {
             )));
         }
         let ctx = &self.profile_context(ctx)?;
-        if self.overrides() {
+        if self.overrides(ctx) {
             return Err(self.fail(
                 FailureReason::CredentialConflict,
                 "An environment credential may override the saved account. Remove the override before signing out.",
             ));
+        }
+        if *self == Self::Aws && !aws::uses_default_profile(ctx) {
+            crate::dashboard::sync::scope_aws_lease_to_default(ctx)?;
         }
         let mut cmd = self.command(ctx);
         cmd.arg("logout");
@@ -309,10 +326,7 @@ impl ProviderAdapter for Tool {
                 "Sign-out failed. Check the CLI setup and retry.",
             ));
         }
-        if *self == Self::Aws
-            && aws::active_profile(ctx).as_deref().unwrap_or("default") == "default"
-        {
-            // Fleet leases live in the default profile; signing out another profile must not clear them.
+        if *self == Self::Aws {
             crate::dashboard::sync::clear_aws_lease(ctx)?;
         }
         Ok(())
@@ -338,7 +352,7 @@ impl ProviderAdapter for Tool {
             let accounts = timeout(limit, self.account_list(ctx))
                 .await
                 .map_err(|_| AuthError::Timeout(format!("{} account list", self.id())))??;
-            let canonical = super::select_account(&accounts, selector)?.id.clone();
+            let canonical = self.select_tool_account(&accounts, selector)?.id.clone();
             if *self == Self::Amp {
                 return Err(AuthError::InvalidInput(
                     "Amp sign-in adds the account chosen in the browser. Sign in, then switch accounts."
@@ -352,7 +366,11 @@ impl ProviderAdapter for Tool {
         if *self == Self::Aws {
             // `aws login` refuses a profile that holds access keys, which is how a fleet lease
             // is stored. Keys the user configured are not a lease and stay in place.
-            crate::dashboard::sync::clear_aws_lease(ctx)?;
+            if aws::uses_default_profile(ctx) {
+                crate::dashboard::sync::clear_aws_lease(ctx)?;
+            } else {
+                crate::dashboard::sync::scope_aws_lease_to_default(ctx)?;
+            }
         }
         let stdin_mode = match self {
             Self::Docker | Self::Gcloud | Self::Fly => StdinMode::Pty,

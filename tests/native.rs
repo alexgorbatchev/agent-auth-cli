@@ -246,6 +246,8 @@ case "$*" in
   "auth switch --hostname git.example.com --user octo")
     echo '{"hosts":{"git.example.com":[{"active":true,"state":"success","login":"octo"},{"active":false,"state":"success","login":"other"}]}}' > "$HOME/status" ;;
   "auth switch --hostname git.example.com --user other")
+    [ ! -f "$HOME/restore-fails" ] || exit 8
+    if [ -f "$HOME/restore-slow" ]; then /bin/sleep 4.3; fi
     echo '{"hosts":{"git.example.com":[{"active":false,"state":"success","login":"octo"},{"active":true,"state":"success","login":"other"}]}}' > "$HOME/status" ;;
   "auth login --web --skip-ssh-key"|"auth login --web --skip-ssh-key --hostname git.example.com")
     if [ -f "$HOME/env" ]; then echo "The value of the GH_TOKEN environment variable is being used for authentication." >&2; exit 1; fi
@@ -318,6 +320,65 @@ fn github_checks_active_account_and_redacts_native_errors() {
     fx.cleanup();
 }
 
+#[tokio::test]
+async fn github_restores_the_active_account_when_startup_ack_cannot_be_written() {
+    use agent_auth_cli::{
+        protocol::AuthMethod,
+        session::{
+            store,
+            worker::{WorkerArgs, run_worker_inner},
+        },
+    };
+    use std::io::{self, Write};
+
+    struct BrokenAck;
+    impl Write for BrokenAck {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let fx = Fixture::new("gh", GH);
+    let home = fx.0.path();
+    let runtime = home.join("rt");
+    let status = home.join("status");
+    let session_id = "0123456789abcdef";
+    fs::write(
+        &status,
+        r#"{"hosts":{"git.example.com":[{"active":false,"state":"success","login":"octo"},{"active":true,"state":"success","login":"other"}]}}"#,
+    )
+    .unwrap();
+    let err = run_worker_inner(
+        WorkerArgs {
+            session_id: session_id.into(),
+            runtime_dir: runtime.clone(),
+            provider: "gh".into(),
+            method: AuthMethod::Device,
+            ttl_secs: 10,
+            start_timeout_secs: 5,
+            provider_bin: Some(home.join("gh")),
+            home: Some(home.to_owned()),
+            claude_console: false,
+            claude_sso: false,
+            claude_email: None,
+            account: Some("octo".into()),
+        },
+        &mut BrokenAck,
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "io_error");
+    let state: Value = serde_json::from_slice(&fs::read(&status).unwrap()).unwrap();
+    assert!(state["hosts"]["git.example.com"][1]["active"] == true);
+    assert_eq!(state["hosts"]["git.example.com"][1]["login"], "other");
+    assert!(!store::socket_path(&runtime, session_id).exists());
+    assert!(!store::meta_path(&runtime, session_id).exists());
+}
+
 #[test]
 fn github_waits_for_native_approval_and_checks_the_same_host() {
     let fx = Fixture::new("gh", GH);
@@ -353,6 +414,33 @@ fn github_waits_for_native_approval_and_checks_the_same_host() {
         "provider_failed"
     );
     fx.cleanup();
+}
+
+#[test]
+fn github_cancel_waits_for_slow_restoration_and_surfaces_failure() {
+    for flag in ["restore-slow", "restore-fails"] {
+        let fx = Fixture::new("gh", GH);
+        let home = fx.0.path();
+        fs::write(
+            home.join("status"),
+            r#"{"hosts":{"git.example.com":[{"active":false,"state":"success","login":"octo"},{"active":true,"state":"success","login":"other"}]}}"#,
+        )
+        .unwrap();
+        fs::write(home.join(flag), "").unwrap();
+        let snap = fx.run(&["provider", "login", "gh", "--account", "octo"], None);
+        assert_eq!(snap["status"], "awaiting_input", "{snap}");
+        let id = snap["session_id"].as_str().unwrap();
+        let result = fx.run(&["session", "cancel", id], None);
+        let current = fx.run(&["provider", "status", "gh"], None);
+        if flag == "restore-slow" {
+            assert_eq!(result["status"], "cancelled", "{result}");
+            assert_eq!(current["account"]["login"], "other");
+        } else {
+            assert_eq!(result["error"]["reason"], "command_failed", "{result}");
+            assert_eq!(current["account"]["login"], "octo");
+        }
+        fx.cleanup();
+    }
 }
 
 #[test]
@@ -936,6 +1024,46 @@ fn explicit_grants_and_environment_overrides_are_handled_before_login() {
 }
 
 #[test]
+fn amp_uses_native_user_ids_and_resolves_only_unambiguous_email_aliases() {
+    let fx = Fixture::new(
+        "amp",
+        r#"#!/bin/sh
+case "$*" in
+    "account list --json") /bin/cat "$HOME/accounts" ;;
+    "account switch user-2")
+        printf 'switched' > "$HOME/switched"
+        printf '{"accounts":[{"userID":"user-2","email":"dana@example.com","active":true}]}' > "$HOME/accounts" ;;
+    *) exit 2 ;;
+esac
+"#,
+    );
+    let list = fx.0.path().join("accounts");
+    fs::write(
+        &list,
+        r#"{"accounts":[{"userID":"credential:123","email":null,"active":true},{"userID":"user-2","email":"dana@example.com","active":false}]}"#,
+    )
+    .unwrap();
+    let report = fx.run(&["provider", "status", "amp"], None);
+    assert_eq!(report["account"]["login"], "credential:123");
+    assert_eq!(report["accounts"][1]["id"], "user-2");
+    let switched = fx.0.path().join("switched");
+    let report = fx.run(&["provider", "switch", "amp", "DANA@example.com"], None);
+    assert_eq!(report["status"], "authenticated", "{report}");
+    assert_eq!(report["account"]["email"], "dana@example.com");
+    assert!(switched.exists());
+
+    fs::remove_file(&switched).unwrap();
+    fs::write(
+        list,
+        r#"{"accounts":[{"userID":"user-3","email":"dana@example.com","active":true},{"userID":"user-2","email":"dana@example.com","active":false}]}"#,
+    )
+    .unwrap();
+    let report = fx.run(&["provider", "switch", "amp", "dana@example.com"], None);
+    assert_eq!(report["error"]["code"], "invalid_input");
+    assert!(!switched.exists());
+}
+
+#[test]
 fn ambiguous_accounts_and_unverified_sign_ins_do_not_report_success() {
     for (tool, output, reason) in [
         (
@@ -1181,12 +1309,55 @@ fn aws_logout_of_a_named_profile_keeps_the_default_lease() {
             .to_string();
     fs::write(&marker, &marker_body).unwrap();
     fs::write(home.join("approved-aws"), "").unwrap();
+    fs::write(home.join("mutate-aws-credentials"), "").unwrap();
 
     let out = fx.run(&["provider", "logout", "aws", "--account", "work"], None);
     assert_eq!(out["status"], "logged_out", "{out}");
-    assert_eq!(fs::read_to_string(&credentials).unwrap(), keys);
-    assert_eq!(fs::read_to_string(&marker).unwrap(), marker_body);
+    assert_eq!(
+        fs::read_to_string(&credentials).unwrap(),
+        "[default]\naws_access_key_id = ASIALEASED\n"
+    );
+    assert!(agent_auth_cli::dashboard::sync::is_lease_managed(
+        "aws",
+        Some(home)
+    ));
     assert!(!home.join("approved-aws").exists());
+}
+
+#[test]
+fn aws_login_of_a_named_profile_keeps_the_default_lease() {
+    use sha2::{Digest, Sha256};
+
+    let fx = Fixture::new("aws", TOOLS);
+    let home = fx.0.path();
+    let credentials = home.join(".aws/credentials");
+    let marker = home.join(".config/agent-auth/leases/aws.json");
+    fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(home.join(".aws/config"), "[profile work]\n").unwrap();
+    let keys = "[default]\naws_access_key_id = ASIALEASED\n";
+    fs::write(&credentials, keys).unwrap();
+    let digest: [u8; 32] = Sha256::digest(keys.as_bytes()).into();
+    let marker_body =
+        serde_json::json!({"group": "fleet", "digest": digest, "session_expires_at": 1})
+            .to_string();
+    fs::write(&marker, &marker_body).unwrap();
+
+    let snap = fx.run(&["provider", "login", "aws", "--account", "work"], None);
+    assert_eq!(snap["status"], "awaiting_input", "{snap}");
+    let id = snap["session_id"].as_str().unwrap();
+    let done = fx.run(
+        &["session", "submit", id, "--input-stdin"],
+        Some("4/alpha-test"),
+    );
+    assert_eq!(done["status"], "authenticated", "{done}");
+    assert_eq!(done["account"]["profile"], "work");
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), keys);
+    assert!(agent_auth_cli::dashboard::sync::is_lease_managed(
+        "aws",
+        Some(home)
+    ));
+    fx.cleanup();
 }
 
 #[test]
@@ -1410,7 +1581,7 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
     assert_eq!(ids, vec!["work", "personal"], "{report}");
     assert!(report["accounts"][0]["active"] == true);
     let selected = twg.run(
-        &["provider", "status", "twg", "--account", "personal"],
+        &["provider", "status", "twg", "--account", "PERSONAL"],
         None,
     );
     assert_eq!(selected["account"]["profile"], "personal", "{selected}");
@@ -1427,7 +1598,7 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
     assert_eq!(conflict["error"]["reason"], "credential_conflict");
     assert_eq!(
         twg.run(
-            &["provider", "logout", "twg", "--account", "personal"],
+            &["provider", "logout", "twg", "--account", "PERSONAL"],
             None
         )["status"],
         "logged_out"
@@ -1461,6 +1632,11 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
         "[default]\nregion = us-east-1\n[profile work]\nregion = us-east-1\n[profile staging]\nregion = eu-west-1\n",
     )
     .unwrap();
+    fs::write(
+        aws.0.path().join(".aws/credentials"),
+        "[default]\n[work]\n[credentials-only]\n",
+    )
+    .unwrap();
     let report = aws.run(&["provider", "status", "aws"], None);
     let ids: Vec<&str> = report["accounts"]
         .as_array()
@@ -1468,10 +1644,23 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
         .iter()
         .map(|a| a["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, vec!["default", "staging", "work"], "{report}");
-    assert!(report["accounts"][0]["active"] == true);
-    let work = aws.run(&["provider", "status", "aws", "--account", "work"], None);
-    assert_eq!(work["account"]["profile"], "work", "{work}");
+    assert_eq!(
+        ids,
+        vec!["credentials-only", "default", "staging", "work"],
+        "{report}"
+    );
+    assert!(report["accounts"][1]["active"] == true);
+    fs::remove_file(aws.0.path().join(".aws/config")).unwrap();
+    let selected = aws.run(
+        &["provider", "status", "aws", "--account", "credentials-only"],
+        None,
+    );
+    assert_eq!(
+        selected["account"]["profile"], "credentials-only",
+        "{selected}"
+    );
+    assert_eq!(selected["accounts"].as_array().unwrap().len(), 3);
+    assert!(selected["accounts"][0]["active"] == true);
     assert_eq!(
         aws.run(&["provider", "status", "aws", "--account", "missing"], None)["error"]["code"],
         "invalid_input"

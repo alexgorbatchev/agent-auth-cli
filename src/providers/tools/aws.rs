@@ -1,4 +1,5 @@
 use crate::{
+    error::Result,
     protocol::{ErrorDetail, format_rfc3339},
     providers::ProviderContext,
 };
@@ -26,48 +27,84 @@ fn home_dir(ctx: &ProviderContext) -> Option<PathBuf> {
 }
 
 fn env_override(ctx: &ProviderContext, key: &str, inherit_when_isolated: bool) -> Option<String> {
-    if let Some(val) = ctx.extra_env.get(key) {
-        let trimmed = val.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_owned());
-        }
-    }
-    if (inherit_when_isolated || ctx.home.is_none())
-        && let Ok(val) = std::env::var(key)
-    {
-        let trimmed = val.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_owned());
-        }
-    }
-    None
+    ctx.extra_env.get(key).cloned().or_else(|| {
+        (inherit_when_isolated || ctx.home.is_none())
+            .then(|| std::env::var(key).ok())
+            .flatten()
+    })
 }
 
 pub(crate) fn active_profile(ctx: &ProviderContext) -> Option<String> {
-    env_override(ctx, "AWS_PROFILE", true)
+    env_override(ctx, "AWS_DEFAULT_PROFILE", true)
+        .or_else(|| env_override(ctx, "AWS_PROFILE", true))
 }
 
-/// User profile section names in an AWS config file, excluding service and SSO metadata sections.
-pub(crate) fn profile_names(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| {
-            let header = line.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
-            if header.starts_with("sso-session ")
-                || header.starts_with("services ")
-                || header == "plugins"
-            {
-                return None;
+pub(crate) fn uses_default_profile(ctx: &ProviderContext) -> bool {
+    active_profile(ctx).as_deref().unwrap_or("default") == "default"
+}
+
+pub(crate) fn section_header(line: &str) -> Option<&str> {
+    Some(line.trim_start().strip_prefix('[')?.split_once(']')?.0)
+}
+
+fn config_profile(header: &str) -> Option<&str> {
+    if header == "default" {
+        return Some(header);
+    }
+    let name = header.strip_prefix("profile")?;
+    if !name.starts_with(char::is_whitespace) {
+        return None;
+    }
+    Some(name.trim().trim_matches(['\'', '"']))
+}
+
+pub(crate) fn configured_profiles(ctx: &ProviderContext) -> Result<Vec<String>> {
+    let mut profiles = Vec::new();
+    for (path, shared) in [(config_path(ctx), false), (credentials_path(ctx), true)] {
+        if let Some(path) = path {
+            match fs::read_to_string(path) {
+                Ok(text) => profiles.extend(
+                    text.lines()
+                        .filter_map(section_header)
+                        .filter_map(|header| {
+                            if shared {
+                                Some(header)
+                            } else {
+                                config_profile(header)
+                            }
+                        })
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned),
+                ),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
             }
-            Some(
-                header
-                    .strip_prefix("profile ")
-                    .unwrap_or(header)
-                    .trim()
-                    .to_owned(),
-            )
-        })
-        .filter(|name| !name.is_empty())
-        .collect()
+        }
+    }
+    profiles.sort();
+    profiles.dedup();
+    Ok(profiles)
+}
+
+pub(crate) fn credentials_path(ctx: &ProviderContext) -> Option<PathBuf> {
+    env_override(ctx, "AWS_SHARED_CREDENTIALS_FILE", false)
+        .map(PathBuf::from)
+        .or_else(|| home_dir(ctx).map(|h| h.join(".aws/credentials")))
+}
+
+pub(crate) fn command_env(ctx: &ProviderContext, cmd: &mut tokio::process::Command) {
+    cmd.env("AWS_PAGER", "").env("AWS_CLI_AUTO_PROMPT", "off");
+    if ctx.home.is_some() {
+        for key in [
+            "AWS_CONFIG_FILE",
+            "AWS_SHARED_CREDENTIALS_FILE",
+            "AWS_LOGIN_CACHE_DIRECTORY",
+        ] {
+            if !ctx.extra_env.contains_key(key) {
+                cmd.env_remove(key);
+            }
+        }
+    }
 }
 
 pub(crate) fn config_path(ctx: &ProviderContext) -> Option<PathBuf> {
@@ -96,19 +133,6 @@ pub(crate) fn config_has_region(ctx: &ProviderContext) -> bool {
         .any(|line| line.starts_with("region") && line.contains('='))
 }
 
-fn section_matches_profile(header: &str, profile: &str) -> bool {
-    let inner = header.trim();
-    if profile == "default" {
-        return inner == "default";
-    }
-    if inner == profile {
-        return true;
-    }
-    inner
-        .strip_prefix("profile")
-        .is_some_and(|rest| rest.starts_with(char::is_whitespace) && rest.trim() == profile)
-}
-
 pub(crate) fn config_login_session(ctx: &ProviderContext, profile: &str) -> Option<String> {
     let path = config_path(ctx)?;
     let text = fs::read_to_string(path).ok()?;
@@ -122,8 +146,8 @@ fn parse_config_login_session(text: &str, profile: &str) -> Option<String> {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
-        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-            in_section = section_matches_profile(header, profile);
+        if let Some(header) = section_header(line) {
+            in_section = config_profile(header) == Some(profile);
             continue;
         }
         if !in_section {
@@ -247,7 +271,9 @@ pub(crate) fn check_session_freshness(
         return None;
     }
 
-    if let Some(home) = home_dir(ctx)
+    if uses_default_profile(ctx)
+        && let Some(home) = home_dir(ctx)
+        && credentials_path(ctx).as_deref() == Some(home.join(".aws/credentials").as_path())
         && let Some(expires_at) = crate::dashboard::sync::aws_lease_session_expires_at(&home)
         && now >= expires_at
     {

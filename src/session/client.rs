@@ -1,6 +1,7 @@
 use crate::{
     error::{AuthError, Result},
     protocol::{SessionSnapshot, WorkerRequest, WorkerResponse},
+    providers::LOGIN_CLEANUP_TIMEOUT,
     session::store,
 };
 use std::{path::Path, time::Duration};
@@ -59,7 +60,7 @@ pub async fn cancel_session(runtime_dir: &Path, session_id: &str) -> Result<Sess
         runtime_dir,
         session_id,
         WorkerRequest::Cancel,
-        Duration::from_secs(15),
+        LOGIN_CLEANUP_TIMEOUT + Duration::from_secs(5),
     )
     .await
 }
