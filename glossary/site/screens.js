@@ -53,7 +53,7 @@ export const screens = [
         "x": 233,
         "y": 458,
         "width": 814,
-        "height": 36
+        "height": 68
       },
       {
         "code": "P07",

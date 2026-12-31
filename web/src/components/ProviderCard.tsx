@@ -333,7 +333,7 @@ export function ProviderCard({
       </div>
 
       {accounts.length > 0 && card.descriptor.supports_accounts ? (
-        <div className="account-list flex flex-wrap items-center gap-2 md:pl-10" data-testid="ProviderCard--accounts">
+        <div className="account-list flex flex-col items-start gap-1 md:pl-10" data-testid="ProviderCard--accounts">
           {accounts.map((account) => {
             const label = account.account.identity?.value ?? account.account.profile ?? account.id;
             const detail =
