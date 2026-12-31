@@ -345,10 +345,15 @@ impl Dashboard {
         self.spawn_job(async move {
             let report = this.run_status(adapter.as_ref()).await;
             let _guard = this.login_locks[adapter.id()].lock().await;
-            if lock(&this.inner).providers[adapter.id()].check_generation != generation {
-                return;
+            // Workers hold a shared lock while a targeted GitHub sign-in can change the
+            // native selection, including before startup is published and during rollback.
+            if adapter.id() == "gh"
+                && lock(&this.inner).providers[adapter.id()].check_generation == generation
+                && let Ok(runtime) = fs::File::open(&this.settings.runtime_dir)
+                && runtime.try_lock().is_ok()
+            {
+                this.settle_lease(adapter.as_ref(), report.as_ref()).await;
             }
-            this.settle_lease(adapter.as_ref(), report.as_ref()).await;
             let mut inner = lock(&this.inner);
             let entry = inner
                 .providers

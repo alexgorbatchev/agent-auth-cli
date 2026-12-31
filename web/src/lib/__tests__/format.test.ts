@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  accountSummaryFor,
   cardKeyFor,
   cellSummaryFor,
   displayNameFor,
@@ -67,6 +68,10 @@ describe("format helpers", () => {
   test("summarizes online and offline provider cells", () => {
     expect(cellSummaryFor(SIGNED_IN_CARD, true).kind).toBe("ok");
     expect(cellSummaryFor(SIGNED_IN_CARD, false).kind).toBe("offline");
+  });
+
+  test("labels fleet management in the signed-in account summary", () => {
+    expect(accountSummaryFor({ ...SIGNED_IN_CARD, fleet_managed: true })).toBe("dana@example.com ·\u00a0Fleet-managed");
   });
 
   test("namespaces Antigravity SVG IDs per instance", () => {

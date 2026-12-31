@@ -61,7 +61,7 @@ export function accountSummaryFor(card: IProviderCard): string {
     parts.push(report.account.host);
   }
   if (card.fleet_managed) {
-    parts.push("Fleet");
+    parts.push("Fleet-managed");
   }
   // Keep the separator with the following part so wrapped subtitles never end on a dangling dot.
   return parts.join(" ·\u00a0");

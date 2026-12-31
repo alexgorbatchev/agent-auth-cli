@@ -247,14 +247,21 @@ case "$*" in
     echo '{"hosts":{"git.example.com":[{"active":true,"state":"success","login":"octo"},{"active":false,"state":"success","login":"other"}]}}' > "$HOME/status" ;;
   "auth switch --hostname git.example.com --user other")
     [ ! -f "$HOME/restore-fails" ] || exit 8
-    if [ -f "$HOME/restore-slow" ]; then /bin/sleep 4.3; fi
+    if [ -f "$HOME/restore-slow" ]; then
+      : > "$HOME/restore-started"
+      /bin/sleep 4.3
+    fi
     echo '{"hosts":{"git.example.com":[{"active":false,"state":"success","login":"octo"},{"active":true,"state":"success","login":"other"}]}}' > "$HOME/status" ;;
   "auth login --web --skip-ssh-key"|"auth login --web --skip-ssh-key --hostname git.example.com")
     if [ -f "$HOME/env" ]; then echo "The value of the GH_TOKEN environment variable is being used for authentication." >&2; exit 1; fi
     echo '! First copy your one-time code: ABCD-1234' >&2
     echo 'Open this URL to continue in your web browser: https://git.example.com/login/device' >&2
     while [ ! -f "$HOME/done" ]; do /bin/sleep 0.05; done
-    [ ! -f "$HOME/rejected" ] || exit 1 ;;
+    [ ! -f "$HOME/rejected" ] || exit 1
+    if [ -f "$HOME/approved-status" ]; then
+      /bin/cat "$HOME/approved-status" > "$HOME/status"
+      echo '✓ Logged in as wrong' >&2
+    fi ;;
   *) exit 1 ;;
 esac
 "#;
@@ -441,6 +448,70 @@ fn github_cancel_waits_for_slow_restoration_and_surfaces_failure() {
         }
         fx.cleanup();
     }
+}
+
+#[test]
+fn github_targeted_login_rejects_the_wrong_identity_and_restores_only_its_own_selection() {
+    for (previous, active_after_login, expected) in [
+        ("other", "wrong", "other"),
+        ("octo", "wrong", "octo"),
+        ("other", "octo", "octo"),
+    ] {
+        let fx = Fixture::new("gh", GH);
+        let home = fx.0.path();
+        let state = |active| {
+            let accounts = ["other", "octo", "wrong"].map(|login| {
+                serde_json::json!({"login": login, "state": "success", "active": login == active})
+            });
+            serde_json::json!({"hosts": {"git.example.com": accounts}}).to_string()
+        };
+        fs::write(home.join("status"), state(previous)).unwrap();
+        fs::write(home.join("approved-status"), state(active_after_login)).unwrap();
+
+        let started = fx.run(&["provider", "login", "gh", "--account", "octo"], None);
+        let id = started["session_id"].as_str().unwrap();
+        fs::write(home.join("done"), "").unwrap();
+        let result = fx.run(&["session", "wait", id], None);
+        fx.cleanup();
+
+        assert_eq!(result["error"]["reason"], "verification_failed", "{result}");
+        let current = fx.run(&["provider", "status", "gh"], None);
+        assert_eq!(current["account"]["login"], expected, "{current}");
+    }
+}
+
+#[test]
+fn github_waiters_arriving_during_expiry_cleanup_receive_the_expired_result() {
+    let fx = Fixture::new("gh", GH);
+    let home = fx.0.path();
+    fs::write(
+        home.join("status"),
+        r#"{"hosts":{"git.example.com":[{"active":false,"state":"success","login":"octo"},{"active":true,"state":"success","login":"other"}]}}"#,
+    )
+    .unwrap();
+    fs::write(home.join("restore-slow"), "").unwrap();
+    let started = fx.run(
+        &["provider", "login", "gh", "--account", "octo", "--ttl", "1"],
+        None,
+    );
+    let id = started["session_id"].as_str().unwrap();
+    let wait = || fx.run(&["session", "wait", id], None);
+    let (early, late) = std::thread::scope(|scope| {
+        let early = scope.spawn(wait);
+        let before = std::time::Instant::now();
+        while !home.join("restore-started").exists() {
+            assert!(before.elapsed() < Duration::from_secs(4));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let late = wait();
+        (early.join().unwrap(), late)
+    });
+    fx.cleanup();
+
+    assert_eq!(early["error"]["code"], "session_expired", "{early}");
+    assert_eq!(late["error"]["code"], "session_expired", "{late}");
+    let current = fx.run(&["provider", "status", "gh"], None);
+    assert_eq!(current["account"]["login"], "other");
 }
 
 #[test]

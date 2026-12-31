@@ -874,7 +874,9 @@ async fn login_submit_cancel_dismiss_and_logout_stream_over_sse() {
 }
 
 #[tokio::test]
-async fn cancelling_targeted_github_login_refreshes_the_restored_account() {
+async fn cancelling_targeted_github_login_restores_the_account_and_preserves_its_lease() {
+    use sha2::{Digest, Sha256};
+
     let fx = Fixture::new();
     write_executable(
         &fx.root.join("gh"),
@@ -888,7 +890,9 @@ case "$1 $2" in
       printf '{"hosts":{"github.com":[{"login":"old","state":"success","active":true},{"login":"new","state":"success","active":false}]}}'
     fi ;;
   'auth switch') printf '%s' "$6" > "$HOME/active" ;;
+  'auth token') printf 'fake-token-%s' "$(/bin/cat "$HOME/active")" ;;
   'auth login')
+    until [ -f "$HOME/challenge-ready" ]; do /bin/sleep 0.05; done
     printf '%s\n' '! First copy your one-time code: ABCD-1234' >&2
     printf '%s\n' 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
     exec /bin/sleep 30 ;;
@@ -897,6 +901,14 @@ esac
 "#,
     );
     fs::write(fx.home.join("active"), "old").unwrap();
+    let lease = fx.home.join(".config/agent-auth/leases/gh.json");
+    fs::create_dir_all(lease.parent().unwrap()).unwrap();
+    let digest: [u8; 32] = Sha256::digest(b"fake-token-old").into();
+    fs::write(
+        &lease,
+        json!({"group": "example", "host": "github.com", "digest": digest}).to_string(),
+    )
+    .unwrap();
     let server = fx
         .start_selected(AuthMode::None, None, vec!["gh".into()])
         .await;
@@ -906,25 +918,78 @@ esac
         .wait_card("gh", |card| active_login(card, "old"))
         .await;
 
-    let (status, started) = server
-        .post("/api/providers/gh/login", json!({"account": "new"}))
+    let env = fx.env(Mode::Agent);
+    let binary = fx.root.join("gh");
+    let launch = async {
+        let mut out = Vec::new();
+        cli::execute(
+            [
+                "agent-auth",
+                "provider",
+                "login",
+                "gh",
+                "--json",
+                "--account",
+                "new",
+                "--provider-bin",
+                binary.to_str().unwrap(),
+                "--home",
+                fx.home.to_str().unwrap(),
+            ],
+            &env,
+            &mut out,
+        )
+        .await
+        .unwrap();
+        serde_json::from_slice::<Value>(&out).unwrap()
+    };
+    let check_startup = async {
+        wait_until(Duration::from_secs(5), || {
+            fs::read_to_string(fx.home.join("active")).is_ok_and(|login| login == "new")
+        })
         .await;
-    assert_eq!(status, StatusCode::OK, "{started}");
+        let (status, body) = server.post("/api/providers/gh/check", json!({})).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let starting = server
+            .wait_card("gh", |card| active_login(card, "new"))
+            .await;
+        fs::write(fx.home.join("challenge-ready"), "").unwrap();
+        starting
+    };
+    let (started, starting): (Value, _) = tokio::join!(launch, check_startup);
     let id = started["session_id"].as_str().unwrap();
+    assert!(starting["session"].is_null(), "{starting}");
+    assert_eq!(starting["fleet_managed"], true);
+
     let (status, body) = server.post("/api/providers/gh/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    server
-        .wait_card("gh", |card| active_login(card, "new"))
+    let checked = server
+        .wait_card("gh", |card| {
+            active_login(card, "new") && card["check"]["state"] == "idle"
+        })
         .await;
+    assert_eq!(checked["fleet_managed"], true);
+    assert!(lease.exists());
 
     let (status, cancelled) = server
         .post(&format!("/api/sessions/{id}/cancel"), json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{cancelled}");
     assert_eq!(cancelled["status"], "cancelled");
-    server
+    let restored = server
         .wait_card("gh", |card| active_login(card, "old"))
         .await;
+    assert_eq!(restored["fleet_managed"], true);
+    assert!(lease.exists());
+
+    fs::write(fx.home.join("active"), "new").unwrap();
+    let (status, body) = server.post("/api/providers/gh/check", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let switched = server
+        .wait_card("gh", |card| active_login(card, "new"))
+        .await;
+    assert_eq!(switched["fleet_managed"], false);
+    assert!(!lease.exists());
     fx.reap_sessions().await;
     server.stop().await;
 }

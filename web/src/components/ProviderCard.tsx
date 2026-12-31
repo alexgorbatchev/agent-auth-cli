@@ -664,7 +664,7 @@ export function ProviderCard({
           ) : null}
 
           {session.status === "failed" || session.status === "expired" || session.status === "cancelled" ? (
-            <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className={`flex flex-wrap justify-between gap-2 ${session.error ? "items-start" : "items-center"}`}>
               <div className="flex flex-col gap-1">
                 <h3 className="m-0 text-sm font-semibold">
                   {session.status === "failed"

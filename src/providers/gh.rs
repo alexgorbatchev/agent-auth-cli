@@ -65,13 +65,16 @@ impl GitHubAccount {
     }
 
     fn valid_login(&self) -> bool {
-        !self.login.is_empty()
-            && self.login.len() <= 100
-            && self
-                .login
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        valid_login(&self.login)
     }
+}
+
+fn valid_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= 100
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 enum Target {
@@ -381,21 +384,19 @@ impl Target {
                         "Unset the GitHub environment token before signing in to a stored account.",
                     ));
                 }
-                if current
+                restore = current.map(|entry| RestoreSelection {
+                    host: host.clone(),
+                    previous: entry.login,
+                    selected: target.clone(),
+                });
+                if restore
                     .as_ref()
-                    .is_none_or(|entry| !entry.login.eq_ignore_ascii_case(&target))
-                {
-                    restore = current.map(|entry| RestoreSelection {
-                        host: host.clone(),
-                        previous: entry.login,
-                        target: target.clone(),
-                    });
-                    if let Err(err) = self
+                    .is_none_or(|selection| !selection.previous.eq_ignore_ascii_case(&target))
+                    && let Err(err) = self
                         .switch_host(ctx, &host, &target, limit.saturating_sub(start.elapsed()))
                         .await
-                    {
-                        return Err(self.restore_after_failure(ctx, restore.as_ref(), err).await);
-                    }
+                {
+                    return Err(self.restore_after_failure(ctx, restore.as_ref(), err).await);
                 }
                 cmd.args(login).args(["--hostname", &host]);
             } else {
@@ -522,8 +523,11 @@ impl Target {
         self.switch_host(ctx, &host, &target, limit).await
     }
 
-    /// Restore the previous active login only if the failed sign-in left the target active.
+    /// Restore the previous login if the account selected by sign-in is still active.
     async fn restore_host(&self, ctx: &ProviderContext, restore: &RestoreSelection) -> Result<()> {
+        if restore.selected.eq_ignore_ascii_case(&restore.previous) {
+            return Ok(());
+        }
         let start = Instant::now();
         let (host, entries) = self.entries(ctx, RESTORE_TIMEOUT).await?;
         let mut active = entries.iter().filter(|entry| entry.active);
@@ -532,7 +536,7 @@ impl Target {
             return Err(self.invalid());
         }
         let current = current.ok_or_else(|| self.invalid())?;
-        if current.login.eq_ignore_ascii_case(&restore.target) {
+        if current.login.eq_ignore_ascii_case(&restore.selected) {
             self.switch_host(
                 ctx,
                 &restore.host,
@@ -704,7 +708,7 @@ type Output = Lines<BufReader<ChildStderr>>;
 struct RestoreSelection {
     host: String,
     previous: String,
-    target: String,
+    selected: String,
 }
 
 struct DeviceLogin {
@@ -729,9 +733,22 @@ impl ActiveLogin for DeviceLogin {
         let (result, cancel_reply) = {
             let complete = async {
                 let mut failure = None;
+                let mut authenticated_login = None;
                 while let Some(line) = self.lines.next_line().await? {
                     if let Some(error) = super::authorization_error(self.target.id(), &line) {
                         failure = Some(error);
+                    }
+                    // gh reports this identity after saving the credential and activating it.
+                    if matches!(self.target, Target::GitHub { .. })
+                        && self.expected.is_some()
+                        && let Some(login) =
+                            strip_ansi(&line).trim().strip_prefix("✓ Logged in as ")
+                        && valid_login(login)
+                    {
+                        if let Some(restore) = &mut self.restore {
+                            restore.selected = login.to_owned();
+                        }
+                        authenticated_login = Some(login.to_owned());
                     }
                 }
                 if !self.child.wait().await?.success() {
@@ -750,10 +767,13 @@ impl ActiveLogin for DeviceLogin {
                     .account
                     .filter(|account| {
                         self.expected.as_deref().is_none_or(|expected| {
-                            account
-                                .login
+                            authenticated_login
                                 .as_deref()
-                                .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+                                .is_none_or(|name| name.eq_ignore_ascii_case(expected))
+                                && account
+                                    .login
+                                    .as_deref()
+                                    .is_some_and(|name| name.eq_ignore_ascii_case(expected))
                         })
                     })
                     .ok_or_else(|| {

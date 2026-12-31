@@ -216,11 +216,33 @@ pub async fn run_worker_inner(
             .insert("AGENT_AUTH_NOOP_OPENER_LOG".into(), log);
     }
 
+    let start_timeout = Duration::from_secs(args.start_timeout_secs);
+    let started_at = tokio::time::Instant::now();
+    let mut gh_login = if provider.id() == "gh" && args.account.is_some() {
+        // Coordinate with dashboard lease checks before native login can change the active user.
+        let runtime = fs::File::open(&args.runtime_dir)?;
+        tokio::time::timeout(start_timeout, async {
+            loop {
+                match runtime.try_lock_shared() {
+                    Ok(()) => return Ok(()),
+                    Err(fs::TryLockError::Error(err)) => return Err(err),
+                    Err(fs::TryLockError::WouldBlock) => {
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                }
+            }
+        })
+        .await
+        .map_err(|_| AuthError::Timeout("waiting for GitHub lease verification".into()))??;
+        Some(runtime)
+    } else {
+        None
+    };
     let active = provider
         .start_session(
             args.method,
             &ctx,
-            Duration::from_secs(args.start_timeout_secs),
+            start_timeout.saturating_sub(started_at.elapsed()),
         )
         .await?;
 
@@ -286,6 +308,13 @@ pub async fn run_worker_inner(
 
     let mut post_complete_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let mut clients = JoinSet::new();
+    let serve_client = |clients: &mut JoinSet<()>, stream| {
+        let s_tx = state_tx.clone();
+        let s_rx = state_rx.clone();
+        let c_tx = cmd_tx.clone();
+        let sh_tx = shutdown_tx.clone();
+        clients.spawn(handle_client(stream, s_tx, s_rx, c_tx, sh_tx));
+    };
 
     let mut sigterm =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
@@ -294,17 +323,12 @@ pub async fn run_worker_inner(
         tokio::select! {
             accept_res = listener.accept() => {
                 if let Ok((stream, _)) = accept_res {
-                    let s_tx = state_tx.clone();
-                    let s_rx = state_rx.clone();
-                    let c_tx = cmd_tx.clone();
-                    let sh_tx = shutdown_tx.clone();
-                    clients.spawn(async move {
-                        handle_client(stream, s_tx, s_rx, c_tx, sh_tx).await;
-                    });
+                    serve_client(&mut clients, stream);
                 }
             }
             _ = clients.join_next(), if !clients.is_empty() => {}
             result = &mut provider_handle, if post_complete_sleep.is_none() => {
+                drop(gh_login.take());
                 publish_login_outcome(&state_tx, login_outcome(result), false);
                 let grace_until = (tokio::time::Instant::now() + POST_COMPLETION_GRACE).min(ttl_deadline);
                 post_complete_sleep = Some(Box::pin(tokio::time::sleep_until(grace_until)));
@@ -336,11 +360,26 @@ pub async fn run_worker_inner(
     };
 
     if post_complete_sleep.is_none() {
-        let cleanup = tokio::time::timeout(LOGIN_CLEANUP_TIMEOUT, async {
-            request_cancel(&cmd_tx).await;
-            (&mut provider_handle).await
-        });
-        let outcome = match cleanup.await {
+        let cleanup_result = {
+            let cleanup = tokio::time::timeout(LOGIN_CLEANUP_TIMEOUT, async {
+                request_cancel(&cmd_tx).await;
+                (&mut provider_handle).await
+            });
+            tokio::pin!(cleanup);
+            // Waiters arriving during expiry cleanup also need the terminal snapshot.
+            loop {
+                tokio::select! {
+                    result = &mut cleanup => break result,
+                    accepted = listener.accept() => {
+                        if let Ok((stream, _)) = accepted {
+                            serve_client(&mut clients, stream);
+                        }
+                    }
+                    _ = clients.join_next(), if !clients.is_empty() => {}
+                }
+            }
+        };
+        let outcome = match cleanup_result {
             Ok(result) => login_outcome(result),
             Err(_) => {
                 provider_handle.abort();
@@ -348,10 +387,12 @@ pub async fn run_worker_inner(
                 Err(AuthError::Timeout("waiting for sign-in cleanup".into()))
             }
         };
+        drop(gh_login.take());
         publish_login_outcome(&state_tx, outcome, expired);
     }
 
     // Flush terminal snapshots to attached waiters before the worker runtime exits.
+    drop(listener);
     if tokio::time::timeout(RESPONSE_DRAIN_TIMEOUT, async {
         while clients.join_next().await.is_some() {}
     })
