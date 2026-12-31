@@ -1430,7 +1430,10 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
     // Airlift: TOML profiles are listed and selected through the native profile variable.
     let airlift = Fixture::new("airlift", include_str!("fixtures/tools"));
     fs::write(airlift.0.path().join("approved-airlift"), "").unwrap();
+    #[cfg(target_os = "macos")]
     let config_dir = airlift.0.path().join("Library/Application Support/airlift");
+    #[cfg(not(target_os = "macos"))]
+    let config_dir = airlift.0.path().join(".config/airlift");
     fs::create_dir_all(&config_dir).unwrap();
     fs::write(
         config_dir.join("config.toml"),
