@@ -1,4 +1,4 @@
-export type AuthMethod = "device" | "oauth" | "pairing";
+export type AuthMethod = "device" | "oauth" | "pairing" | "api_key";
 
 export type LoginMethod = AuthMethod | "auto";
 
@@ -15,7 +15,7 @@ export type SessionStatus =
   | "expired"
   | "cancelled";
 
-export type ExpectedInputKind = "none" | "code" | "code_or_url" | "callback_url_optional";
+export type ExpectedInputKind = "none" | "code" | "code_or_url" | "callback_url_optional" | "secret";
 
 export type SyncMode = "none" | "portable" | "lease";
 

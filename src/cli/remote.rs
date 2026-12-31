@@ -85,7 +85,15 @@ pub fn command() -> Command {
         .subcommand(
             Command::new("login")
                 .about("Start sign-in on the remote machine")
-                .arg(provider()),
+                .arg(provider())
+                .arg(
+                    Arg::new("method")
+                        .long("method")
+                        .value_name("name")
+                        .default_value("auto")
+                        .value_parser(["auto", "device", "oauth", "pairing", "api_key"])
+                        .help("Authentication method; auto prefers device when supported"),
+                ),
         )
         .subcommand(
             Command::new("submit")
@@ -295,8 +303,15 @@ pub async fn execute(
             }
         }
         "login" => {
+            let method = leaf
+                .get_one::<String>("method")
+                .map(String::as_str)
+                .unwrap_or("auto");
             remote
-                .request(&format!("{prefix}/providers/{id}/login"), Some(json!({})))
+                .request(
+                    &format!("{prefix}/providers/{id}/login"),
+                    Some(json!({"method": method})),
+                )
                 .await?
         }
         _ => {
@@ -304,7 +319,13 @@ pub async fn execute(
             if action == "submit" {
                 let mut input = String::new();
                 stdin.read_to_string(&mut input)?;
-                body["input"] = json!(input.trim());
+                if input.ends_with('\n') {
+                    input.pop();
+                }
+                if input.ends_with('\r') {
+                    input.pop();
+                }
+                body["input"] = json!(input);
             }
             remote
                 .request(&format!("{prefix}/sessions/{id}/{action}"), Some(body))
@@ -313,10 +334,17 @@ pub async fn execute(
     };
     if let Some(input) = &mut snap.expected_input {
         input.prompt = if input.required {
-            format!(
-                "Pipe the requested input to remote submit {}",
-                snap.session_id
-            )
+            if input.kind == crate::protocol::ExpectedInputKind::Secret {
+                format!(
+                    "Pipe the API key to remote submit {} on stdin",
+                    snap.session_id
+                )
+            } else {
+                format!(
+                    "Pipe the requested input to remote submit {}",
+                    snap.session_id
+                )
+            }
         } else {
             format!("Complete approval and run remote status {}", snap.provider)
         };

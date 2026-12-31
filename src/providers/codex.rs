@@ -462,7 +462,7 @@ impl ProviderAdapter for CodexProvider {
         start_timeout: Duration,
     ) -> Result<Box<dyn ActiveLogin>> {
         let params = match method {
-            AuthMethod::Pairing => {
+            AuthMethod::Pairing | AuthMethod::ApiKey => {
                 return Err(AuthError::UnsupportedMethod {
                     provider: self.id().into(),
                     method: method.to_string(),
@@ -508,7 +508,7 @@ impl ProviderAdapter for CodexProvider {
                     callback_origin: None,
                 }
             }
-            AuthMethod::Pairing => unreachable!("rejected before login"),
+            AuthMethod::Pairing | AuthMethod::ApiKey => unreachable!("rejected before login"),
             AuthMethod::Oauth => {
                 let auth_url = required_json_str(&result, "authUrl", "codex oauth response")?;
                 let callback_origin = match extract_redirect_uri(&auth_url) {

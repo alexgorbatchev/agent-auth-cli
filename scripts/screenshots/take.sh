@@ -137,7 +137,8 @@ start_machine() {
     --provider-bin "remarkable=$here/fake-remarkable" \
     --provider-bin "gh=$here/fake-gh" --provider-bin "issue-tracker=$here/fake-gh" \
     --provider-bin "twg=$here/fake-twg" \
-    --provider-bin "agy=$here/fake-agy" "$@" >"$dir/serve.log" 2>&1 &
+    --provider-bin "agy=$here/fake-agy" \
+    --provider-bin "opencode=$here/fake-opencode" "$@" >"$dir/serve.log" 2>&1 &
   last_pid=$!
   servers+=("$last_pid $dir/rt")
   wait_http "http://127.0.0.1:$port/" "$last_pid" "$dir/serve.log"
@@ -227,11 +228,11 @@ stop_servers
 
 all_tools() {
   signed_in_mix "$1"
-  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws,airlift,android-fleet}
-  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","issue-tracker","twg","gws","gcloud","docker","npm","vercel","amp","fly","aws","airlift","android-fleet"]' >"$1/../config.toml"
+  touch "$1"/approved-{gws,gcloud,docker,npm,amp,fly,aws,airlift,android-fleet} "$1/.opencode-auth"
+  printf '%s\n' '[dashboard]' 'providers = ["codex","claude","agy","remarkable","gh","issue-tracker","twg","opencode","gws","gcloud","docker","npm","vercel","amp","fly","aws","airlift","android-fleet"]' >"$1/../config.toml"
 }
 start_machine workstation all_tools
-all_cards='document.querySelectorAll(".card").length === 17 && !document.querySelector(".badge.busy")'
+all_cards='document.querySelectorAll(".card").length === 18 && !document.querySelector(".badge.busy")'
 open_page "$dashboard_url" dark 960 720 "$all_cards"
 check_provider_icons
 shot providers-dark
@@ -247,7 +248,7 @@ shot provider-filter-dark
 ab fill '#provider-filter' 'no-match'
 ab wait --fn 'document.querySelector(".machine-note")?.textContent.includes("No providers match") && !document.querySelector(".card") && !document.querySelector("#check-all").disabled'
 ab press Escape
-ab wait --fn 'document.querySelectorAll(".card").length === 17 && !!document.querySelector("#card-issue-tracker .code")'
+ab wait --fn 'document.querySelectorAll(".card").length === 18 && !!document.querySelector("#card-issue-tracker .code")'
 ab eval '[...document.querySelectorAll("#card-issue-tracker button")].find(b=>b.textContent.trim()==="Cancel").click()'
 ab wait --fn '!document.querySelector("#card-issue-tracker .code")'
 open_page "$dashboard_url" light 390 844 "$all_cards"
@@ -257,7 +258,7 @@ shot_viewport providers-phone
 ab fill '#provider-filter' 'Goo'
 ab wait --fn 'document.querySelectorAll(".card").length === 2 && !!document.querySelector("#card-gcloud") && !!document.querySelector("#card-gws")'
 ab click 'button[aria-label="Clear provider filter"]'
-ab wait --fn 'document.activeElement.id === "provider-filter" && document.querySelectorAll(".card").length === 17'
+ab wait --fn 'document.activeElement.id === "provider-filter" && document.querySelectorAll(".card").length === 18'
 stop_servers
 
 fly_and_vercel() {

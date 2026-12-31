@@ -549,13 +549,18 @@ impl CliTokenClient {
         }
     }
 
-    pub async fn login(&self, provider: &str, machine: Option<&str>) -> Result<SessionSnapshot> {
+    pub async fn login(
+        &self,
+        provider: &str,
+        method: &str,
+        machine: Option<&str>,
+    ) -> Result<SessionSnapshot> {
         store::validate_session_id(provider)?;
         let prefix = machine_prefix(machine)?;
         let mut snap: SessionSnapshot = self
             .request(
                 &format!("{prefix}/providers/{provider}/login"),
-                Some(json!({})),
+                Some(json!({ "method": method })),
             )
             .await?;
         rewrite_remote_prompt(&mut snap);
@@ -573,7 +578,7 @@ impl CliTokenClient {
         let mut snap: SessionSnapshot = self
             .request(
                 &format!("{prefix}/sessions/{session_id}/submit"),
-                Some(json!({ "input": input.trim() })),
+                Some(json!({ "input": input })),
             )
             .await?;
         rewrite_remote_prompt(&mut snap);

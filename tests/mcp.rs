@@ -306,6 +306,17 @@ async fn mcp_protocol_lifecycle_and_error_handling() {
     assert!(names.contains("provider_usage"));
     assert!(names.contains("provider_login"));
     assert!(names.contains("session_wait"));
+    for tool_name in ["provider_login", "remote_login"] {
+        let tool = tools.iter().find(|tool| tool["name"] == tool_name).unwrap();
+        let methods = tool["inputSchema"]["properties"]["method"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(methods.contains(&json!("api_key")), "{tool_name}: {tool}");
+    }
+    for tool_name in ["session_submit", "remote_submit"] {
+        let tool = tools.iter().find(|tool| tool["name"] == tool_name).unwrap();
+        assert!(tool["description"].as_str().unwrap().contains("API-key"));
+    }
     assert!(names.contains("token_create"));
     assert!(names.contains("remote_receive"));
     assert!(names.contains("fleet_codex_start"));

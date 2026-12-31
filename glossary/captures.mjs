@@ -113,6 +113,11 @@ export default {
       parts: ["S03", "S04"],
       prepare: (page) => page.locator("#card-claude form input").fill("made-up-code"),
     },
+    "Sign-in with an API key": {
+      path: scene("sign-in-secret"),
+      parts: ["S10"],
+      prepare: (page) => page.locator("#card-opencode form input").fill("made-up-api-key"),
+    },
     "SSH keys on one machine": { path: scene("ssh"), parts: ["K05"] },
     Fleet: {
       path: scene("hub"),
@@ -227,6 +232,14 @@ export default {
     S07: { source: provider('{session.status === "exchanging"'), path: scene("sign-in-finishing"), target: '#card-claude .panel', spotlight: true, viewport: narrow },
     S08: { source: provider('{session.status === "authenticated"'), path: scene("sign-in-done"), target: '#card-codex .panel', spotlight: true, viewport: narrow },
     S09: { source: provider('{session.status === "failed" ||'), path: scene("sign-in-expired"), target: '#card-codex .panel', spotlight: true, viewport: narrow },
+    S10: {
+      source: provider('const isSecret ='),
+      path: scene("sign-in-secret"),
+      target: "#card-opencode .panel",
+      viewport: narrow,
+      spotlight: true,
+      prepare: (page) => page.locator("#card-opencode form input").fill("made-up-api-key"),
+    },
     F01: { source: matrix('<div className="matrix-card'), path: scene("hub"), target: "#fleet-matrix", spotlight: true, viewport: narrow },
     F02: { source: matrix('<div id="matrix-pane"'), path: scene("hub"), target: '#matrix-pane > [aria-hidden="true"]', viewport: narrow, spotlight: true },
     F03: { source: [matrix('<thead>'), 'web/src/components/ProviderMark.tsx'], path: scene("hub"), target: 'th[data-col="claude"]', spotlight: true },

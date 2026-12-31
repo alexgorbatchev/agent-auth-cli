@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+import json, os, sys
+
+if "--version" in sys.argv:
+    print("opencode v2.7.0")
+    sys.exit(0)
+if "auth" in sys.argv and "list" in sys.argv:
+    if os.path.exists(os.path.join(os.environ["HOME"], ".opencode-auth")):
+        print(json.dumps([{"id": "opencode", "name": "OpenCode", "connections": [{"type": "credential", "id": "cred_demo", "label": "dana@example.com", "method": "oauth"}]}]))
+    else:
+        print("[]")
+    sys.exit(0)
+if "api" in sys.argv:
+    print("null")
+    sys.exit(0)
+if "auth" in sys.argv and "logout" in sys.argv:
+    try:
+        os.remove(os.path.join(os.environ["HOME"], ".opencode-auth"))
+    except FileNotFoundError:
+        pass
+    sys.exit(0)
+sys.exit(2)

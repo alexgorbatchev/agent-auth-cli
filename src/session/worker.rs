@@ -2,8 +2,8 @@ use crate::{
     error::{AuthError, Result},
     process,
     protocol::{
-        AuthMethod, SCHEMA_VERSION, SessionSnapshot, SessionState, StartupAck, WorkerRequest,
-        WorkerResponse, now_rfc3339, rfc3339_after,
+        AuthMethod, ExpectedInput, ExpectedInputKind, SCHEMA_VERSION, SessionSnapshot,
+        SessionState, StartupAck, WorkerRequest, WorkerResponse, now_rfc3339, rfc3339_after,
     },
     providers::{LoginCommand, ProviderRegistry},
     sandbox::Sandbox,
@@ -440,15 +440,22 @@ async fn handle_client(
                 return;
             }
 
-            let trimmed = input
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
+            let expected = current.expected_input.as_ref();
+            let secret = expected.is_some_and(|e| e.kind == ExpectedInputKind::Secret);
+            let value = match submit_value(input, expected) {
+                Ok(value) => value,
+                Err(err) => {
+                    let _ = write_response(
+                        &mut write_half,
+                        &WorkerResponse::Error(err.to_detail(None)),
+                    )
+                    .await;
+                    return;
+                }
+            };
+            let required = expected.is_some_and(|e| e.required);
 
-            let required = current.expected_input.as_ref().is_some_and(|e| e.required);
-
-            if let Some(value) = trimmed {
+            if let Some(value) = value {
                 let (reply_tx, reply_rx) = oneshot::channel();
                 if cmd_tx
                     .send(LoginCommand::Submit {
@@ -492,10 +499,18 @@ async fn handle_client(
                     }
                 }
             } else if required {
-                let err = AuthError::InvalidInput(format!(
-                    "provider {} requires input via --input or --input-stdin",
-                    current.provider
-                ));
+                let message = if secret {
+                    format!(
+                        "provider {} requires a secret via --input-stdin or the dashboard input",
+                        current.provider
+                    )
+                } else {
+                    format!(
+                        "provider {} requires input via --input or --input-stdin",
+                        current.provider
+                    )
+                };
+                let err = AuthError::InvalidInput(message);
                 let _ =
                     write_response(&mut write_half, &WorkerResponse::Error(err.to_detail(None)))
                         .await;
@@ -510,6 +525,32 @@ async fn handle_client(
                 let _ = shutdown_tx.send(()).await;
             }
         }
+    }
+}
+
+/// Normalize submitted input without ever including the value in an error.
+pub(crate) fn submit_value(
+    input: Option<String>,
+    expected: Option<&ExpectedInput>,
+) -> Result<Option<String>> {
+    let secret = expected.is_some_and(|e| e.kind == ExpectedInputKind::Secret);
+    match input {
+        Some(raw) if secret => {
+            if raw.is_empty() || raw.trim().is_empty() {
+                return Err(AuthError::InvalidInput("Enter an API key.".into()));
+            }
+            if raw.chars().any(char::is_control) {
+                return Err(AuthError::InvalidInput(
+                    "The API key contains unsupported characters.".into(),
+                ));
+            }
+            Ok(Some(raw))
+        }
+        Some(raw) => {
+            let trimmed = raw.trim();
+            Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
+        }
+        None => Ok(None),
     }
 }
 

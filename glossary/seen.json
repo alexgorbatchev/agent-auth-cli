@@ -148,7 +148,7 @@
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
-    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "b1686395c2ed"
+    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "a3e5ccbece76"
   },
   "P02": {
     "web/src/components/ProviderCard.tsx#<div className=\"flex shrink-0 flex-col items-end": "ec15518ef295"
@@ -158,13 +158,13 @@
   },
   "P04": {
     "web/src/components/ProviderCard.tsx#<DropdownMenu>": "10680dae75e6",
-    "web/src/constants.ts#const METHOD_LABELS": "e48ce74ba224"
+    "web/src/constants.ts#const METHOD_LABELS": "340f6b4c9a45"
   },
   "P05": {
-    "web/src/components/ProviderCard.tsx#{report?.error &&": "b685d2839b5e"
+    "web/src/components/ProviderCard.tsx#{report?.error &&": "5459595699f4"
   },
   "P06": {
-    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "d02464129472"
+    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "767e7519b155"
   },
   "P07": {
     "web/src/components/ProviderFilter.tsx": "758e56961cfa",
@@ -173,13 +173,13 @@
     "web/src/lib/providerIcons.ts#\"issue-tracker\":": "c588797618ef"
   },
   "S01": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "23f01336eb05"
+    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "73db04db2b9d"
   },
   "S02": {
-    "web/src/components/ProviderCard.tsx#{session.user_code ? (": "0d6ea6f2944f"
+    "web/src/components/ProviderCard.tsx#{session.user_code ? (": "e3aaabf6cf38"
   },
   "S03": {
-    "web/src/components/ProviderCard.tsx#<form onSubmit": "4f706124580b"
+    "web/src/components/ProviderCard.tsx#<form onSubmit": "c553aa7948b4"
   },
   "S04": {
     "web/src/components/ProviderCard.tsx#<p className=\"m-0 text-xs text-destructive\">": "ed5f563ad16e"
@@ -188,16 +188,19 @@
     "web/src/components/ProviderCard.tsx#{!isInputRequired ? (": "70d86a9c8bea"
   },
   "S06": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "8f2a7a712a49"
+    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "7d01422fbcec"
   },
   "S07": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "afd296a45b58"
+    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "0be7c573b0ad"
   },
   "S08": {
     "web/src/components/ProviderCard.tsx#{session.status === \"authenticated\"": "ccde24a24111"
   },
   "S09": {
     "web/src/components/ProviderCard.tsx#{session.status === \"failed\" ||": "b15b586c0ff6"
+  },
+  "S10": {
+    "web/src/components/ProviderCard.tsx#const isSecret =": "442fb939ebca"
   },
   "T01": {
     "web/src/components/TokensPage.tsx#<FieldGroup>": "58dcce410813",

@@ -21,6 +21,7 @@ const abilities = {
   "issue-tracker": { methods: ["device"] },
   npm: { methods: ["oauth"], sync: "portable" },
   remarkable: { methods: ["pairing"] },
+  opencode: { methods: ["device", "api_key"], logout: true },
   twg: { methods: ["device"], logout: true },
   vercel: { methods: ["device"], sync: "lease" },
 };
@@ -32,6 +33,7 @@ const accounts = {
   gh: { login: "dana", host: "github.com", auth_method: "keyring" },
   "issue-tracker": { login: "dana", host: "github.com", auth_method: "GitHub CLI" },
   remarkable: { auth_method: "Device pairing" },
+  opencode: { email: "dana@example.com", auth_method: "oauth" },
   twg: { email: "dana@example.com", auth_method: "Atlassian TWG" },
 };
 
@@ -95,6 +97,11 @@ const signIns = {
   claude: session("claude", "awaiting_input", {
     auth_url: "https://claude.ai/oauth/authorize?code=true&state=demo",
     expected_input: { kind: "code_or_url", required: true, prompt: "" },
+  }),
+  opencode: session("opencode", "awaiting_input", {
+    method: "api_key",
+    auth_url: "https://opencode.ai/console",
+    expected_input: { kind: "secret", required: true, prompt: "" },
   }),
 };
 
@@ -256,6 +263,7 @@ export const scenes = {
   ]),
   "sign-in-code": machineScene([card("codex", "out", { session: signIns.codex })]),
   "sign-in-paste": machineScene([card("claude", "out", { session: signIns.claude })]),
+  "sign-in-secret": machineScene([card("opencode", "out", { session: signIns.opencode })]),
   "sign-in-refused": machineScene([
     card("claude", "out", {
       session: { ...signIns.claude, error: { message: "invalid input: that code was not accepted.", hint: null } },

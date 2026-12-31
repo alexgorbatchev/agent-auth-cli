@@ -2,6 +2,7 @@ export const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   codex: "Codex",
   claude: "Claude Code",
   agy: "Antigravity",
+  opencode: "OpenCode",
   remarkable: "reMarkable",
   gh: "GitHub CLI",
   "issue-tracker": "Issue Tracker",
@@ -22,12 +23,14 @@ export const METHOD_LABELS: Record<string, string> = {
   pairing: "Device pairing",
   device: "Device code",
   oauth: "Browser sign-in",
+  api_key: "API key",
 };
 
 export const INPUT_LABELS: Record<string, string> = {
   code: "Copy the whole code the page shows after you approve, and paste it here",
   code_or_url: "Paste the code from the approval page, or the full page address",
   callback_url_optional: "If the browser could not open the local callback page, paste its address here",
+  secret: "Paste the API key you created in the console",
 };
 
 export const UPGRADE_STATUS_LABELS: Record<string, string> = {

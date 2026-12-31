@@ -1138,6 +1138,7 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
             "remarkable",
             "gh",
             "issue-tracker",
+            "opencode",
             "twg",
             "gws",
             "gcloud",
@@ -1163,7 +1164,7 @@ async fn dashboard_discovery_is_local_and_hosted_machines_require_selection() {
     assert!(read_ids(&hosted).await.is_empty());
     assert_eq!(fx.status_calls(), before);
     fs::write(&default, "[dashboard]\nproviders = ['*']").unwrap();
-    assert_eq!(read_ids(&hosted).await.len(), 17);
+    assert_eq!(read_ids(&hosted).await.len(), 18);
     fs::write(
         &default,
         "[dashboard]\nproviders = ['gh', 'antigravity', 'agy']",

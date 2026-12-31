@@ -96,7 +96,7 @@ Unknown JSON-RPC methods (`-32601`), malformed JSON (`-32700`), invalid request 
 | `provider_list` | read-only | — | — | Lists all supported providers, aliases, binaries, PATH availability, methods, `supports_usage`, and `supports_logout`. |
 | `provider_status` | read-only | — | `provider`, `timeout_secs` (15), `home`, `provider_bin` | Checks sign-in status for one provider or all installed providers when `provider` is omitted. |
 | `provider_usage` | read-only | — | `provider`, `timeout_secs` (15), `home`, `provider_bin` | Fetches normalized quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`, `plan`, `extra_usage`) for one or all installed providers. |
-| `provider_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`), `ttl_secs` (900), `start_timeout_secs` (20), `home`, `provider_bin`, `console`, `sso`, `email` | Starts a detached non-blocking sign-in worker without opening a browser; returns `SessionSnapshot` (`session_id`, `auth_url`, optional `user_code`, `expected_input`, `expires_at`). |
+| `provider_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`\|`api_key`), `ttl_secs` (900), `start_timeout_secs` (20), `home`, `provider_bin`, `console`, `sso`, `email` | Starts a detached non-blocking sign-in worker without opening a browser; returns `SessionSnapshot` (`session_id`, `auth_url`, optional `user_code`, `expected_input`, `expires_at`). |
 | `provider_logout` | destructive | `provider` | `timeout_secs` (15), `home`, `provider_bin` | Signs out using the provider's native logout command. |
 
 For `issue-tracker` (alias `issue-tracker-cli`), discovery requires both Issue Tracker and GitHub CLI. A `provider_bin` override selects the `gh` executable. `provider_status` checks the selected GitHub.com login for the `project` scope without reading issues. A stored login missing that scope reports `unauthenticated` with reason `access_denied`. An environment token missing that scope reports `credential_conflict`.
@@ -110,7 +110,7 @@ For `issue-tracker` (alias `issue-tracker-cli`), discovery requires both Issue T
 | `session_list` | read-only | — | — | Lists active local sign-in sessions and reaps stale sockets. |
 | `session_status` | read-only | `session_id` | — | Non-blocking poll of an active session's current `SessionSnapshot`. |
 | `session_wait` | read-only | `session_id` | `timeout_secs` (30, max 300) | Bounded wait for completion; returns the current `SessionSnapshot` cleanly if still pending when the timeout elapses, or `isError: true` on `failed`/`expired`. |
-| `session_submit` | write | `session_id` | `input`, `timeout_secs` (30, max 300) | Submits a user-supplied authorization code or callback URL to the session worker and waits for completion. |
+| `session_submit` | write | `session_id` | `input`, `timeout_secs` (30, max 300) | Submits an authorization code, callback URL or API-key secret to the session worker and waits for completion. Secret input is forwarded verbatim and never logged or persisted. |
 | `session_cancel` | destructive | `session_id` | — | Cancels an active session, terminates its worker process group, and removes its socket and metadata. |
 | `dashboard_status` | read-only | — | — | Reports whether a local dashboard is running for the runtime directory (never returns access tokens). |
 
@@ -131,8 +131,8 @@ Requires a scoped CLI bearer token (`url` + `token_file`).
 | Tool | Kind | Required Params | Optional Params | Behavior |
 | :--- | :--- | :--- | :--- | :--- |
 | `remote_status` | read-only | — | `provider`, `machine`, `url`, `token_file` | Returns the active remote session or latest status report for `provider`, a single hub `machine` view, or the full hub/dashboard overview when `provider` is omitted. |
-| `remote_login` | write | `provider` | `machine`, `url`, `token_file` | Starts a non-blocking sign-in on a remote dashboard or enrolled hub machine. |
-| `remote_submit` | write | `session_id`, `input` | `machine`, `url`, `token_file` | Submits a code or callback URL to a remote sign-in session. |
+| `remote_login` | write | `provider` | `method` (`auto`\|`device`\|`oauth`\|`pairing`\|`api_key`), `machine`, `url`, `token_file` | Starts a non-blocking sign-in on a remote dashboard or enrolled hub machine using the requested method. |
+| `remote_submit` | write | `session_id`, `input` | `machine`, `url`, `token_file` | Submits a code, callback URL or API-key secret to a remote sign-in session. Secret input is forwarded verbatim and never logged or persisted. |
 | `remote_cancel` | destructive | `session_id` | `machine`, `url`, `token_file` | Cancels a remote sign-in session. |
 | `remote_receive` | write (idempotent) | — | `url`, `token_file`, `home`, `provider_bin` | Installs and verifies a hub-managed Codex grant locally using a group-scoped Receive Codex token; preserves independent local logins and never returns the raw grant. |
 | `remote_upgrade_status` | read-only | — | `url`, `token_file` | Shows fleet versions, policies, and rollout progress (requires an upgrade-only hub token). |
@@ -175,7 +175,7 @@ Requires hub administrator access (`url` + `dashboard_token_file`).
 ## Security and Redaction Guarantees
 
 - **No automatic browser opening**: All local provider invocations run inside the browser-blocked `Sandbox` using headless native protocols.
-- **Zero secret echo**: `session_submit` and `remote_submit` never log or persist submitted codes/URLs; `token_create` writes secrets directly to a new `0600` file and returns metadata only; `remote_receive` installs grants via `lease::install` and returns only the verified status report; `dashboard_status` never returns the dashboard token.
+- **Zero secret echo**: `session_submit` and `remote_submit` never log or persist submitted codes, callback URLs or API keys; secret input (`expected_input.kind = "secret"`) is required, never trimmed or included in error text, and rejected when empty or containing control characters. `token_create` writes secrets directly to a new `0600` file and returns metadata only; `remote_receive` installs grants via `lease::install` and returns only the verified status report; `dashboard_status` never returns the dashboard token.
 - **Strict remote URL validation**: `url` must be `https://` off loopback (`http://` is permitted only on `127.0.0.1`, `::1`, or `localhost`), with no embedded credentials, query string, or fragment, and HTTP redirects disabled.
 - **Home folding**: All JSON outputs and error details fold home directory paths to `~`.
 

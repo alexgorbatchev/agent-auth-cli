@@ -670,11 +670,29 @@ async fn execute_inner(
             Some(("submit", leaf)) => {
                 let session_id = leaf.get_one::<String>("session-id").unwrap();
                 let timeout_secs = *leaf.get_one::<u64>("timeout").unwrap();
+                let expected_kind = client::query_status(&runtime_dir, session_id)
+                    .await
+                    .ok()
+                    .and_then(|snapshot| snapshot.expected_input)
+                    .map(|expected| expected.kind);
                 let input = if leaf.get_flag("input-stdin") {
                     let mut buf = String::new();
                     stdin.read_to_string(&mut buf)?;
+                    if expected_kind == Some(crate::protocol::ExpectedInputKind::Secret) {
+                        if buf.ends_with('\n') {
+                            buf.pop();
+                        }
+                        if buf.ends_with('\r') {
+                            buf.pop();
+                        }
+                    }
                     Some(buf)
                 } else {
+                    if expected_kind == Some(crate::protocol::ExpectedInputKind::Secret) {
+                        return Err(AuthError::InvalidInput(
+                            "API keys cannot be passed as command arguments. Use --input-stdin or the dashboard input.".into(),
+                        ));
+                    }
                     leaf.get_one::<String>("input").cloned()
                 };
                 let snapshot =

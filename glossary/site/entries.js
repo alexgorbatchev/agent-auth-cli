@@ -241,6 +241,16 @@ export const entries = [
     keywords: "failed cancelled timeout error dismiss",
   },
   {
+    code: "S10",
+    name: "API key field",
+    description: "A masked, one-time secret field inside a sign-in panel. It arrives with a link to the provider console where the key is created, hides what is typed, and leaves autocomplete off.",
+    adjustments: [
+      ["Steps", "The console link and key field share one numbered flow; the console could open without returning to the row."],
+      ["Errors", "A refused key keeps the field open for one corrected try; the value is never shown again."],
+    ],
+    keywords: "secret password masked api key token autocomplete off opencode",
+  },
+  {
     code: "F01",
     name: "Fleet matrix",
     description: "The hub shows a row for each machine and a colored status under each provider. Filtering hides columns and keeps the machine totals unchanged.",

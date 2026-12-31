@@ -115,7 +115,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
             input_schema: schema(
                 json!({
                     "provider": { "type": "string", "description": "Provider ID or alias to sign in (see provider_list)" },
-                    "method": { "type": "string", "enum": ["auto", "device", "oauth", "pairing"], "default": "auto", "description": "Auth method; auto prefers device-code when supported" },
+                    "method": { "type": "string", "enum": ["auto", "device", "oauth", "pairing", "api_key"], "default": "auto", "description": "Auth method; auto prefers device-code when supported" },
                     "ttl_secs": { "type": "integer", "minimum": 1, "default": 900, "description": "Maximum session lifetime in seconds" },
                     "start_timeout_secs": { "type": "integer", "minimum": 1, "default": 20, "description": "Startup timeout while waiting for auth URL" },
                     "home": { "type": "string", "description": "Optional provider home directory override" },
@@ -173,11 +173,11 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "session_submit",
-            description: "Submit a user-supplied authorization code or callback URL to an active local sign-in session and wait for completion. Submitted input is never logged or persisted.",
+            description: "Submit a user-supplied authorization code, callback URL, or API-key secret to an active local sign-in session and wait for completion. Secret input is sent verbatim and is never logged or persisted.",
             input_schema: schema(
                 json!({
                     "session_id": { "type": "string", "description": "Active session identifier" },
-                    "input": { "type": "string", "description": "Authorization code or callback URL from the user (omit to fall through to wait when not required)" },
+                    "input": { "type": "string", "description": "Authorization code, callback URL, or API key from the user (omit to fall through to wait when not required)" },
                     "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 300, "default": 30, "description": "Completion wait timeout in seconds" }
                 }),
                 &["session_id"],
@@ -263,6 +263,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
             input_schema: schema(
                 json!({
                     "provider": { "type": "string", "description": "Provider ID on the target machine" },
+                    "method": { "type": "string", "enum": ["auto", "device", "oauth", "pairing", "api_key"], "default": "auto", "description": "Auth method on the target machine" },
                     "machine": { "type": "string", "description": "Enrolled machine name for hub actions" },
                     "url": { "type": "string", "description": "Dashboard or hub base URL" },
                     "token_file": { "type": "string", "description": "Path to scoped CLI token file" }
@@ -273,11 +274,11 @@ pub fn definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "remote_submit",
-            description: "Submit a user-supplied code or callback URL to a remote sign-in session. Never logs or persists the input.",
+            description: "Submit a user-supplied code, callback URL, or API-key secret to a remote sign-in session. Never logs or persists the input.",
             input_schema: schema(
                 json!({
                     "session_id": { "type": "string", "description": "Remote session ID" },
-                    "input": { "type": "string", "description": "Authorization code or callback URL" },
+                    "input": { "type": "string", "description": "Authorization code, callback URL, or API key" },
                     "machine": { "type": "string", "description": "Enrolled machine name for hub actions" },
                     "url": { "type": "string", "description": "Dashboard or hub base URL" },
                     "token_file": { "type": "string", "description": "Path to scoped CLI token file" }
@@ -909,8 +910,9 @@ async fn handle_remote_status(config: &McpConfig, args: &Map<String, Value>) -> 
 async fn handle_remote_login(config: &McpConfig, args: &Map<String, Value>) -> Result<Value> {
     let cli = resolve_cli_client(config, args)?;
     let provider = req_str(args, "provider")?;
+    let method = opt_str(args, "method")?.unwrap_or("auto");
     let machine = opt_str(args, "machine")?;
-    let snap = cli.login(provider, machine).await?;
+    let snap = cli.login(provider, method, machine).await?;
     Ok(serde_json::to_value(snap)?)
 }
 

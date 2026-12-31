@@ -141,13 +141,14 @@ export function ProviderCard({
 
   const safeAuthUrl = sanitizeWebUrl(session?.auth_url);
   const expectedInput = session?.expected_input ?? null;
+  const isSecret = expectedInput?.kind === "secret";
   const isInputStepShown = Boolean(expectedInput && expectedInput.kind !== "none");
   const isInputRequired = Boolean(expectedInput?.required);
   const inputStepLabel =
     session?.method === "pairing"
       ? expectedInput?.prompt || "Enter the 8-character pairing code."
       : (expectedInput ? INPUT_LABELS[expectedInput.kind] : undefined) || expectedInput?.prompt || "Paste code";
-  const inputPlaceholder = session?.method === "pairing" ? "8-character code" : "Approval code";
+  const inputPlaceholder = session?.method === "pairing" ? "8-character code" : isSecret ? "API key" : "Approval code";
   const isStale = isHub && !isOnline;
   // Without a sign-out command, a signed-in provider can only replace its account.
   const signInLabel = isSignedIn ? "Sign in again" : "Sign in";
@@ -483,12 +484,14 @@ export function ProviderCard({
                     <span className="text-xs font-semibold">
                       {session.method === "pairing"
                         ? "Get a one-time pairing code"
-                        : "Open the sign-in page and approve access"}
+                        : isSecret
+                          ? "Create an API key in the OpenCode console"
+                          : "Open the sign-in page and approve access"}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {safeAuthUrl ? (
                         <ButtonLink href={safeAuthUrl} target="_blank" rel="noopener noreferrer" size="sm">
-                          Open sign-in page
+                          {isSecret ? "Open OpenCode console" : "Open sign-in page"}
                           <ExternalLinkIcon data-icon="inline-end" />
                         </ButtonLink>
                       ) : (
@@ -535,7 +538,7 @@ export function ProviderCard({
                     <form onSubmit={handleFormSubmit} className="flex flex-wrap items-center gap-2">
                       <div className="min-w-[220px] flex-1">
                         <Input
-                          type={session.method === "pairing" ? "password" : "text"}
+                          type={session.method === "pairing" || isSecret ? "password" : "text"}
                           autoComplete="off"
                           data-focus="input"
                           placeholder={inputPlaceholder}

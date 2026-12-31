@@ -63,7 +63,7 @@ export function accountSummaryFor(card: IProviderCard): string {
   if (card.fleet_managed) {
     parts.push("Fleet");
   }
-  return parts.join(" · ");
+  return parts.join(" ·\u00a0");
 }
 
 export function accountFactsFor(card: IProviderCard): IAccountFact[] {

@@ -1,10 +1,10 @@
 ---
 name: agent-auth
-description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Issue Tracker CLI, Atlassian TWG, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io, AWS, Airlift and android-fleet. Includes SSH agent identity management, CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
+description: Use when operating agent-auth for native CLI sign-in to check provider authentication status, inspect normalized usage quotas, or run non-blocking OAuth and device-code sign-in flows for codex, claude, agy (antigravity), reMarkable, GitHub CLI (gh), Issue Tracker CLI, Atlassian TWG, OpenCode, Google Workspace (gws), Google Cloud (gcloud), Docker Hub, npm, Vercel, Amp, Fly.io, AWS, Airlift and android-fleet. Includes SSH agent identity management, CLI token management, fleet approvals, remote CLI handoff and fleet upgrades.
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-30 14:00
+  last_modified: 2026-12-31 09:00
   status: current
 ---
 
@@ -33,6 +33,8 @@ change. `provider list` shows installation (`available`), `supports_usage` and `
    callback), run `AGENT=1 agent-auth session wait <id> --json`. When the user returned a code or
    callback URL (`claude`, `agy`, `gcloud`, `fly`, `aws`, remote `gws` or `codex --method oauth`), run
    `printf '%s' "$USER_INPUT" | AGENT=1 agent-auth session submit <id> --input-stdin --json`.
+   For an expected secret (`expected_input.kind = "secret"`, such as OpenCode API-key sign-in), send the
+   secret only through stdin or the masked dashboard field, never through `--input`, chat or logs.
 5. Abandon with `AGENT=1 agent-auth session cancel <id> --json`.
 
 Provider rules:
@@ -49,6 +51,9 @@ Provider rules:
   `project` scope separately from `gh`. Relay the device link and code, then wait.
 - `remarkable`: get explicit consent before replacing credentials. Use a fresh code per machine,
   submit it through stdin, and never copy device tokens.
+- `opencode`: check status before choosing device or API-key sign-in. Relay the OpenCode console link
+  for an API key, accept one secret per session through stdin, and never put the key in arguments or
+  environment. Logout removes only the active stored credential; environment-only sign-out conflicts.
 
 ## SSH keys
 
@@ -109,7 +114,7 @@ Use a separate hub token created with `--upgrades` for `agent-auth remote upgrad
 
 ## MCP server
 
-Run `agent-auth mcp serve` to expose all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over MCP stdio (default) or Streamable HTTP (`--listen <addr:port>` on `POST /mcp` and `GET /health` with `--auth token` / `--mcp-token-file` / `AGENT_AUTH_MCP_TOKEN_FILE`) without shelling out to CLI commands. Pass optional `--url` (`AGENT_AUTH_URL`), `--token-file` (`AGENT_AUTH_TOKEN_FILE`), `--dashboard-token-file` (`AGENT_AUTH_DASHBOARD_TOKEN_FILE`), `--home`, and repeatable `--provider-bin <name=path>` flags to set defaults for tool calls. Submitted codes, callback URLs, cookies, and token secrets are never logged or returned in MCP responses.
+Run `agent-auth mcp serve` to expose all local provider, session, dashboard status, CLI token, remote control, Codex receive handoff, fleet upgrade, and fleet approval/sync capabilities over MCP stdio (default) or Streamable HTTP (`--listen <addr:port>` on `POST /mcp` and `GET /health` with `--auth token` / `--mcp-token-file` / `AGENT_AUTH_MCP_TOKEN_FILE`) without shelling out to CLI commands. Pass optional `--url` (`AGENT_AUTH_URL`), `--token-file` (`AGENT_AUTH_TOKEN_FILE`), `--dashboard-token-file` (`AGENT_AUTH_DASHBOARD_TOKEN_FILE`), `--home`, and repeatable `--provider-bin <name=path>` flags to set defaults for tool calls. Submitted codes, callback URLs, API keys, cookies, and token secrets are never logged or returned in MCP responses.
 
 ## Exit codes
 
