@@ -1973,6 +1973,27 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
         "{report}"
     );
     assert!(report["accounts"][1]["active"] == true);
+    let from_environment = |fixture: &Fixture, provider: &str, key: &str| {
+        let out = fixture
+            .cmd()
+            .env(key, "fixture-override")
+            .arg("--json")
+            .args(["provider", "status", provider])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["account"]["credential_type"], "environment_token");
+        assert!(report["account"]["profile"].is_null());
+        let accounts = report["accounts"].as_array().unwrap();
+        assert!(accounts.len() > 1);
+        assert!(accounts.iter().all(|account| account["active"] == false));
+    };
+    from_environment(&aws, "aws", "AWS_ACCESS_KEY_ID");
     fs::remove_file(aws.0.path().join(".aws/config")).unwrap();
     let selected = aws.run(
         &["provider", "status", "aws", "--account", "credentials-only"],
@@ -1993,6 +2014,7 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
     // Airlift: TOML profiles are listed and selected through the native profile variable.
     let airlift = Fixture::new("airlift", include_str!("fixtures/tools"));
     fs::write(airlift.0.path().join("approved-airlift"), "").unwrap();
+    fs::write(airlift.0.path().join("airlift-default-profile"), "work\n").unwrap();
     #[cfg(target_os = "macos")]
     let config_dir = airlift.0.path().join("Library/Application Support/airlift");
     #[cfg(not(target_os = "macos"))]
@@ -2012,6 +2034,7 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
         .collect();
     assert_eq!(ids, vec!["personal", "work"], "{report}");
     assert!(report["accounts"][1]["active"] == true);
+    from_environment(&airlift, "airlift", "AIRLIFT_TOKEN");
     let personal = airlift.run(
         &["provider", "status", "airlift", "--account", "personal"],
         None,

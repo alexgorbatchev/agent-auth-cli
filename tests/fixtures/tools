@@ -45,7 +45,11 @@ case "$tool $*" in
     [ "$AGENT" = 1 ] || exit 4
     if [ -f "$HOME/airlift-invalid" ]; then echo 'not-key-value'; exit 0; fi
     [ -f "$logged" ] || { echo 'Error: not authenticated. Run `airlift login`.' >&2; exit 1; }
-    printf 'profile=%s\napi_url=https://airlift.example.com\nemail=dana@example.com\norg=acme\n' "${AIRLIFT_PROFILE:-default}" ;;
+    profile=default
+    if [ -f "$HOME/airlift-default-profile" ]; then
+      read -r profile < "$HOME/airlift-default-profile"
+    fi
+    printf 'profile=%s\napi_url=https://airlift.example.com\nemail=dana@example.com\norg=acme\n' "${AIRLIFT_PROFILE:-$profile}" ;;
   "airlift logout")
     [ "$AGENT" = 1 ] || exit 4
     /bin/rm -f "$logged" ;;

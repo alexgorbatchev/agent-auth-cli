@@ -30,12 +30,14 @@ export interface IApiErrorPayload {
 export class DashboardApiError extends Error {
   readonly status: number;
   readonly session?: ISessionSnapshot;
+  readonly code?: string;
 
-  constructor(message: string, status: number, session?: ISessionSnapshot) {
+  constructor(message: string, status: number, session?: ISessionSnapshot, code?: string) {
     super(message);
     this.name = "DashboardApiError";
     this.status = status;
     this.session = session;
+    this.code = code;
   }
 }
 
@@ -72,7 +74,7 @@ export async function apiRequest<T>(
   if (!response.ok) {
     const errorPayload = raw as IApiErrorPayload;
     const message = errorPayload.error?.message ?? `Request failed (${response.status})`;
-    throw new DashboardApiError(message, response.status, errorPayload.session);
+    throw new DashboardApiError(message, response.status, errorPayload.session, errorPayload.error?.code);
   }
   return raw as T;
 }

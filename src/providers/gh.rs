@@ -535,7 +535,8 @@ impl Target {
         let (host, entries) = self.entries(ctx, limit).await?;
         let accounts = self.account_list(&host, &entries);
         let target = select_stored(&accounts, selector)?.id.clone();
-        self.switch_host(ctx, &host, &target, limit).await
+        self.switch_host(ctx, &host, &target, limit).await?;
+        crate::dashboard::sync::clear_gh_lease_restoration(ctx, &host)
     }
 
     /// Restore the previous login if the account selected by sign-in is still active.

@@ -964,6 +964,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
               preferredSource={fleetSyncState.preferredSource}
               machines={machines}
               onClose={() => setFleetSyncState({ isOpen: false, providerId: null, preferredSource: null })}
+              onCheckAll={() => void handleCheckAll()}
               onUnauthorized={handleUnauthorized}
             />
           ) : null}

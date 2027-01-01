@@ -343,6 +343,9 @@ export function ProviderCard({
 
       {accounts.length > 0 && card.descriptor.supports_accounts ? (
         <div className="account-list flex flex-col items-start gap-1 pl-10" data-testid="ProviderCard--accounts">
+          {profileSetting && !card.descriptor.supports_account_switch ? (
+            <span className="text-xs text-muted-foreground">Saved profiles</span>
+          ) : null}
           {accounts.map((account) => {
             const label = account.account.identity?.value ?? account.account.profile ?? account.id;
             const detail =
@@ -350,7 +353,11 @@ export function ProviderCard({
             return (
               <div
                 key={account.id}
-                className="flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs"
+                className={
+                  card.descriptor.supports_account_switch
+                    ? "flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs"
+                    : "flex max-w-full min-w-0 items-center gap-2 text-xs"
+                }
               >
                 <span className="max-w-[220px] truncate font-medium" title={label}>
                   {label}
@@ -374,10 +381,14 @@ export function ProviderCard({
               </div>
             );
           })}
-          {accounts.length > 1 && profileSetting && !card.descriptor.supports_account_switch ? (
-            <p className="text-xs text-muted-foreground">
-              Set {profileSetting} in the dashboard environment on the host.
-            </p>
+          {profileSetting && !card.descriptor.supports_account_switch ? (
+            report?.account?.credential_type === "environment_token" ? (
+              <p className="text-xs text-muted-foreground">This sign-in uses an environment credential.</p>
+            ) : accounts.length > 1 ? (
+              <p className="text-xs text-muted-foreground">
+                Set {profileSetting} in the dashboard environment on the host.
+              </p>
+            ) : null
           ) : null}
         </div>
       ) : null}

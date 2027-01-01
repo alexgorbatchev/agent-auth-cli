@@ -227,20 +227,16 @@ impl Tool {
     pub(super) fn profile_names(self, ctx: &ProviderContext) -> Result<Vec<String>> {
         match self {
             Self::Aws => aws::configured_profiles(ctx),
-            Self::Airlift => {
-                let (names, _) = crate::dashboard::sync::airlift_profiles(ctx)?;
-                Ok(names)
-            }
+            Self::Airlift => crate::dashboard::sync::airlift_profiles(ctx),
             _ => Ok(Vec::new()),
         }
     }
 
-    pub(super) fn profile_accounts(self, ctx: &ProviderContext) -> Result<Vec<ProviderAccount>> {
-        let active = match self {
-            Self::Aws => aws::active_profile(ctx).unwrap_or_else(|| "default".into()),
-            Self::Airlift => crate::dashboard::sync::airlift_profiles(ctx)?.1,
-            _ => return Ok(Vec::new()),
-        };
+    pub(super) fn profile_accounts(
+        self,
+        ctx: &ProviderContext,
+        active: Option<&str>,
+    ) -> Result<Vec<ProviderAccount>> {
         let mut profiles = self.profile_names(ctx)?;
         profiles.sort();
         profiles.dedup();
@@ -252,7 +248,7 @@ impl Tool {
                     profile: Some(profile.clone()),
                     ..Default::default()
                 },
-                active: profile == active,
+                active: active == Some(profile.as_str()),
             })
             .collect())
     }
@@ -457,8 +453,8 @@ impl Tool {
                     return Ok(AccountStatus::Unauthenticated(Some(err)));
                 }
                 account.workspace = Some(acct_id.to_owned());
-                account.profile = aws::active_profile(ctx);
                 if !self.overrides(ctx) {
+                    account.profile = aws::active_profile(ctx);
                     account.credential_type = CredentialType::Oauth;
                 }
                 let arn_id = caller_arn
@@ -478,7 +474,11 @@ impl Tool {
                     }
                     match k.trim() {
                         "email" => email = identity(val),
-                        "profile" => account.profile = Some(val.to_owned()),
+                        "profile"
+                            if account.credential_type != CredentialType::EnvironmentToken =>
+                        {
+                            account.profile = Some(val.to_owned());
+                        }
                         "org" => account.workspace = Some(val.to_owned()),
                         "api_url" => {
                             account.host = url::Url::parse(val)

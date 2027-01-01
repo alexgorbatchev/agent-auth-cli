@@ -16,9 +16,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@alexgorbatchev/shadcn";
-import { ChevronRightIcon, Share2Icon } from "lucide-react";
+import { ChevronRightIcon, RefreshCwIcon, Share2Icon } from "lucide-react";
 import { useState, type ReactElement } from "react";
-import { postFleetSync } from "../lib/api";
+import { DashboardApiError, postFleetSync } from "../lib/api";
 import { accountSummaryFor, compareAlpha, displayNameFor, hostLabelFor, isFleetSyncSource } from "../lib/format";
 import type { IFleetSyncResponse, IMachineView, SyncMode, VoidCallback } from "../types";
 
@@ -28,6 +28,7 @@ export interface IFleetSyncDialogProps {
   preferredSource: string | null;
   machines: IMachineView[];
   onClose: VoidCallback;
+  onCheckAll: VoidCallback;
   onUnauthorized: VoidCallback;
 }
 
@@ -37,6 +38,7 @@ export function FleetSyncDialog({
   preferredSource,
   machines,
   onClose,
+  onCheckAll,
   onUnauthorized,
 }: IFleetSyncDialogProps): ReactElement {
   const pid = providerId ?? "";
@@ -77,7 +79,8 @@ export function FleetSyncDialog({
   );
   const [isSyncing, setIsSyncing] = useState(false);
   const [result, setResult] = useState<IFleetSyncResponse | null>(null);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [error, setError] = useState<Error | null>(null);
+  const isSourceStale = error instanceof DashboardApiError && error.code === "source_account_changed";
   const [isRenewalOpen, setIsRenewalOpen] = useState(false);
 
   const targetCandidates = onlineWithProvider.filter((machine) => machine.name !== sourceName);
@@ -96,17 +99,20 @@ export function FleetSyncDialog({
     if (!providerId || !sourceName || eligibleTargets.length === 0) {
       return;
     }
+    const account = sourceCard?.check.report?.account;
+    const sourceIdentity =
+      providerId === "gh" && account?.login && account.host ? { login: account.login, host: account.host } : undefined;
     setIsSyncing(true);
-    setErrorMessage("");
+    setError(null);
     try {
       const response = await postFleetSync(
-        { provider: providerId, source: sourceName, targets: eligibleTargets },
+        { provider: providerId, source: sourceName, source_account: sourceIdentity, targets: eligibleTargets },
         onUnauthorized,
       );
       setResult(response);
     } catch (error) {
       if (error instanceof Error) {
-        setErrorMessage(error.message);
+        setError(error);
       }
     } finally {
       setIsSyncing(false);
@@ -162,6 +168,7 @@ export function FleetSyncDialog({
                       onValueChange={(value) => {
                         if (typeof value === "string") {
                           setSourceName(value);
+                          setError(null);
                           setSelectedTargets((current) => current.filter((item) => item !== value));
                         }
                       }}
@@ -234,32 +241,47 @@ export function FleetSyncDialog({
                 </Collapsible>
               ) : null}
 
-              <Button
-                type="button"
-                fullWidth
-                disabled={!sourceName || eligibleTargets.length === 0}
-                loading={isSyncing}
-                onClick={() => void handleRun()}
-              >
-                <Share2Icon size={14} />
-                {isSyncing
-                  ? isLease
-                    ? "Leasing…"
-                    : "Syncing…"
-                  : selectedTargets.length === 0
-                    ? "Select target machines"
-                    : `${isLease ? "Lease" : "Sync"} to ${selectedTargets.length} ${
-                        selectedTargets.length === 1 ? "machine" : "machines"
-                      }`}
-              </Button>
+              {error ? (
+                <ErrorAlert title={isLease ? "Could not lease to the fleet" : "Could not sync to the fleet"}>
+                  {isSourceStale
+                    ? "The GitHub source account changed or could not be verified. Check status, then reopen this dialog to confirm the account."
+                    : error.message}
+                </ErrorAlert>
+              ) : null}
+              {isSourceStale ? (
+                <Button
+                  type="button"
+                  fullWidth
+                  onClick={() => {
+                    onClose();
+                    onCheckAll();
+                  }}
+                >
+                  <RefreshCwIcon size={14} />
+                  Close and check all machines
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  fullWidth
+                  disabled={!sourceName || eligibleTargets.length === 0}
+                  loading={isSyncing}
+                  onClick={() => void handleRun()}
+                >
+                  <Share2Icon size={14} />
+                  {isSyncing
+                    ? isLease
+                      ? "Leasing…"
+                      : "Syncing…"
+                    : selectedTargets.length === 0
+                      ? "Select target machines"
+                      : `${isLease ? "Lease" : "Sync"} to ${selectedTargets.length} ${
+                          selectedTargets.length === 1 ? "machine" : "machines"
+                        }`}
+                </Button>
+              )}
             </div>
           )}
-
-          {errorMessage ? (
-            <ErrorAlert title={isLease ? "Could not lease to the fleet" : "Could not sync to the fleet"}>
-              {errorMessage}
-            </ErrorAlert>
-          ) : null}
         </DialogContent>
       </Dialog>
     </div>

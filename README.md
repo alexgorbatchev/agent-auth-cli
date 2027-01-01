@@ -115,6 +115,8 @@ Run `agent-auth provider status gh` for the host's stored accounts. The result i
 
 Run `agent-auth provider login gh` to start device authorization. Give the user the verification URL and one-time code, then call `agent-auth session wait <id>`. Enter the code on GitHub only. The worker runs `gh auth login --web --skip-ssh-key` without a terminal or Git protocol override and verifies the active account on the challenge host. Approve a different GitHub account to add another stored login. `provider switch gh <login>` selects the active login, and `provider login gh --account <login>` switches to and re-authenticates it. A controlling environment token must be unset on the target machine before interactive login. The broker never requests a token or offers usage and logout for this provider.
 
+In the fleet dashboard, the GitHub lease dialog shows the source account and host. The hub refuses delivery if the source no longer verifies as that account. Use **Close and check all machines**, then reopen the dialog to confirm the current account. If a source machine runs an older version that cannot report the leased account, update agent-auth on that machine before retrying. If a target disconnects before acknowledging delivery, the hub checks the lease when the target reconnects. On a leased machine, use `agent-auth provider login gh` to replace its sign-in under the same runtime lock used by renewals.
+
 ## Issue Tracker CLI
 
 Run `agent-auth provider status issue-tracker` to check the GitHub.com account Issue Tracker uses. A regular GitHub sign-in can lack the `project` scope needed to update boards. The check requires that exact scope. It does not read issues or test access to any particular board.

@@ -562,7 +562,17 @@ impl Dashboard {
         } else {
             None
         };
-        match super::sync::import_credential(&bundle, &ctx, group.as_deref(), renew).await {
+        let result = super::sync::import_credential(&bundle, &ctx, group.as_deref(), renew).await;
+        if provider == "gh" {
+            // Even a failed import can have changed the native selection before returning.
+            let report = self.run_status(adapter.as_ref()).await;
+            if matches!(result, Ok(false)) {
+                self.settle_lease(adapter.as_ref(), report.as_ref()).await;
+            }
+            self.update(&provider, |entry| entry.finish_check(report));
+            self.refresh_issue_tracker();
+        }
+        match result {
             Ok(true) => {}
             Ok(false) => {
                 return (
@@ -572,16 +582,15 @@ impl Dashboard {
             }
             Err(err) => return (422, serde_json::json!({ "error": err.to_string() })),
         }
-        let report = self.run_status(adapter.as_ref()).await;
         // GitHub verifies the installed account before restoring the user's selection.
-        let ok = provider == "gh"
-            || report
-                .as_ref()
-                .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
-        self.update(&provider, |entry| entry.finish_check(report));
-        if provider == "gh" && !renew {
-            self.refresh_issue_tracker();
+        if provider == "gh" {
+            return (200, serde_json::Value::Null);
         }
+        let report = self.run_status(adapter.as_ref()).await;
+        let ok = report
+            .as_ref()
+            .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
+        self.update(&provider, |entry| entry.finish_check(report));
         if ok {
             (200, serde_json::Value::Null)
         } else {

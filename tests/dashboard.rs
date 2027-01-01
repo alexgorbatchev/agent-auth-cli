@@ -3777,3 +3777,175 @@ ca_cert = "/target/ca.pem"
     b.stop().await;
     hub.server.stop().await;
 }
+
+#[tokio::test]
+async fn github_fleet_sync_checks_source_identity_and_recovers_unacknowledged_delivery() {
+    use agent_auth_cli::dashboard::wire::{HubMessage, MachineMessage};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::net::TcpStream;
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream, connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type MachineSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+    async fn next_request(ws: &mut MachineSocket) -> HubMessage {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let message = ws.next().await.unwrap().unwrap();
+                if let Message::Text(text) = message {
+                    break serde_json::from_str(&text).unwrap();
+                }
+            }
+        })
+        .await
+        .expect("expected hub request")
+    }
+
+    let hub = start_hub(
+        vec![
+            enrolled("source", MACHINE_TOKEN),
+            enrolled("target", "fixture-target-token"),
+        ],
+        AuthMode::None,
+        None,
+    )
+    .await;
+    let ws_url = format!("{}/connect", hub.connect.replace("http://", "ws://"));
+    let connect = async |token: &str, login: Option<&str>| {
+        let mut req = ws_url.as_str().into_client_request().unwrap();
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let (mut ws, _) = connect_async(req).await.unwrap();
+        ws.send(Message::text(json!({
+            "type": "hello", "protocol": 1, "version": "0.0.1", "providers": [{
+                "schema_version": SCHEMA_VERSION,
+                "descriptor": {
+                    "id": "gh", "aliases": [], "binary": "gh", "available": true,
+                    "default_method": "device", "supported_methods": ["device"], "supports_logout": true
+                },
+                "check": {
+                    "state": "idle", "checked_at": null, "report": {
+                        "schema_version": SCHEMA_VERSION, "provider": "gh",
+                        "status": if login.is_some() {"authenticated"} else {"unauthenticated"},
+                        "account": login.map(|login| json!({"login": login, "host": "github.com"})),
+                        "error": null
+                    }
+                },
+                "session": null, "logout": {"state": "idle", "error": null}, "sync_mode": "lease"
+            }]
+        }).to_string())).await.unwrap();
+        assert!(matches!(
+            next_request(&mut ws).await,
+            HubMessage::Welcome { .. }
+        ));
+        ws
+    };
+    let answer_export = async |ws: &mut MachineSocket, login: Option<&str>| {
+        let HubMessage::ExportCredential { id, provider } = next_request(ws).await else {
+            panic!("expected an export request");
+        };
+        assert_eq!(provider, "gh");
+        let reply = MachineMessage::Reply {
+            id,
+            status: 200,
+            body: json!({
+                "provider": "gh", "mode": "lease",
+                "expires_at": time::OffsetDateTime::now_utc().unix_timestamp() + 3600,
+                "payload": {"host": "github.com", "login": login, "token": "fixture-gh-token"}
+            }),
+        };
+        ws.send(Message::text(serde_json::to_string(&reply).unwrap()))
+            .await
+            .unwrap();
+    };
+    let mut source = connect(MACHINE_TOKEN, Some("alice")).await;
+    let mut target = connect("fixture-target-token", None).await;
+    let request = json!({
+        "provider": "gh", "source": "source", "targets": ["target"],
+        "source_account": {"login": "alice", "host": "github.com"}
+    });
+    let mut stale_request = request.clone();
+    stale_request["source_account"]["host"] = json!("other.example.test");
+    let (status, error) = hub.server.post("/api/fleet/sync", stale_request).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["error"]["code"], "source_account_changed");
+
+    // The hub still displays Alice, but the source reports a different live identity.
+    let ((status, error), ()) = tokio::join!(
+        hub.server.post("/api/fleet/sync", request.clone()),
+        answer_export(&mut source, Some("charlie")),
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["error"]["code"], "source_account_changed");
+
+    // Older source nodes can return a credential without its login.
+    let ((status, error), ()) = tokio::join!(
+        hub.server.post("/api/fleet/sync", request.clone()),
+        answer_export(&mut source, None),
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["error"]["code"], "source_account_unverified");
+
+    let target_delivery = async {
+        let HubMessage::ImportCredential {
+            bundle,
+            group: Some(group),
+            renew: false,
+            ..
+        } = next_request(&mut target).await
+        else {
+            panic!("expected an initial lease");
+        };
+        assert_eq!(bundle.payload["login"], "alice");
+        let lease_path = hub._tmp.path().join(format!("hub/leases/{group}.json"));
+        let reservation = fs::read_to_string(&lease_path).expect("lease reserved before delivery");
+        assert!(!reservation.contains("fixture-gh-token"));
+        target.close(None).await.unwrap();
+        group
+    };
+    let ((status, response), (), group) = tokio::join!(
+        hub.server.post("/api/fleet/sync", request),
+        answer_export(&mut source, Some("alice")),
+        target_delivery,
+    );
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["group"], group);
+    assert_eq!(response["results"]["target"]["status"], "failed");
+    assert!(
+        response["results"]["target"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("could not be confirmed")
+    );
+
+    let mut target = connect("fixture-target-token", Some("alice")).await;
+    let accept_renewal = async {
+        let HubMessage::ImportCredential {
+            id,
+            group: renewed,
+            renew: true,
+            ..
+        } = next_request(&mut target).await
+        else {
+            panic!("expected a renewal of the initial group");
+        };
+        assert_eq!(renewed.as_deref(), Some(group.as_str()));
+        target
+            .send(Message::text(
+                serde_json::to_string(&MachineMessage::Reply {
+                    id,
+                    status: 200,
+                    body: Value::Null,
+                })
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+    };
+    tokio::join!(answer_export(&mut source, Some("alice")), accept_renewal);
+    target.close(None).await.unwrap();
+    source.close(None).await.unwrap();
+    hub.server.stop().await;
+}

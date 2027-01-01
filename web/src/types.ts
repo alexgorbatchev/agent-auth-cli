@@ -26,6 +26,7 @@ export type CellStatusKind = "ok" | "warn" | "bad" | "busy" | "offline";
 export type ActivePage = "main" | "tokens" | "ssh";
 
 export interface IErrorDetail {
+  code?: string;
   message: string;
   hint?: string | null;
 }
@@ -296,6 +297,7 @@ export interface ICreateTokenRequest {
 export interface IFleetSyncRequest {
   provider: string;
   source: string;
+  source_account?: { login: string; host: string };
   targets: string[];
 }
 

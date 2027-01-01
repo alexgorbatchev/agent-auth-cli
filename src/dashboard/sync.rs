@@ -342,6 +342,27 @@ pub(crate) fn aws_lease_session_expires_at(home: &Path) -> Option<i64> {
         .session_expires_at
 }
 
+/// An explicit native selection supersedes any switch-back left by a failed renewal.
+pub(crate) fn clear_gh_lease_restoration(ctx: &ProviderContext, host: &str) -> Result<()> {
+    let home = home_dir(ctx)?;
+    let Some(mut marker) = read_marker(&home, "gh") else {
+        return Ok(());
+    };
+    if marker
+        .host
+        .as_ref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(host))
+        && let Some(renewal) = marker.github_renewal.as_mut()
+        && renewal.restore_login.take().is_some()
+    {
+        save(
+            &lease_marker_path(&home, "gh"),
+            &serde_json::to_vec(&marker)?,
+        )?;
+    }
+    Ok(())
+}
+
 /// Upgrade a legacy whole-file digest while it still proves ownership of the default profile.
 pub(crate) fn scope_aws_lease_to_default(ctx: &ProviderContext) -> Result<()> {
     let home = home_dir(ctx)?;
@@ -567,7 +588,7 @@ async fn export_gh(
     Ok(CredentialBundle {
         provider: "gh".into(),
         mode: SyncMode::Lease,
-        payload: json!({ "host": host, "token": token }),
+        payload: json!({ "host": host, "login": login, "token": token }),
         expires_at: Some(expires_at),
     })
 }
@@ -771,18 +792,16 @@ struct AirliftConfig {
     profiles: std::collections::BTreeMap<String, AirliftProfile>,
 }
 
-/// Profile names in the Airlift configuration and the currently selected one.
-pub(crate) fn airlift_profiles(ctx: &ProviderContext) -> Result<(Vec<String>, String)> {
-    let empty = |default: String| (Vec::new(), default);
+/// Profile names in the Airlift configuration.
+pub(crate) fn airlift_profiles(ctx: &ProviderContext) -> Result<Vec<String>> {
     let Ok(path) = airlift_config_path(ctx) else {
-        return Ok(empty("default".into()));
+        return Ok(Vec::new());
     };
     let Ok(text) = fs::read_to_string(path) else {
-        return Ok(empty("default".into()));
+        return Ok(Vec::new());
     };
     let cfg: AirliftConfig = toml::from_str(&text).map_err(|_| bad("invalid Airlift config"))?;
-    let selected = airlift_active_profile(ctx, &cfg);
-    Ok((cfg.profiles.into_keys().collect(), selected))
+    Ok(cfg.profiles.into_keys().collect())
 }
 
 fn airlift_active_profile(ctx: &ProviderContext, cfg: &AirliftConfig) -> String {
@@ -1207,7 +1226,6 @@ async fn import_gh(
             Some(_) => marker
                 .github_renewal
                 .as_ref()
-                .filter(|renewal| renewal.digest == current)
                 .and_then(|renewal| renewal.restore_login.clone())
                 .filter(|login| {
                     report
@@ -2384,6 +2402,10 @@ printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
     esac ;;
   "auth login")
     read -r token
+    if [ -f "$HOME/fail-install" ]; then
+      /bin/rm "$HOME/fail-install"
+      exit 3
+    fi
     if [ "$token" = fixture-other ]; then
       printf '%s\n' "$token" > "$HOME/bob-token"
       printf bob > "$HOME/active"
@@ -2514,6 +2536,17 @@ esac
             managed(),
             "the pending update still owns the installed token"
         );
+        source("gho_4", Some(now + time::Duration::hours(24)));
+        let renewed = export_verified_credential("gh", &src_ctx, Some(&verified))
+            .await
+            .unwrap();
+        fs::write(dst.path().join("fail-install"), "").unwrap();
+        assert!(
+            import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(held(), "gho_3\n");
         assert!(
             import_credential(&renewed, &dst_ctx, Some("grp"), true)
                 .await
@@ -2522,6 +2555,35 @@ esac
         assert_eq!(
             fs::read_to_string(dst.path().join("active")).unwrap(),
             "bob"
+        );
+
+        source("gho_5", Some(now + time::Duration::hours(30)));
+        let renewed = export_verified_credential("gh", &src_ctx, Some(&verified))
+            .await
+            .unwrap();
+        fs::write(dst.path().join("fail-restore"), "").unwrap();
+        assert!(
+            import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .is_err()
+        );
+        // Explicitly selecting the leased account cancels the unfinished switch-back.
+        crate::providers::ProviderAdapter::switch_account(
+            &GhProvider,
+            &dst_ctx,
+            "octo",
+            GH_LEASE_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert!(
+            import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(dst.path().join("active")).unwrap(),
+            "octo"
         );
 
         // A native sign-in can finish after GitHub begins verifying the incoming token.

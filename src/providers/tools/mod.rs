@@ -9,8 +9,8 @@ use super::{
 use crate::{
     error::{AuthError, FailureReason, Result},
     protocol::{
-        AccountInfo, AuthChallenge, AuthMethod, ExpectedInputKind, ProviderAuthState,
-        ProviderStatusReport, SCHEMA_VERSION,
+        AccountInfo, AuthChallenge, AuthMethod, CredentialType, ExpectedInputKind,
+        ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION,
     },
 };
 use async_trait::async_trait;
@@ -250,12 +250,22 @@ impl ProviderAdapter for Tool {
                 (ProviderAuthState::Unauthenticated, None, error)
             }
         };
+        let active_profile = account
+            .as_ref()
+            .filter(|account| account.credential_type != CredentialType::EnvironmentToken)
+            .and_then(|account| {
+                account
+                    .profile
+                    .as_deref()
+                    .or((self == &Self::Aws).then_some("default"))
+            });
+        let accounts = self.profile_accounts(ctx, active_profile)?;
         Ok(ProviderStatusReport {
             schema_version: SCHEMA_VERSION,
             provider: self.id().into(),
             status,
             account,
-            accounts: self.profile_accounts(ctx)?,
+            accounts,
             error,
         })
     }

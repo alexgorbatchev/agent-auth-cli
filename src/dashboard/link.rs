@@ -387,12 +387,14 @@ mod tests {
     #[tokio::test]
     async fn github_renewal_restores_selection_after_the_hub_disconnects() {
         use crate::dashboard::{
+            api::ProviderCard,
             runtime::AuthMode,
             state::DashboardSettings,
             sync::{CredentialBundle, SyncMode},
         };
         use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
         use tokio::net::TcpListener;
+        use tokio::sync::broadcast;
 
         let temp = tempfile::Builder::new()
             .prefix("aa-link-")
@@ -405,7 +407,7 @@ case "$1 $2" in
   "auth status")
     if [ ! -f "$HOME/token" ]; then echo '{"hosts":{}}'; exit 0; fi
     if [ "$(cat "$HOME/active")" = octo ]; then octo=true; bob=false; else octo=false; bob=true; fi
-    printf '{"hosts":{"git.example.test":[{"login":"octo","state":"success","active":%s},{"login":"bob","state":"success","active":%s}]}}\n' "$octo" "$bob" ;;
+    printf '{"hosts":{"github.com":[{"login":"octo","state":"success","scopes":"project","active":%s},{"login":"bob","state":"success","scopes":"project","active":%s}]}}\n' "$octo" "$bob" ;;
   "auth token")
     if [ "$6" = bob ]; then echo fixture-bob; else cat "$HOME/token"; fi ;;
   "api --hostname") echo octo ;;
@@ -417,18 +419,23 @@ case "$1 $2" in
       touch "$HOME/written"
       while [ ! -f "$HOME/release" ]; do sleep 0.02; done
     fi ;;
-  "auth switch") printf '%s' "$6" > "$HOME/active" ;;
+  "auth switch")
+    if [ -f "$HOME/fail-restore" ]; then rm "$HOME/fail-restore"; exit 1; fi
+    printf '%s' "$6" > "$HOME/active" ;;
   *) exit 1 ;;
 esac
 "#).unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
         let dashboard = Dashboard::new(DashboardSettings {
             auth: AuthMode::None,
-            providers: vec!["gh".into()],
+            providers: vec!["gh".into(), "issue-tracker".into()],
             runtime_dir: home.join("rt"),
             worker_exe: "/bin/true".into(),
             provider_home: Some(home.to_owned()),
-            provider_bins: BTreeMap::from([("gh".into(), gh)]),
+            provider_bins: BTreeMap::from([
+                ("gh".into(), gh.clone()),
+                ("issue-tracker".into(), gh),
+            ]),
             fold_home: None,
         })
         .unwrap();
@@ -436,7 +443,7 @@ esac
             provider: "gh".into(),
             mode: SyncMode::Lease,
             expires_at: None,
-            payload: serde_json::json!({"host":"git.example.test","token":token}),
+            payload: serde_json::json!({"host":"github.com","token":token}),
         };
         let group = Some("fixture-group".to_owned());
         assert_eq!(
@@ -481,15 +488,49 @@ esac
         .unwrap();
 
         fs::write(home.join("release"), "").unwrap();
-        dashboard.stop().await;
+        let mut events = dashboard.subscribe();
+        let wait_for_tracker =
+            |login: &'static str, mut events: broadcast::Receiver<ProviderCard>| async move {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    loop {
+                        let card = events.recv().await.unwrap();
+                        if card.descriptor.id == "issue-tracker"
+                            && card
+                                .check
+                                .report
+                                .and_then(|report| report.account)
+                                .and_then(|account| account.login)
+                                .as_deref()
+                                == Some(login)
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                events
+            };
+        events = wait_for_tracker("bob", events).await;
         assert_eq!(fs::read_to_string(home.join("active")).unwrap(), "bob");
+        fs::write(home.join("fail-restore"), "").unwrap();
         assert_eq!(
             dashboard
-                .import_credential(bundle("fixture-new"), group, true)
+                .import_credential(bundle("fixture-retry"), group.clone(), true)
+                .await
+                .0,
+            422
+        );
+        events = wait_for_tracker("octo", events).await;
+        assert_eq!(
+            dashboard
+                .import_credential(bundle("fixture-retry"), group, true)
                 .await
                 .0,
             200
         );
+        wait_for_tracker("bob", events).await;
+        dashboard.stop().await;
     }
 
     #[test]

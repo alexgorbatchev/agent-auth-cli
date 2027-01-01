@@ -8,7 +8,7 @@
 use super::{Hub, HubMessage, HubState, lock, log_action};
 use crate::{
     dashboard::{
-        api::{ApiError, MachineState},
+        api::{ApiError, MachineState, MachineView},
         sync::{CredentialBundle, SyncMode, sync_mode},
         tokens::save,
     },
@@ -103,7 +103,28 @@ impl SyncBroker {
 struct SyncRequest {
     provider: String,
     source: String,
+    source_account: Option<GitHubSourceAccount>,
     targets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct GitHubSourceAccount {
+    login: String,
+    host: String,
+}
+
+impl GitHubSourceAccount {
+    fn matches(&self, login: &str, host: &str) -> bool {
+        login.eq_ignore_ascii_case(&self.login) && host.eq_ignore_ascii_case(&self.host)
+    }
+}
+
+fn source_account_changed() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "source_account_changed",
+        "GitHub source account changed or could not be verified. Recheck the source sign-in before retrying.",
+    )
 }
 
 #[derive(Serialize)]
@@ -219,6 +240,30 @@ pub(super) async fn sync_credentials(
             ),
         ));
     }
+    let expected_account = if req.provider == "gh" {
+        let account = source_card
+            .check
+            .report
+            .as_ref()
+            .and_then(|report| report.account.as_ref())
+            .ok_or_else(source_account_changed)?;
+        let (Some(login), Some(host)) = (&account.login, &account.host) else {
+            return Err(source_account_changed());
+        };
+        if req
+            .source_account
+            .as_ref()
+            .is_some_and(|expected| !expected.matches(login, host))
+        {
+            return Err(source_account_changed());
+        }
+        Some(GitHubSourceAccount {
+            login: login.clone(),
+            host: host.clone(),
+        })
+    } else {
+        None
+    };
 
     for target in &targets {
         if !views.iter().any(|v| v.name == *target) {
@@ -254,20 +299,106 @@ pub(super) async fn sync_credentials(
             "source host returned an invalid credential bundle",
         ));
     };
-
-    let group_id = if mode == SyncMode::Lease {
-        let Ok(gid) = store::generate_session_id() else {
+    if bundle.provider != req.provider || bundle.mode != mode {
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "invalid_bundle",
+            "source host returned a bundle for a different provider or sync mode",
+        ));
+    }
+    if let Some(expected) = expected_account {
+        let (Some(login), Some(host)) = (
+            bundle.payload["login"].as_str(),
+            bundle.payload["host"].as_str(),
+        ) else {
             return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "source_account_unverified",
+                "The source machine did not report the leased GitHub account. Update agent-auth on the source machine and try again.",
+            ));
+        };
+        if !expected.matches(login, host) {
+            return Err(source_account_changed());
+        }
+    }
+
+    let lease = if mode == SyncMode::Lease {
+        let id = store::generate_session_id().map_err(|_| {
+            ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "lease_id_failed",
                 "failed to allocate lease group id",
-            ));
+            )
+        })?;
+        let source_hash = state
+            .hub
+            .machines
+            .iter()
+            .find(|machine| machine.name == req.source)
+            .map(|machine| machine.token_sha256.clone())
+            .ok_or_else(|| ApiError::machine_not_found(&req.source))?;
+        let members = state
+            .hub
+            .machines
+            .iter()
+            .filter(|machine| {
+                targets.contains(&machine.name)
+                    && views
+                        .iter()
+                        .any(|view| view.name == machine.name && view.state == MachineState::Online)
+            })
+            .map(|machine| (machine.name.clone(), machine.token_sha256.clone()))
+            .collect();
+        let group = LeaseGroup {
+            id,
+            provider: req.provider.clone(),
+            source: req.source.clone(),
+            source_hash,
+            members,
         };
-        Some(gid)
+        if !group.members.is_empty() {
+            // Reserve the group before targets can install its credential. On restart,
+            // the renewal handshake discards candidates without the group's marker.
+            store::ensure_runtime_dir(&state.sync.root)
+                .and_then(|()| save(&group_path(&state.sync.root, &group.id), &group))
+                .map_err(|_| {
+                    ApiError::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "lease_save_failed",
+                        "could not save the lease group before delivery",
+                    )
+                })?;
+            Some(group)
+        } else {
+            None
+        }
     } else {
         None
     };
 
+    let (result, response) = tokio::sync::oneshot::channel();
+    let broker = state.sync.clone();
+    broker.spawn(async move {
+        let report = deliver_initial(state, req.source, views, targets, bundle, lease).await;
+        let _ = result.send(report);
+    });
+    response.await.map(Json).map_err(|_| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "delivery_interrupted",
+            "initial credential delivery was interrupted",
+        )
+    })
+}
+
+async fn deliver_initial(
+    state: HubState,
+    source: String,
+    views: Vec<MachineView>,
+    targets: BTreeSet<String>,
+    bundle: CredentialBundle,
+    mut lease: Option<LeaseGroup>,
+) -> SyncResponse {
     let mut results = BTreeMap::new();
     let mut jobs = JoinSet::new();
     for target in targets {
@@ -286,7 +417,7 @@ pub(super) async fn sync_credentials(
         }
         let hub = state.hub.clone();
         let bundle = bundle.clone();
-        let group = group_id.clone();
+        let group = lease.as_ref().map(|lease| lease.id.clone());
         jobs.spawn(async move {
             let outcome = hub
                 .send(&target, |id| HubMessage::ImportCredential {
@@ -300,86 +431,73 @@ pub(super) async fn sync_credentials(
         });
     }
 
-    let mut synced_members = BTreeMap::new();
+    let mut delivery = Delivery::new(&bundle.provider, Some(&bundle));
     while let Some(joined) = jobs.join_next().await {
         let Ok((target, outcome)) = joined else {
             continue;
         };
-        match outcome {
-            Ok((200, _)) => {
-                if let Some(entry) = state.hub.machines.iter().find(|m| m.name == target) {
-                    synced_members.insert(target.clone(), entry.token_sha256.clone());
-                }
-                results.insert(
-                    target,
-                    TargetResult {
-                        status: "synced",
-                        error: None,
-                    },
-                );
-            }
+        let result = match outcome {
+            Ok((200, _)) => TargetResult {
+                status: "synced",
+                error: None,
+            },
             Ok((code, body)) => {
-                results.insert(
-                    target,
-                    TargetResult {
-                        status: "failed",
-                        error: Some(error_message(&body, code)),
-                    },
-                );
+                if let Some(group) = lease.as_mut() {
+                    group.members.remove(&target);
+                }
+                TargetResult {
+                    status: "failed",
+                    error: Some(error_message(&body, code)),
+                }
             }
             Err(err) => {
-                results.insert(
-                    target,
-                    TargetResult {
-                        status: "failed",
-                        error: Some(err.body.error.message),
-                    },
-                );
+                // A disconnect or timeout can hide a successful native GitHub write.
+                // Reconcile using renewal, which can only update this group's marker.
+                let error = if bundle.provider == "gh" {
+                    delivery.waiting.insert(target.clone(), (0, 0));
+                    "Delivery could not be confirmed. The hub will check the lease when the target is online.".into()
+                } else {
+                    if let Some(group) = lease.as_mut() {
+                        group.members.remove(&target);
+                    }
+                    err.body.error.message
+                };
+                TargetResult {
+                    status: "failed",
+                    error: Some(error),
+                }
             }
-        }
+        };
+        results.insert(target, result);
     }
 
-    let active_group = if mode == SyncMode::Lease && !synced_members.is_empty() {
-        let id = group_id.unwrap();
-        let source_hash = state
-            .hub
-            .machines
-            .iter()
-            .find(|m| m.name == req.source)
-            .map(|m| m.token_sha256.clone())
-            .unwrap_or_default();
-        let group = LeaseGroup {
-            id: id.clone(),
-            provider: req.provider.clone(),
-            source: req.source.clone(),
-            source_hash,
-            members: synced_members,
-        };
-        let _ = store::ensure_runtime_dir(&state.sync.root);
-        if save(&group_path(&state.sync.root, &id), &group).is_ok() {
-            let delivery = Delivery::new(&group.provider, Some(&bundle));
-            state.sync.spawn(maintain_lease(
-                state.hub.clone(),
-                state.sync.root.clone(),
-                group,
-                delivery,
-            ));
-            Some(id)
-        } else {
-            None
+    let active_group = lease.and_then(|group| {
+        let path = group_path(&state.sync.root, &group.id);
+        if group.members.is_empty() {
+            let _ = fs::remove_file(&path);
+            return None;
         }
-    } else {
-        None
-    };
+        let id = group.id.clone();
+        // The reservation already includes all possible members. If pruning fails,
+        // the renewed group will still verify them against each target's marker.
+        let _ = save(&path, &group);
+        state.sync.spawn(maintain_lease(
+            state.hub.clone(),
+            state.sync.root.clone(),
+            group,
+            delivery,
+        ));
+        Some(id)
+    });
 
-    Ok(Json(SyncResponse {
+    SyncResponse {
         schema_version: SCHEMA_VERSION,
-        provider: req.provider,
-        mode,
-        source: req.source,
+        provider: bundle.provider,
+        mode: bundle.mode,
+        source,
         group: active_group,
         results,
-    }))
+    }
 }
 
 fn now_secs() -> i64 {
@@ -492,7 +610,7 @@ async fn maintain_lease(
     let mut tick = tokio::time::interval(Duration::from_secs(60));
     tick.tick().await;
 
-    loop {
+    while !*stop.borrow() {
         let source_still_enrolled = hub
             .machines
             .iter()

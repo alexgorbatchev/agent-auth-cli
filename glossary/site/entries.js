@@ -157,7 +157,7 @@ export const entries = [
     code: "P08",
     name: "Account list",
     description:
-      "The accounts a provider has stored, each on its own line below its row and aligned under the provider name. The active account has an Active badge. Providers with native switching show a Switch button. For profiles selected through the host environment, the list names the setting to change.",
+      "The accounts a provider has stored, each on its own line below its row and aligned under the provider name. The active saved account has an Active badge. Providers with native switching show a Switch button. For profiles selected through the host environment, the list names the setting to change. If an environment credential overrides the profiles, the list shows that instead of an Active badge.",
     adjustments: [
       ["Placement", "The list sits below the row; it could open with the account details."],
       ["Selection", "Switching is a button on each other account; it could be a menu on the active one."],
@@ -393,7 +393,7 @@ export const entries = [
     code: "D03",
     name: "Share credentials window",
     description:
-      "Gives one machine's sign-in to others. GitHub leases show the chosen machine's account and host. It says Lease for short-lived access that the owner renews, and Sync for a plain copy.",
+      "Gives one machine's sign-in to others. GitHub leases show the chosen machine's account and host. If that account changes, the window offers to close and check all machines before you confirm the account again. It says Lease for short-lived access that the owner renews, and Sync for a plain copy.",
     adjustments: [
       ["Source", "One menu above the list; it could be marked in the machine list itself."],
       ["Renewal note", "It starts closed; it could be plain text below the title."],
