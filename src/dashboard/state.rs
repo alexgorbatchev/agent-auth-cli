@@ -590,10 +590,18 @@ impl Dashboard {
                     serde_json::json!({ "error": err.to_detail(self.home()) }),
                 );
             }
-            Err(err) if err.code() == super::sync::GH_LEASE_EXISTS => {
+            Err(
+                ref err @ AuthError::GitHubLeaseExists {
+                    ref host,
+                    ref login,
+                },
+            ) => {
                 return (
                     409,
-                    serde_json::json!({ "error": err.to_detail(self.home()) }),
+                    serde_json::json!({
+                        "error": err.to_detail(self.home()),
+                        "lease_account": {"host": host, "login": login},
+                    }),
                 );
             }
             Err(AuthError::InvalidInput(message)) => {
@@ -605,8 +613,16 @@ impl Dashboard {
         if provider == "gh" {
             return (200, serde_json::Value::Null);
         }
+        if matches!(provider.as_str(), "aws" | "airlift") {
+            // These imports check the native credential before committing. Refresh the
+            // card independently so the acknowledgment is not held by a second probe.
+            let _ = self.check(&provider);
+            return (200, serde_json::Value::Null);
+        }
         let report = self.run_status(adapter.as_ref()).await;
-        let ok = super::sync::verify_imported_account(&bundle, &ctx, report.as_ref(), renew).await;
+        let ok = report
+            .as_ref()
+            .is_some_and(|report| report.status == ProviderAuthState::Authenticated);
         self.update(&provider, |entry| entry.finish_check(report));
         if ok {
             (200, serde_json::Value::Null)

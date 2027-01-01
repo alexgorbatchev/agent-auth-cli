@@ -1,12 +1,17 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-31 17:04
+last_modified: 2026-12-31 17:34
 status: current
 ---
 
 ## Supported providers
 
 ### Cloud and developer tools
+
+AWS lease renewal verifies the original principal, even when an assumed role's session name
+changes. Recreate leases that predate principal verification. AWS and Airlift verify the native
+credential or profile before committing the import. A failed check restores the previous file if
+the import still owns the write.
 
 Run `agent-auth provider status <name>` first. If signed out, use `agent-auth provider login <name>` on that machine. Each tool stores its own credentials. Providers with native multi-account support include an `accounts[]` list (`id`, `account`, `active`) alongside the active or selected top-level `account`. Pass a listed `id` with `--account` to target one operation. `gh`, `gcloud` and `amp` also expose `provider switch <name> <account>` to change the stored active account. `twg`, `aws` and `airlift` store profiles selected by the calling environment (`TWG_PROFILE`, `AWS_PROFILE`, `AIRLIFT_PROFILE`); agent-auth does not change that environment, so their selector targets login, status, logout or usage for one call. AWS and Airlift list saved profiles without marking any active when environment credentials are in use. Single-account providers keep returning only the top-level account. Fleet sync refuses a source with more than one native account because it cannot tell which credential to export.
 

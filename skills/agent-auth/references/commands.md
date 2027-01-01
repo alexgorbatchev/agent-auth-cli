@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-31 17:04
+last_modified: 2026-12-31 17:34
 status: current
 ---
 
@@ -175,7 +175,11 @@ Only `/api/cli/` bypasses the proxy identity header. It requires `Authorization:
 
 The hub advertises `codex_fleet`. Provider cards indicate `fleet_capable`, `fleet_managed`, and `sync_mode` (`none`, `portable`, `lease`). From the browser, `POST /api/fleet/codex` with `{"machines":["workstation"]}` starts device approval for eligible signed-out machines. Poll `GET /api/fleet/{id}` for status, challenge and per-machine results. `POST /api/fleet/{id}/cancel` cancels pending approval. `POST /api/fleet/sync` with `{"provider":"gh","source":"host-a","source_account":{"login":"dana","host":"github.com"},"targets":["host-b"]}` exports credentials from `source` over the private WebSocket (`export_credential`) and imports and verifies them on each online target (`import_credential`). Providers with account lists require one verified active source account. For GitHub, `source_account` pins the displayed login and host. Without it, the hub uses its latest source report. Delivery returns `source_account_changed` if the exported identity differs and `source_account_unverified` if the source omits the login or host. Update an older source machine before retrying. Amp sync verifies a file-backed API key against the native account ID and requires both machines to use the same server.
 
-For `lease` providers (`aws`, `claude`, `gh`, `vercel`), the hub saves only group membership (`leases/<id>.json`) before delivery and renews short-lived access credentials from `source` before expiry. A machine can hold one GitHub fleet lease alongside its native accounts. A target that already has a GitHub lease reports `recovery_command` with the command to sign in again for its leased account. Run that command on the target. If a GitHub target cannot acknowledge or verify its native install, its entry in `results` reports `status: failed` and `confirmation_pending: true`. The group verifies ownership when both machines are online. The private link delivers a `codex_grant` with a request ID, group and temporary access in `grant`, and a `renew` flag. Never log frames. Enrollment changes invalidate membership. Keep the hub runtime directory private and persistent across restarts. Groups end when no enrolled machine remains managed.
+For `lease` providers (`aws`, `claude`, `gh`, `vercel`), the hub saves group metadata (`leases/<id>.json`) before delivery and renews short-lived access credentials from `source` before expiry. Renewal requires a matching lease provider and mode. AWS also requires the verified original principal recorded in the group. An AWS source without a principal returns `409 source_account_unverified`. Update agent-auth on the source and recreate AWS groups that predate principal verification.
+
+The machine's `hello` and hub's `welcome` can each include `github_lease_confirmation: true`. Both must advertise it before an initial GitHub lease. An unsupported peer prevents delivery and the target result identifies which peer to update. A machine can hold one GitHub fleet lease alongside its native accounts. A target with an existing lease reports its host and login privately, and the hub validates them and assembles the `recovery_command` returned in the target result. If a GitHub target cannot acknowledge or verify its native install, its entry in `results` reports `status: failed` and `confirmation_pending: true`. The group verifies ownership when both machines are online.
+
+The private link delivers a `codex_grant` with a request ID, group and temporary access in `grant`, and a `renew` flag. Never log frames. Enrollment changes invalidate membership. Keep the hub runtime directory private and persistent across restarts. Groups end when no enrolled machine remains managed.
 
 ## MCP server flags
 

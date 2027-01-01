@@ -659,7 +659,7 @@ fn selected_host() -> Option<String> {
         .map(|s| s.to_ascii_lowercase())
 }
 
-fn valid_host(host: &str) -> bool {
+pub(crate) fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host
             .bytes()

@@ -2264,7 +2264,7 @@ async fn hub_link_protocol_edges() {
     let welcome = first.next().await.unwrap().unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(welcome.to_text().unwrap()).unwrap(),
-        json!({ "type": "welcome", "name": "build-box" })
+        json!({ "type": "welcome", "name": "build-box", "github_lease_confirmation": true })
     );
     let view = wait_machine(&hub.server, "build-box", |m| m["state"] == "online").await;
     assert_eq!(view["providers"].as_array().unwrap().len(), 1);
@@ -3653,6 +3653,10 @@ async fn fleet_credential_sync_airlift_portable() {
 cfg="$HOME/{rel_cfg}"
 if [ "$1" = "whoami" ]; then
   if grep -q 'token = "airlift-live-tok"' "$cfg" 2>/dev/null; then
+    if [ -f "$HOME/reject-import" ]; then
+      printf 'profile=other\napi_url=https://other.example.com\nemail=local@example.test\norg=other\n'
+      exit 0
+    fi
     printf 'profile=default\napi_url=https://airlift.example.com\nemail=dana@example.test\norg=acme\n'
     exit 0
   fi
@@ -3747,13 +3751,17 @@ ca_cert = "/target/ca.pem"
     })
     .await;
 
-    let (status, body) = hub
-        .server
-        .post(
-            "/api/fleet/sync",
-            json!({ "provider": "airlift", "source": "one", "targets": ["two"] }),
-        )
-        .await;
+    let request = json!({ "provider": "airlift", "source": "one", "targets": ["two"] });
+    let original = fs::read(&second_cfg).unwrap();
+    let reject = second.home.join("reject-import");
+    fs::write(&reject, "").unwrap();
+    let (status, body) = hub.server.post("/api/fleet/sync", request.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["results"]["two"]["status"], "failed");
+    assert_eq!(fs::read(&second_cfg).unwrap(), original);
+    fs::remove_file(reject).unwrap();
+
+    let (status, body) = hub.server.post("/api/fleet/sync", request).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["mode"], "portable");
     assert_eq!(body["results"]["two"]["status"], "synced");
@@ -3872,7 +3880,7 @@ esac
     assert!(reason.contains("already has a GitHub fleet lease"));
     assert_eq!(
         denied["results"]["target"]["recovery_command"],
-        "GH_HOST=github.com agent-auth provider login gh --account alice"
+        "GH_HOST=github.com agent-auth provider login gh --account=alice"
     );
     assert_eq!(
         fs::read_to_string(target.home.join("token")).unwrap(),
@@ -3923,12 +3931,12 @@ async fn github_fleet_sync_checks_source_identity_and_recovers_unacknowledged_de
     )
     .await;
     let ws_url = format!("{}/connect", hub.connect.replace("http://", "ws://"));
-    let connect = async |token: &str, login: Option<&str>| {
+    let connect = async |token: &str, login: Option<&str>, github_lease_confirmation: bool| {
         let mut req = ws_url.as_str().into_client_request().unwrap();
         req.headers_mut()
             .insert("authorization", format!("Bearer {token}").parse().unwrap());
         let (mut ws, _) = connect_async(req).await.unwrap();
-        ws.send(Message::text(json!({
+        let mut hello = json!({
             "type": "hello", "protocol": 1, "version": "0.0.1", "providers": [{
                 "schema_version": SCHEMA_VERSION,
                 "descriptor": {
@@ -3945,7 +3953,11 @@ async fn github_fleet_sync_checks_source_identity_and_recovers_unacknowledged_de
                 },
                 "session": null, "logout": {"state": "idle", "error": null}, "sync_mode": "lease"
             }]
-        }).to_string())).await.unwrap();
+        });
+        if github_lease_confirmation {
+            hello["github_lease_confirmation"] = json!(true);
+        }
+        ws.send(Message::text(hello.to_string())).await.unwrap();
         assert!(matches!(
             next_request(&mut ws).await,
             HubMessage::Welcome { .. }
@@ -3970,8 +3982,8 @@ async fn github_fleet_sync_checks_source_identity_and_recovers_unacknowledged_de
             .await
             .unwrap();
     };
-    let mut source = connect(MACHINE_TOKEN, Some("alice")).await;
-    let mut target = connect("fixture-target-token", None).await;
+    let mut source = connect(MACHINE_TOKEN, Some("alice"), true).await;
+    let mut legacy_target = connect("fixture-target-token", None, false).await;
     let request = json!({
         "provider": "gh", "source": "source", "targets": ["target"],
         "source_account": {"login": "alice", "host": "github.com"}
@@ -3997,6 +4009,25 @@ async fn github_fleet_sync_checks_source_identity_and_recovers_unacknowledged_de
     );
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
     assert_eq!(error["error"]["code"], "source_account_unverified");
+
+    let ((status, response), ()) = tokio::join!(
+        hub.server.post("/api/fleet/sync", request.clone()),
+        answer_export(&mut source, Some("alice")),
+    );
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert!(response["group"].is_null(), "{response}");
+    assert!(response["results"]["target"]["confirmation_pending"].is_null());
+    assert_eq!(
+        response["results"]["target"]["error"],
+        "Update agent-auth on the target machine before starting a GitHub fleet lease."
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), legacy_target.next())
+            .await
+            .is_err()
+    );
+    legacy_target.close(None).await.unwrap();
+    let mut target = connect("fixture-target-token", None, true).await;
 
     let target_delivery = async {
         let HubMessage::ImportCredential {
@@ -4031,7 +4062,7 @@ async fn github_fleet_sync_checks_source_identity_and_recovers_unacknowledged_de
     );
     assert_eq!(response["results"]["target"]["confirmation_pending"], true);
 
-    let mut target = connect("fixture-target-token", Some("alice")).await;
+    let mut target = connect("fixture-target-token", Some("alice"), true).await;
     let accept_renewal = async {
         let HubMessage::ImportCredential {
             id,

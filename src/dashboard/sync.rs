@@ -9,7 +9,7 @@ use crate::{
         CredentialType, ErrorDetail, ProviderAccount, ProviderAuthState, ProviderStatusReport,
     },
     providers::{
-        ProviderContext, ProviderRegistry,
+        ProviderAdapter, ProviderContext, ProviderRegistry,
         gh::GhProvider,
         tools::{Tool, aws},
     },
@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -96,27 +97,15 @@ impl LeaseMarker {
 }
 
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    #[cfg(unix)]
-    {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(&tmp, bytes)?;
-    }
-    fs::rename(&tmp, path)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|err| err.error)?;
     Ok(())
 }
 
@@ -262,6 +251,7 @@ pub(super) fn is_active_gh_lease(
 }
 
 const GH_LEASE_TIMEOUT: Duration = Duration::from_secs(5);
+const IMPORT_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const GH_LEASE_EXISTS: &str = "github_lease_exists";
 pub(super) const LEASE_DELIVERY_UNCONFIRMED: &str = "lease_delivery_unconfirmed";
 pub(super) const LEASE_CONFIRMATION_MESSAGE: &str =
@@ -424,11 +414,11 @@ fn may_renew(
     ctx: &ProviderContext,
     provider: &str,
     group: Option<&str>,
-    current: Option<Vec<u8>>,
+    current: Option<&[u8]>,
 ) -> Result<bool> {
     let marker = read_marker(&home_dir(ctx)?, provider);
     Ok(marker.is_some_and(|marker| {
-        Some(marker.group.as_str()) == group && current.is_some_and(|bytes| marker.matches(&bytes))
+        Some(marker.group.as_str()) == group && current.is_some_and(|bytes| marker.matches(bytes))
     }))
 }
 
@@ -1015,14 +1005,48 @@ const AWS_CREDENTIAL_FIELDS: [(&str, &str, &str); 3] = [
     ("sessionToken", "SessionToken", "session_token"),
 ];
 
-async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
-    let mut cmd = cmd_for(ctx);
-    aws::command_env(ctx, &mut cmd);
+async fn aws_caller_arn(mut cmd: Command) -> Result<String> {
     cmd.args(["sts", "get-caller-identity", "--output", "json"]);
     let sts_out = run_capture(cmd, None).await?;
     let caller: Value =
         serde_json::from_str(&sts_out).map_err(|_| bad("invalid AWS caller identity"))?;
-    let caller_arn = req_str(&caller, "Arn")?;
+    Ok(req_str(&caller, "Arn")?.to_owned())
+}
+
+fn aws_principal(arn: &str) -> Result<&str> {
+    let mut parts = arn.splitn(6, ':');
+    let (Some("arn"), Some(partition), Some(service), Some(""), Some(account), Some(resource)) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return Err(bad("invalid AWS principal ARN"));
+    };
+    if partition.is_empty() || account.is_empty() || resource.is_empty() {
+        return Err(bad("invalid AWS principal ARN"));
+    }
+    if let Some(role_session) = resource
+        .strip_prefix("assumed-role/")
+        .filter(|_| service == "sts")
+    {
+        let Some((role, session)) = role_session.rsplit_once('/') else {
+            return Err(bad("invalid AWS role ARN"));
+        };
+        if role.is_empty() || session.is_empty() {
+            return Err(bad("invalid AWS role ARN"));
+        }
+        return Ok(&arn[..arn.len() - session.len() - 1]);
+    }
+    Ok(arn)
+}
+
+async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
+    let mut cmd = cmd_for(ctx);
+    aws::command_env(ctx, &mut cmd);
+    let caller_arn = aws_caller_arn(cmd).await?;
 
     let Some(cache_dir) = aws::login_cache_dir(ctx) else {
         return Err(bad("cannot locate AWS login cache directory"));
@@ -1031,7 +1055,7 @@ async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
     let profile_name = profile.as_deref().unwrap_or("default");
     let session_arn = aws::config_login_session(ctx, profile_name);
     let cache = cache_dir.join(aws::cache_filename(
-        session_arn.as_deref().unwrap_or(caller_arn),
+        session_arn.as_deref().unwrap_or(&caller_arn),
     ));
     let cached =
         fs::read(&cache).map_err(|_| bad("no AWS login cache for the verified profile"))?;
@@ -1060,7 +1084,13 @@ async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
     // credential source. Compare the exact credential resolved by the native CLI.
     let current = resolved_aws_credentials(ctx).await?;
     let mut payload = json!({});
-    for (cache_key, native_key, payload_key) in AWS_CREDENTIAL_FIELDS {
+    let mut cmd = cmd_for(ctx);
+    aws::command_env(ctx, &mut cmd);
+    for ((cache_key, native_key, payload_key), env) in AWS_CREDENTIAL_FIELDS.into_iter().zip([
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+    ]) {
         let cached = req_str(access, cache_key)?;
         if current[native_key].as_str() != Some(cached) {
             return Err(bad(
@@ -1068,7 +1098,16 @@ async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
             ));
         }
         payload[payload_key] = json!(cached);
+        cmd.env(env, cached);
     }
+    // Ask STS for the identity of the exact credentials that will be delivered.
+    // The profile lookup above may have run before a concurrent native account change.
+    let lease_arn = aws_caller_arn(cmd).await?;
+    let principal = aws_principal(&lease_arn)?;
+    if aws_principal(&caller_arn)? != principal {
+        return Err(bad("AWS login account changed during credential export"));
+    }
+    payload["principal"] = json!(principal);
     if let Some(session_exp) = session_expires_at {
         payload["session_expires_at"] = json!(session_exp);
     }
@@ -1151,14 +1190,17 @@ pub async fn import_credential(
     renew: bool,
 ) -> Result<bool> {
     let expected = sync_mode(&bundle.provider);
-    if expected == SyncMode::None || expected != bundle.mode {
+    if expected == SyncMode::None
+        || expected != bundle.mode
+        || (renew && (expected != SyncMode::Lease || group.is_none_or(str::is_empty)))
+    {
         return Err(AuthError::InvalidInput(format!(
             "invalid sync bundle for {}",
             bundle.provider
         )));
     }
     match bundle.provider.as_str() {
-        "airlift" => import_airlift(bundle, ctx).map(|()| true),
+        "airlift" => import_airlift(bundle, ctx).await.map(|()| true),
         "android-fleet" => import_android_fleet(bundle, ctx).map(|()| true),
         "gh" => import_gh(bundle, ctx, group, renew).await,
         "amp" => import_amp(bundle, ctx).await.map(|()| true),
@@ -1166,7 +1208,7 @@ pub async fn import_credential(
         "vercel" => import_vercel(bundle, ctx, group, renew),
         "fly" => import_fly(bundle, ctx).map(|()| true),
         "docker" => import_docker(bundle, ctx).await.map(|()| true),
-        "aws" => import_aws(bundle, ctx, group, renew),
+        "aws" => import_aws(bundle, ctx, group, renew).await,
         "claude" => import_claude(bundle, ctx, group, renew),
         _ => Err(AuthError::InvalidInput(format!(
             "{} does not support credential sync",
@@ -1287,16 +1329,10 @@ async fn import_gh(
         if let Some((owner, _)) =
             verify_gh_lease(ctx, &existing_host, &marker, &report.accounts).await?
         {
-            return Err(AuthError::Remote(Box::new(ErrorDetail {
-                reason: None,
-                code: GH_LEASE_EXISTS.into(),
-                message: "This machine already has a GitHub fleet lease. Close and reopen the lease dialog to choose a different target.".into(),
-                retryable: false,
-                hint: Some(format!(
-                    "GH_HOST={existing_host} agent-auth provider login gh --account {}",
-                    owner.id
-                )),
-            })));
+            return Err(AuthError::GitHubLeaseExists {
+                host: existing_host,
+                login: owner.id.clone(),
+            });
         }
     }
     if let Some(group) = group {
@@ -1398,32 +1434,94 @@ async fn install_gh_token(ctx: &ProviderContext, host: &str, token: &str) -> Res
 }
 
 /// The native probe must see the delivered credentials, even if another sign-in works.
-pub(super) async fn verify_imported_account(
+fn verify_airlift_account(
     bundle: &CredentialBundle,
-    ctx: &ProviderContext,
     report: Option<&ProviderStatusReport>,
-    renew: bool,
 ) -> bool {
     let Some(report) = report.filter(|r| r.status == ProviderAuthState::Authenticated) else {
         return false;
     };
-    match bundle.provider.as_str() {
-        "airlift" => report.account.as_ref().is_some_and(|account| {
-            account.credential_type != CredentialType::EnvironmentToken
-                && account.profile.as_deref() == bundle.payload["profile"].as_str()
-                && bundle.payload["api_url"]
-                    .as_str()
-                    .and_then(|url| url::Url::parse(url).ok())
-                    .is_some_and(|url| url.host_str() == account.host.as_deref())
-        }),
-        "aws" if !renew => resolved_aws_credentials(ctx).await.is_ok_and(|current| {
-            AWS_CREDENTIAL_FIELDS
-                .into_iter()
-                .all(|(_, native, payload)| {
-                    current[native].as_str() == bundle.payload[payload].as_str()
-                })
-        }),
-        _ => true,
+    report.account.as_ref().is_some_and(|account| {
+        account.credential_type != CredentialType::EnvironmentToken
+            && account.profile.as_deref() == bundle.payload["profile"].as_str()
+            && bundle.payload["api_url"]
+                .as_str()
+                .and_then(|url| url::Url::parse(url).ok())
+                .is_some_and(|url| url.host_str() == account.host.as_deref())
+    })
+}
+
+async fn verify_aws_credentials(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<bool> {
+    let current = resolved_aws_credentials(ctx).await?;
+    if !AWS_CREDENTIAL_FIELDS
+        .into_iter()
+        .all(|(_, native, payload)| current[native].as_str() == bundle.payload[payload].as_str())
+    {
+        return Ok(false);
+    }
+    let mut cmd = cmd_for(ctx);
+    aws::command_env(ctx, &mut cmd);
+    let arn = aws_caller_arn(cmd).await?;
+    let principal = aws_principal(&arn)?;
+    Ok(bundle.payload["principal"]
+        .as_str()
+        .is_none_or(|expected| expected == principal))
+}
+
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Keep a native file write provisional through the provider check and any marker write.
+struct CredentialFileEdit {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+    written: Vec<u8>,
+    committed: bool,
+}
+
+impl CredentialFileEdit {
+    fn install(path: PathBuf, original: Option<Vec<u8>>, written: Vec<u8>) -> Result<Self> {
+        if read_optional(&path)? != original {
+            return Err(bad("native credentials changed during import"));
+        }
+        save(&path, &written)?;
+        Ok(Self {
+            path,
+            original,
+            written,
+            committed: false,
+        })
+    }
+
+    fn check_ownership(&self) -> Result<()> {
+        if read_optional(&self.path)?.as_deref() != Some(&self.written) {
+            return Err(bad("native credentials changed during import"));
+        }
+        Ok(())
+    }
+
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for CredentialFileEdit {
+    fn drop(&mut self) {
+        if self.committed || self.check_ownership().is_err() {
+            return;
+        }
+        let result = match &self.original {
+            Some(bytes) => save(&self.path, bytes),
+            None => fs::remove_file(&self.path).map_err(Into::into),
+        };
+        if result.is_err() {
+            eprintln!("[fleet] could not restore the native credential file after a failed import");
+        }
     }
 }
 
@@ -1578,7 +1676,7 @@ fn import_vercel(
             ctx,
             "vercel",
             group,
-            leased_content("vercel", ctx.home.as_deref()),
+            leased_content("vercel", ctx.home.as_deref()).as_deref(),
         )?
     {
         return Ok(false);
@@ -1669,7 +1767,7 @@ fn import_android_fleet(bundle: &CredentialBundle, ctx: &ProviderContext) -> Res
     )
 }
 
-fn import_airlift(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
+async fn import_airlift(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
     let profile_name = req_str(&bundle.payload, "profile")?;
     if !valid_airlift_profile_name(profile_name) {
         return Err(bad("invalid Airlift profile name"));
@@ -1702,10 +1800,14 @@ fn import_airlift(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()
         ));
     }
     let path = airlift_config_path(ctx)?;
-    let mut cfg = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| toml::from_str::<AirliftConfig>(&s).ok())
-        .unwrap_or_default();
+    let original = read_optional(&path)?;
+    let mut cfg = match original.as_deref() {
+        Some(bytes) => std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| toml::from_str::<AirliftConfig>(s).ok())
+            .ok_or_else(|| bad("cannot read the target's Airlift config"))?,
+        None => AirliftConfig::default(),
+    };
     let existing = cfg.profiles.get(profile_name).cloned().unwrap_or_default();
     cfg.profiles.insert(
         profile_name.to_owned(),
@@ -1718,8 +1820,15 @@ fn import_airlift(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()
         },
     );
     cfg.default_profile = profile_name.to_owned();
-    let encoded = format_airlift_config(&cfg)?;
-    save(&path, encoded.as_bytes())
+    let edit =
+        CredentialFileEdit::install(path, original, format_airlift_config(&cfg)?.into_bytes())?;
+    let report = Tool::Airlift.status(ctx, IMPORT_CHECK_TIMEOUT).await.ok();
+    if !verify_airlift_account(bundle, report.as_ref()) {
+        return Err(bad("imported credentials did not verify as authenticated"));
+    }
+    edit.check_ownership()?;
+    edit.commit();
+    Ok(())
 }
 
 fn import_fly(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()> {
@@ -1835,7 +1944,7 @@ fn strip_ini_default(existing: &str) -> String {
     text
 }
 
-fn import_aws(
+async fn import_aws(
     bundle: &CredentialBundle,
     ctx: &ProviderContext,
     group: Option<&str>,
@@ -1858,14 +1967,8 @@ fn import_aws(
             "Unset AWS credential environment variables on the target before leasing.",
         ));
     }
-    if renew
-        && !may_renew(
-            ctx,
-            "aws",
-            group,
-            leased_content("aws", ctx.home.as_deref()),
-        )?
-    {
+    let original = read_optional(&creds_path)?;
+    if renew && !may_renew(ctx, "aws", group, original.as_deref())? {
         return Ok(false);
     }
     let key_id = req_str(&bundle.payload, "access_key_id")?;
@@ -1875,19 +1978,42 @@ fn import_aws(
         .payload
         .get("session_expires_at")
         .and_then(Value::as_i64);
-    let existing = fs::read_to_string(&creds_path).unwrap_or_default();
+    let existing = std::str::from_utf8(original.as_deref().unwrap_or_default())
+        .map_err(|_| bad("cannot read the target's AWS credentials file"))?;
     let merged = merge_ini_default(
-        &existing,
+        existing,
         &[
             ("aws_access_key_id", key_id),
             ("aws_secret_access_key", secret),
             ("aws_session_token", session),
         ],
     );
-    save(&creds_path, merged.as_bytes())?;
-    if let Some(g) = group {
-        write_marker(&home, "aws", g, merged.as_bytes(), session_expires_at)?;
+    let edit = CredentialFileEdit::install(creds_path, original, merged.into_bytes())?;
+    let mut target = ctx.clone();
+    if renew {
+        // Verify the leased default profile without changing the user's selected account.
+        for key in ["AWS_PROFILE", "AWS_DEFAULT_PROFILE"] {
+            target.extra_env.insert(key.into(), "default".into());
+        }
+        for key in aws::CREDENTIAL_ENV {
+            target.extra_env.insert(key.into(), String::new());
+        }
     }
+    if !matches!(
+        timeout(
+            IMPORT_CHECK_TIMEOUT,
+            verify_aws_credentials(bundle, &target)
+        )
+        .await,
+        Ok(Ok(true))
+    ) {
+        return Err(bad("imported credentials did not verify as authenticated"));
+    }
+    edit.check_ownership()?;
+    if let Some(g) = group {
+        write_marker(&home, "aws", g, &edit.written, session_expires_at)?;
+    }
+    edit.commit();
     Ok(true)
 }
 
@@ -1904,7 +2030,7 @@ fn import_claude(
             ctx,
             "claude",
             group,
-            leased_content("claude", ctx.home.as_deref()),
+            leased_content("claude", ctx.home.as_deref()).as_deref(),
         )?
     {
         return Ok(false);
@@ -1946,7 +2072,7 @@ mod tests {
         fs::write(
             &bin,
             format!(
-                "#!/bin/sh\ncase \"$*\" in\n  'sts get-caller-identity --output json') echo '{{\"Arn\":\"{AWS_CALLER}\"}}' ;;\n  'configure export-credentials --format process') /bin/cat \"$HOME/current-aws.json\" ;;\n  *) exit 1 ;;\nesac\n"
+                "#!/bin/sh\ncase \"$*\" in\n  'sts get-caller-identity --output json') echo '{{\"Arn\":\"{AWS_CALLER}\",\"Account\":\"123456789012\"}}' ;;\n  'configure export-credentials --format process') /bin/cat \"$HOME/current-aws.json\" ;;\n  *) exit 1 ;;\nesac\n"
             ),
         )
         .unwrap();
@@ -2069,23 +2195,70 @@ token = "fixture-personal"
             accounts: Vec::new(),
             error: None,
         };
-        assert!(!verify_imported_account(&airlift_bundle, &ctx, Some(&report), false).await);
+        assert!(!verify_airlift_account(&airlift_bundle, Some(&report)));
         report.account.as_mut().unwrap().profile = Some("work".into());
-        assert!(verify_imported_account(&airlift_bundle, &ctx, Some(&report), false).await);
+        assert!(verify_airlift_account(&airlift_bundle, Some(&report)));
 
-        report.provider = "aws".into();
         let native = dst.path().join("current-aws.json");
         save(&native, br#"{"AccessKeyId":"fixture-personal","SecretAccessKey":"fixture-secret","SessionToken":"fixture-session"}"#).unwrap();
-        assert!(!verify_imported_account(&aws_bundle, &ctx, Some(&report), false).await);
+        assert!(!verify_aws_credentials(&aws_bundle, &ctx).await.unwrap());
+        assert!(
+            import_credential(&aws_bundle, &ctx, Some("group"), false)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&aws_path).unwrap(), aws_original);
+        assert!(!lease_marker_path(dst.path(), "aws").exists());
         save(&native, br#"{"AccessKeyId":"fixture-key","SecretAccessKey":"fixture-secret","SessionToken":"fixture-session"}"#).unwrap();
-        assert!(verify_imported_account(&aws_bundle, &ctx, Some(&report), false).await);
+        assert!(verify_aws_credentials(&aws_bundle, &ctx).await.unwrap());
+        let marker = lease_marker_path(dst.path(), "aws");
+        fs::create_dir_all(&marker).unwrap();
+        assert!(
+            import_credential(&aws_bundle, &ctx, Some("group"), false)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&aws_path).unwrap(), aws_original);
+        assert!(marker.is_dir());
+        assert!(
+            import_credential(&airlift_bundle, &ctx, Some("group"), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&airlift_path).unwrap(), airlift_original);
+    }
+
+    #[test]
+    fn uncommitted_credential_file_edits_restore_only_writes_they_still_own() {
+        let dst = tempfile::tempdir().unwrap();
+        let path = dst.path().join("credentials");
+        let edit = CredentialFileEdit::install(path.clone(), None, b"imported".to_vec()).unwrap();
+        drop(edit);
+        assert!(!path.exists());
+
+        save(&path, b"previous").unwrap();
+        let edit = CredentialFileEdit::install(
+            path.clone(),
+            Some(b"previous".to_vec()),
+            b"imported".to_vec(),
+        )
+        .unwrap();
+        save(&path, b"new native selection").unwrap();
+        drop(edit);
+        assert_eq!(fs::read(&path).unwrap(), b"new native selection");
     }
 
     #[tokio::test]
     async fn portable_file_providers_roundtrip_without_clobbering_host_state() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
-        let bin = src.path().join("unused");
+        let bin = src.path().join("fake-airlift");
+        save(
+            &bin,
+            b"#!/bin/sh\ntest \"$1\" = whoami || exit 1\nprintf 'profile=prod.eu\napi_url=https://airlift.example.com\nemail=dana@example.test\n'",
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         let src_ctx = test_ctx(src.path(), &bin);
         let dst_ctx = test_ctx(dst.path(), &bin);
 
@@ -2240,7 +2413,13 @@ insecure_skip_verify = true
     async fn airlift_sync_rejects_missing_and_malformed_inputs() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
-        let bin = src.path().join("unused");
+        let bin = src.path().join("fake-airlift");
+        save(
+            &bin,
+            b"#!/bin/sh\ntest \"$1\" = whoami || exit 1\nprintf 'profile=default\napi_url=http://localhost:8080\nemail=dana@example.test\n'",
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         let src_ctx = test_ctx(src.path(), &bin);
         let dst_ctx = test_ctx(dst.path(), &bin);
         let src_path = airlift_config_path(&src_ctx).unwrap();
@@ -2410,9 +2589,9 @@ cd '{}' || exit 1
                 .unwrap()
         );
         assert!(
-            !import_credential(&renewed, &dst_ctx, None, true)
+            import_credential(&renewed, &dst_ctx, None, true)
                 .await
-                .unwrap()
+                .is_err()
         );
         assert!(
             import_credential(&renewed, &dst_ctx, Some("grp"), true)
@@ -2990,6 +3169,15 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
             .unwrap();
         assert!(aws_bundle.payload.get("refreshToken").is_none());
         assert!(aws_bundle.expires_at.is_some());
+        assert_eq!(
+            aws_bundle.payload["principal"],
+            "arn:aws:sts::123456789012:assumed-role/Admin"
+        );
+        fs::copy(
+            src.path().join("current-aws.json"),
+            dst.path().join("current-aws.json"),
+        )
+        .unwrap();
         save(
             &dst.path().join(".aws/credentials"),
             b"[prod]\naws_access_key_id = PRODKEY\n",
@@ -3151,6 +3339,7 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
         );
 
         // Target persists session_expires_at in the lease marker and detects expiry at/after ceiling
+        fs::copy(current, dst.path().join("current-aws.json")).unwrap();
         import_credential(&bundle, &dst_ctx, Some("grp-exp"), false)
             .await
             .unwrap();
@@ -3161,6 +3350,27 @@ cp "$HOME/renewed.json" "$HOME/.claude/.credentials.json"
         assert!(aws::check_session_freshness(&dst_ctx, None, expected_session_exp - 1).is_none());
         let expired = aws::check_session_freshness(&dst_ctx, None, expected_session_exp).unwrap();
         assert_eq!(expired.code, "session_expired");
+    }
+
+    #[test]
+    fn aws_principal_matches_role_sessions_without_matching_other_roles_or_accounts() {
+        let original = aws_principal(AWS_CALLER).unwrap();
+        assert_eq!(
+            aws_principal("arn:aws:sts::123456789012:assumed-role/Admin/next").unwrap(),
+            original
+        );
+        assert_ne!(
+            aws_principal("arn:aws:sts::123456789012:assumed-role/Other/dana").unwrap(),
+            original
+        );
+        assert_ne!(
+            aws_principal("arn:aws:sts::123456789013:assumed-role/Admin/dana").unwrap(),
+            original
+        );
+        let user = "arn:aws:iam::123456789012:user/dana";
+        assert_eq!(aws_principal(user).unwrap(), user);
+        assert!(aws_principal("arn:aws:sts::123456789012:assumed-role/Admin").is_err());
+        assert!(aws_principal("malformed").is_err());
     }
 
     #[tokio::test]

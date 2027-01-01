@@ -174,6 +174,7 @@ async fn session(
     let (providers, mut events) = dashboard.subscribe_with_snapshot();
     let hello = MachineMessage::Hello {
         ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
+        github_lease_confirmation: true,
         protocol: LINK_PROTOCOL,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         display_name: link.display_name.clone(),
@@ -187,6 +188,7 @@ async fn session(
     let mut requests = JoinSet::new();
     let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     let mut last_heard = Instant::now();
+    let mut supports_github_lease_confirmation = false;
     loop {
         let outgoing = tokio::select! {
             incoming = stream.next() => {
@@ -203,8 +205,9 @@ async fn session(
                         });
                     }
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<HubMessage>(&text) {
-                        Ok(HubMessage::Welcome { name }) => {
+                        Ok(HubMessage::Welcome { name, github_lease_confirmation }) => {
                             *welcomed = true;
+                            supports_github_lease_confirmation = github_lease_confirmation;
                             if let Some(dir) = supervisor_dir() {
                                 let _ = std::fs::write(dir.join("connected"), env!("CARGO_PKG_VERSION"));
                             }
@@ -231,20 +234,25 @@ async fn session(
                         }
                         Ok(HubMessage::ImportCredential { id, bundle, group, renew }) => {
                             let github = bundle.provider == "gh";
-                            let target = dashboard.clone();
-                            let tx = replies_tx.clone();
-                            let import = async move {
-                                let (status, body) = target.import_credential(bundle, group, renew).await;
-                                let _ = tx.send(MachineMessage::Reply { id, status, body }).await;
-                            };
-                            if github {
-                                // The native write can outlive this socket. Finish recording
-                                // ownership and restoring the selection after a disconnect.
-                                dashboard.spawn_job(import);
+                            if github && !renew && !supports_github_lease_confirmation {
+                                let (status, body) = super::wire::github_lease_upgrade_required("hub");
+                                Some(MachineMessage::Reply { id, status, body })
                             } else {
-                                requests.spawn(import);
+                                let target = dashboard.clone();
+                                let tx = replies_tx.clone();
+                                let import = async move {
+                                    let (status, body) = target.import_credential(bundle, group, renew).await;
+                                    let _ = tx.send(MachineMessage::Reply { id, status, body }).await;
+                                };
+                                if github {
+                                    // The native write can outlive this socket. Finish recording
+                                    // ownership and restoring the selection after a disconnect.
+                                    dashboard.spawn_job(import);
+                                } else {
+                                    requests.spawn(import);
+                                }
+                                None
                             }
-                            None
                         }
                         Ok(HubMessage::Request { id, method, path, body }) => {
                             if method == "UPGRADE" && path.is_empty() {
@@ -274,6 +282,7 @@ async fn session(
                     events = receiver;
                     Some(MachineMessage::Hello {
                         ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
+                        github_lease_confirmation: true,
                         protocol: LINK_PROTOCOL,
                         version: env!("CARGO_PKG_VERSION").to_owned(),
                         display_name: link.display_name.clone(),
@@ -464,6 +473,36 @@ esac
             let (stream, _) = listener.accept().await.unwrap();
             let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
             assert!(matches!(socket.next().await, Some(Ok(Message::Text(_)))));
+            socket
+                .send(Message::text(r#"{"type":"welcome","name":"target"}"#))
+                .await
+                .unwrap();
+            let initial = HubMessage::ImportCredential {
+                id: 0,
+                bundle: bundle("fixture-initial"),
+                group: Some("other-fixture-group".into()),
+                renew: false,
+            };
+            socket
+                .send(Message::text(serde_json::to_string(&initial).unwrap()))
+                .await
+                .unwrap();
+            loop {
+                let received = socket.next().await.unwrap().unwrap();
+                let Ok(MachineMessage::Reply { id, status, body }) =
+                    serde_json::from_str(received.to_text().unwrap())
+                else {
+                    continue;
+                };
+                assert_eq!(id, 0);
+                assert_eq!(status, 409);
+                assert_eq!(body["error"]["code"], "github_lease_update_required");
+                assert_eq!(
+                    fs::read_to_string(home.join("token")).unwrap(),
+                    "fixture-old"
+                );
+                break;
+            }
             let renew = HubMessage::ImportCredential {
                 id: 1,
                 bundle: bundle("fixture-new"),

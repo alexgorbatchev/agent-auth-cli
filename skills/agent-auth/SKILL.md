@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-31 17:04
+  last_modified: 2026-12-31 17:34
   status: current
 ---
 
@@ -108,6 +108,10 @@ reconnects. For per-device CLIs (`agy`,
 `gcloud`, `gws`, `remarkable`, `twg`), click the provider column header and use **Sign in remaining**
 to step through signed-out hosts sequentially. An
 independent sign-in on a machine replaces its managed access.
+
+If the selected source becomes unavailable, choose an available source before sharing. Update the
+hub, source and target for new GitHub leases. Recreate AWS leases that predate source principal
+verification so they can renew.
 
 Manage CLI tokens with `agent-auth --json token --dashboard-token-file FILE list` (the dashboard
 administrator file) or by piping an authenticated session cookie into

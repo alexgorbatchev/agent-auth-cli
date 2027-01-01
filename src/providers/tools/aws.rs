@@ -15,6 +15,12 @@ use time::OffsetDateTime;
 /// AWS `aws login` sign-in sessions have a 12-hour ceiling for asynchronous service-side
 /// authorization even though the cached refresh token continues minting 15-minute STS tokens.
 pub(crate) const LOGIN_SESSION_MAX_AGE_SECS: i64 = 12 * 3600;
+pub(crate) const CREDENTIAL_ENV: [&str; 4] = [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct IdTokenClaims {

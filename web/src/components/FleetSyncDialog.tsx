@@ -4,6 +4,7 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  CopyButton,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -52,7 +53,7 @@ export function FleetSyncDialog({
     machine.providers.some((card) => card.descriptor.id === pid && isFleetSyncSource(card)),
   );
   const syncMode: SyncMode =
-    onlineWithProvider.flatMap((machine) => machine.providers).find((card) => card.descriptor.id === pid)?.sync_mode ??
+    sortedMachines.flatMap((machine) => machine.providers).find((card) => card.descriptor.id === pid)?.sync_mode ??
     "portable";
   const isLease = syncMode === "lease";
 
@@ -60,8 +61,7 @@ export function FleetSyncDialog({
     preferredSource && sources.some((machine) => machine.name === preferredSource)
       ? preferredSource
       : (sources[0]?.name ?? "");
-  const [selectedSource, setSourceName] = useState(defaultSource);
-  const sourceName = sources.some((machine) => machine.name === selectedSource) ? selectedSource : defaultSource;
+  const [sourceName, setSourceName] = useState(defaultSource);
   const sourceCard = sources
     .find((machine) => machine.name === sourceName)
     ?.providers.find((card) => card.descriptor.id === pid);
@@ -79,6 +79,7 @@ export function FleetSyncDialog({
   );
   const [isSyncing, setIsSyncing] = useState(false);
   const [result, setResult] = useState<IFleetSyncResponse | null>(null);
+  const hasRecoveryCommand = Object.values(result?.results ?? {}).some((entry) => entry.recovery_command);
   const [error, setError] = useState<Error | null>(null);
   const isSourceStale = error instanceof DashboardApiError && error.code === "source_account_changed";
   const [isRenewalOpen, setIsRenewalOpen] = useState(false);
@@ -88,6 +89,13 @@ export function FleetSyncDialog({
     .map((machine) => machine.name)
     .filter((name) => selectedTargets.includes(name));
   const hostByName = new Map(sortedMachines.map((machine) => [machine.name, hostLabelFor(machine)]));
+  const unavailableSource =
+    sourceName && !sourceCard ? `${hostByName.get(sourceName) ?? sourceName} (unavailable)` : "";
+  const sourceEntries = sources.map((machine) => [machine.name, hostLabelFor(machine)]);
+  if (unavailableSource) {
+    sourceEntries.push([sourceName, unavailableSource]);
+  }
+  const sourceLabels = Object.fromEntries(sourceEntries);
 
   function toggleTarget(name: string, isChecked: boolean): void {
     setSelectedTargets((current) =>
@@ -96,10 +104,10 @@ export function FleetSyncDialog({
   }
 
   async function handleRun(): Promise<void> {
-    if (!providerId || !sourceName || eligibleTargets.length === 0) {
+    if (!providerId || !sourceCard || eligibleTargets.length === 0) {
       return;
     }
-    const account = sourceCard?.check.report?.account;
+    const account = sourceCard.check.report?.account;
     const sourceIdentity =
       providerId === "gh" && account?.login && account.host ? { login: account.login, host: account.host } : undefined;
     setIsSyncing(true);
@@ -159,26 +167,42 @@ export function FleetSyncDialog({
                         ? "Leased"
                         : "Synced"}
                     {entry.recovery_command ? (
-                      <div className="mt-2 space-y-1 text-muted-foreground">
-                        <p>To replace the lease, run this command on {hostByName.get(name) ?? name}.</p>
+                      <div className="mt-2 space-y-2 text-muted-foreground">
+                        <p>Copy the command, then run it on {hostByName.get(name) ?? name} to replace the lease.</p>
                         <code className="block rounded bg-muted px-2 py-1.5 text-foreground select-all">
                           {entry.recovery_command}
                         </code>
+                        <CopyButton value={entry.recovery_command} label="Copy command" size="sm" />
                       </div>
                     ) : null}
                   </div>
                 </div>
               ))}
+              {hasRecoveryCommand ? (
+                <div className="col-span-2 mt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedTargets([]);
+                      setResult(null);
+                    }}
+                  >
+                    Choose different targets
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-semibold text-foreground">Source:</span>
-                {sources.length > 1 ? (
+                {sources.length > 1 || (!sourceCard && sources.length > 0) ? (
                   <div className="flex-1">
                     <Select
-                      value={sourceName}
-                      items={Object.fromEntries(sources.map((machine) => [machine.name, hostLabelFor(machine)]))}
+                      value={sourceName || null}
+                      items={sourceLabels}
                       onValueChange={(value) => {
                         if (typeof value === "string") {
                           setSourceName(value);
@@ -188,9 +212,14 @@ export function FleetSyncDialog({
                       }}
                     >
                       <SelectTrigger size="sm" aria-label="Source machine">
-                        <SelectValue />
+                        <SelectValue placeholder="Choose a source machine" />
                       </SelectTrigger>
                       <SelectContent>
+                        {unavailableSource ? (
+                          <SelectItem value={sourceName} disabled>
+                            {unavailableSource}
+                          </SelectItem>
+                        ) : null}
                         {sources.map((machine) => (
                           <SelectItem key={machine.name} value={machine.name}>
                             {hostLabelFor(machine)}
@@ -200,13 +229,16 @@ export function FleetSyncDialog({
                     </Select>
                   </div>
                 ) : (
-                  <strong className="font-semibold text-foreground">
-                    {sources[0] ? hostLabelFor(sources[0]) : "None"}
-                  </strong>
+                  <strong className="font-semibold text-foreground">{sourceLabels[sourceName] ?? "None"}</strong>
                 )}
               </div>
               {sourceAccount ? (
                 <p className="m-0 text-xs break-words text-muted-foreground">Account: {sourceAccount}</p>
+              ) : null}
+              {!sourceCard ? (
+                <p className="m-0 text-xs text-muted-foreground">
+                  {sources.length > 0 ? "Choose an available source machine." : "No source machines are available."}
+                </p>
               ) : null}
 
               <div className="targets flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3">
@@ -278,7 +310,7 @@ export function FleetSyncDialog({
                 <Button
                   type="button"
                   fullWidth
-                  disabled={!sourceName || eligibleTargets.length === 0}
+                  disabled={!sourceCard || eligibleTargets.length === 0}
                   loading={isSyncing}
                   onClick={() => void handleRun()}
                 >
@@ -287,10 +319,10 @@ export function FleetSyncDialog({
                     ? isLease
                       ? "Leasing…"
                       : "Syncing…"
-                    : selectedTargets.length === 0
+                    : eligibleTargets.length === 0
                       ? "Select target machines"
-                      : `${isLease ? "Lease" : "Sync"} to ${selectedTargets.length} ${
-                          selectedTargets.length === 1 ? "machine" : "machines"
+                      : `${isLease ? "Lease" : "Sync"} to ${eligibleTargets.length} ${
+                          eligibleTargets.length === 1 ? "machine" : "machines"
                         }`}
                 </Button>
               )}

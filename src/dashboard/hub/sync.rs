@@ -17,6 +17,7 @@ use crate::{
     },
     error::Result,
     protocol::{ProviderAuthState, SCHEMA_VERSION},
+    providers::gh::{valid_host, valid_login},
     session::store,
 };
 use axum::{
@@ -44,7 +45,20 @@ struct LeaseGroup {
     provider: String,
     source: String,
     source_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aws_principal: Option<String>,
     members: BTreeMap<String, String>,
+}
+
+impl LeaseGroup {
+    fn accepts_renewal(&self, bundle: &CredentialBundle) -> bool {
+        bundle.provider == self.provider
+            && bundle.mode == SyncMode::Lease
+            && (self.provider != "aws"
+                || self.aws_principal.as_deref().is_some_and(|principal| {
+                    bundle.payload["principal"].as_str() == Some(principal)
+                }))
+    }
 }
 
 pub(super) struct SyncBroker {
@@ -120,6 +134,21 @@ impl GitHubSourceAccount {
     fn matches(&self, login: &str, host: &str) -> bool {
         login.eq_ignore_ascii_case(&self.login) && host.eq_ignore_ascii_case(&self.host)
     }
+}
+
+fn github_recovery_command(body: &Value) -> Option<String> {
+    if body["error"]["code"] != GH_LEASE_EXISTS {
+        return None;
+    }
+    let account: GitHubSourceAccount =
+        serde_json::from_value(body["lease_account"].clone()).ok()?;
+    if !valid_host(&account.host) || !valid_login(&account.login) {
+        return None;
+    }
+    Some(format!(
+        "GH_HOST={} agent-auth provider login gh --account={}",
+        account.host, account.login
+    ))
 }
 
 fn source_account_changed() -> ApiError {
@@ -330,6 +359,21 @@ pub(super) async fn sync_credentials(
     }
 
     let lease = if mode == SyncMode::Lease {
+        let aws_principal = if req.provider == "aws" {
+            let Some(principal) = bundle.payload["principal"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+            else {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "source_account_unverified",
+                    "The AWS source did not report the lease principal. Update agent-auth on the source machine and try again.",
+                ));
+            };
+            Some(principal.to_owned())
+        } else {
+            None
+        };
         let id = store::generate_session_id().map_err(|_| {
             ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -361,6 +405,7 @@ pub(super) async fn sync_credentials(
             provider: req.provider.clone(),
             source: req.source.clone(),
             source_hash,
+            aws_principal,
             members,
         };
         if !group.members.is_empty() {
@@ -475,12 +520,9 @@ async fn deliver_initial(
                     status: "failed",
                     error: Some(error_message(&body, code)),
                     confirmation_pending: false,
-                    recovery_command: body["error"]["hint"]
-                        .as_str()
-                        .filter(|_| {
-                            bundle.provider == "gh" && body["error"]["code"] == GH_LEASE_EXISTS
-                        })
-                        .map(ToOwned::to_owned),
+                    recovery_command: (bundle.provider == "gh" && code == 409)
+                        .then(|| github_recovery_command(&body))
+                        .flatten(),
                 }
             }
             Err(err) => {
@@ -620,7 +662,9 @@ async fn request_bundle(hub: &Arc<Hub>, group: &LeaseGroup) -> Option<Credential
         })
         .await;
     match reply {
-        Ok((200, body)) => serde_json::from_value(body).ok(),
+        Ok((200, body)) => serde_json::from_value(body)
+            .ok()
+            .filter(|bundle| group.accepts_renewal(bundle)),
         _ => None,
     }
 }
@@ -719,6 +763,58 @@ async fn maintain_lease(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn renewal_keeps_the_persisted_aws_principal_and_lease_mode() {
+        let saved = json!({
+            "id": "lease",
+            "provider": "aws",
+            "source": "source",
+            "source_hash": "source-enrollment",
+            "members": {"target": "target-enrollment"}
+        });
+        let principal = "arn:aws:sts::123456789012:assumed-role/Admin";
+        let mut bundle = CredentialBundle {
+            provider: "aws".into(),
+            mode: SyncMode::Lease,
+            payload: json!({"principal": principal, "token": "fixture"}),
+            expires_at: None,
+        };
+        let mut group: LeaseGroup = serde_json::from_value(saved).unwrap();
+        assert!(
+            !group.accepts_renewal(&bundle),
+            "legacy AWS leases have no verified principal"
+        );
+        group.aws_principal = Some(principal.into());
+        let group: LeaseGroup =
+            serde_json::from_value(serde_json::to_value(group).unwrap()).unwrap();
+        assert!(group.accepts_renewal(&bundle));
+        bundle.payload["principal"] = json!("arn:aws:sts::123456789012:assumed-role/Other");
+        assert!(!group.accepts_renewal(&bundle));
+        bundle.payload["principal"] = json!(principal);
+        bundle.mode = SyncMode::Portable;
+        assert!(!group.accepts_renewal(&bundle));
+        bundle.mode = SyncMode::Lease;
+        bundle.provider = "claude".into();
+        assert!(!group.accepts_renewal(&bundle));
+    }
+
+    #[test]
+    fn github_recovery_command_requires_a_structured_host_and_login() {
+        let mut reply = json!({
+            "error": {"code": GH_LEASE_EXISTS, "hint": "unrecognized command"},
+        });
+        assert!(github_recovery_command(&reply).is_none());
+        reply["lease_account"] = json!({"host": "github.example.test", "login": "alice"});
+        assert_eq!(
+            github_recovery_command(&reply).as_deref(),
+            Some("GH_HOST=github.example.test agent-auth provider login gh --account=alice")
+        );
+        reply["lease_account"]["login"] = json!("two names");
+        assert!(github_recovery_command(&reply).is_none());
+        reply["lease_account"] = json!({"host": "github.example.test/path", "login": "alice"});
+        assert!(github_recovery_command(&reply).is_none());
+    }
 
     fn bundle(token: &str, expires_at: i64) -> CredentialBundle {
         CredentialBundle {

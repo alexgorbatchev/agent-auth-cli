@@ -29,6 +29,8 @@ pub enum MachineMessage {
         protocol: u32,
         #[serde(default)]
         ssh_enabled: bool,
+        #[serde(default)]
+        github_lease_confirmation: bool,
         version: String,
         #[serde(default)]
         display_name: Option<String>,
@@ -62,7 +64,11 @@ pub enum HubMessage {
         renew: bool,
     },
     /// The hub accepted the machine under this name.
-    Welcome { name: String },
+    Welcome {
+        name: String,
+        #[serde(default)]
+        github_lease_confirmation: bool,
+    },
     /// Run one dashboard API request on the machine, for example `POST /api/providers/codex/login`.
     Request {
         id: u64,
@@ -70,6 +76,16 @@ pub enum HubMessage {
         path: String,
         body: Value,
     },
+}
+
+/// Both peers must understand interrupted GitHub delivery before an initial native write.
+pub(super) fn github_lease_upgrade_required(peer: &str) -> (u16, Value) {
+    let err = super::api::ApiError::new(
+        axum::http::StatusCode::CONFLICT,
+        "github_lease_update_required",
+        format!("Update agent-auth on the {peer} before starting a GitHub fleet lease."),
+    );
+    (err.status.as_u16(), serde_json::json!(err.body))
 }
 
 #[cfg(test)]

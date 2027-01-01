@@ -98,12 +98,7 @@ impl Tool {
             Self::Amp => &["AMP_API_KEY"],
             Self::Npm => &["NPM_TOKEN", "NODE_AUTH_TOKEN"],
             Self::Docker => &["DOCKER_AUTH_CONFIG"],
-            Self::Aws => &[
-                "AWS_ACCESS_KEY_ID",
-                "AWS_SECRET_ACCESS_KEY",
-                "AWS_SESSION_TOKEN",
-                "AWS_WEB_IDENTITY_TOKEN_FILE",
-            ],
+            Self::Aws => &aws::CREDENTIAL_ENV,
             Self::Airlift => &["AIRLIFT_TOKEN"],
             Self::AndroidFleet => &["ANDROID_FLEET_TOKEN"],
         };

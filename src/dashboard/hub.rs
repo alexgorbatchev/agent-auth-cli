@@ -74,6 +74,7 @@ pub struct HubOptions {
 
 struct Conn {
     generation: u64,
+    github_lease_confirmation: bool,
     tx: mpsc::Sender<HubMessage>,
     pending: HashMap<u64, oneshot::Sender<(u16, Value)>>,
 }
@@ -199,9 +200,8 @@ impl Hub {
         ssh_enabled: bool,
         display_name: Option<String>,
         providers: Vec<ProviderCard>,
-        tx: mpsc::Sender<HubMessage>,
-    ) -> u64 {
-        let generation = self.next_id.fetch_add(1, Ordering::Relaxed);
+        conn: Conn,
+    ) {
         self.update(name, |slot| {
             slot.state = MachineState::Online;
             slot.ssh_enabled = ssh_enabled;
@@ -210,29 +210,25 @@ impl Hub {
             slot.display_name =
                 display_name.and_then(|n| super::machines::parse_display_name(&n).ok());
             slot.providers = sanitize(providers);
-            slot.conn = Some(Conn {
-                generation,
-                tx,
-                pending: HashMap::new(),
-            });
+            slot.conn = Some(conn);
         });
-        generation
     }
 
     /// Mark the machine offline unless a newer connection already replaced this one.
     fn detach(&self, name: &str, generation: u64) -> bool {
-        let current = lock(&self.slots)
-            .get(name)
-            .and_then(|s| s.conn.as_ref())
-            .is_some_and(|c| c.generation == generation);
-        if current {
-            self.update(name, |slot| {
-                slot.conn = None;
-                slot.state = MachineState::Offline;
-                slot.since = Some(now_rfc3339());
-            });
-        }
-        current
+        let mut slots = lock(&self.slots);
+        let Some(slot) = slots.get_mut(name).filter(|slot| {
+            slot.conn
+                .as_ref()
+                .is_some_and(|conn| conn.generation == generation)
+        }) else {
+            return false;
+        };
+        slot.conn = None;
+        slot.state = MachineState::Offline;
+        slot.since = Some(now_rfc3339());
+        let _ = self.events.send(Self::view_of(name, slot));
+        true
     }
 
     fn receive(&self, name: &str, generation: u64, msg: MachineMessage) {
@@ -313,6 +309,7 @@ impl Hub {
         make: impl FnOnce(u64) -> HubMessage,
     ) -> std::result::Result<(u16, Value), ApiError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let request = make(id);
         let (reply_tx, reply_rx) = oneshot::channel();
         let tx = {
             let mut slots = lock(&self.slots);
@@ -323,10 +320,14 @@ impl Hub {
                 .conn
                 .as_mut()
                 .ok_or_else(|| ApiError::machine_offline(name))?;
+            if !conn.github_lease_confirmation
+                && matches!(&request, HubMessage::ImportCredential { bundle, renew: false, .. } if bundle.provider == "gh")
+            {
+                return Ok(super::wire::github_lease_upgrade_required("target machine"));
+            }
             conn.pending.insert(id, reply_tx);
             conn.tx.clone()
         };
-        let request = make(id);
         if tx.send(request).await.is_err() {
             return Err(ApiError::machine_offline(name));
         }
@@ -721,6 +722,7 @@ async fn machine_session(hub: Arc<Hub>, name: String, socket: WebSocket) {
     let Some(MachineMessage::Hello {
         protocol,
         ssh_enabled,
+        github_lease_confirmation,
         version,
         display_name,
         providers,
@@ -742,8 +744,18 @@ async fn machine_session(hub: Arc<Hub>, name: String, socket: WebSocket) {
 
     let (tx, mut outgoing) = mpsc::channel::<HubMessage>(64);
     eprintln!("[hub] {name} connected (agent-auth {version})");
-    let generation = hub.attach(&name, version, ssh_enabled, display_name, providers, tx);
-    let welcome = HubMessage::Welcome { name: name.clone() };
+    let generation = hub.next_id.fetch_add(1, Ordering::Relaxed);
+    let conn = Conn {
+        generation,
+        github_lease_confirmation,
+        tx,
+        pending: HashMap::new(),
+    };
+    hub.attach(&name, version, ssh_enabled, display_name, providers, conn);
+    let welcome = HubMessage::Welcome {
+        name: name.clone(),
+        github_lease_confirmation: true,
+    };
     let mut shutdown = hub.shutdown.subscribe();
     let mut next = Some(welcome);
     loop {

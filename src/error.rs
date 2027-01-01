@@ -77,6 +77,9 @@ pub enum AuthError {
     #[error("invalid input: {0}")]
     InvalidInput(String),
 
+    #[error("This machine already has a GitHub fleet lease.")]
+    GitHubLeaseExists { host: String, login: String },
+
     #[error("local callback port {port} is already in use for {provider}")]
     CallbackPortInUse { provider: String, port: u16 },
 
@@ -127,6 +130,7 @@ impl AuthError {
             Self::SessionNotFound(_) => "session_not_found",
             Self::SessionExpired(_) => "session_expired",
             Self::InvalidInput(_) => "invalid_input",
+            Self::GitHubLeaseExists { .. } => "github_lease_exists",
             Self::CallbackPortInUse { .. } => "callback_port_in_use",
             Self::ProviderFailed { .. } => "provider_failed",
             Self::Timeout(_) => "timeout",

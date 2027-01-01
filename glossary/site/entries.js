@@ -393,7 +393,7 @@ export const entries = [
     code: "D03",
     name: "Share credentials window",
     description:
-      "Gives one machine's sign-in to others. GitHub leases show the chosen machine's account and host. If that account changes, the window offers to close and check all machines before you confirm the account again. It says Lease for short-lived access that the owner renews, and Sync for a plain copy.",
+      "Gives one machine's sign-in to others. If the selected source becomes unavailable, choose an available machine to continue. GitHub leases show the chosen machine's account and host. If that account changes, the window offers to close and check all machines before you confirm the account again. It says Lease for short-lived access that the owner renews, and Sync for a plain copy.",
     adjustments: [
       ["Source", "One menu above the list; it could be marked in the machine list itself."],
       ["Renewal note", "It starts closed; it could be plain text below the title."],
@@ -403,7 +403,7 @@ export const entries = [
   {
     code: "D04",
     name: "Sharing results",
-    description: "Replaces the machine list after credentials are shared, with the outcome for each machine. Failures are red and give a reason. When GitHub lease delivery is unconfirmed, the hub checks whether the target installed the credential. If a machine already has a GitHub lease, the result names the machine and provides the sign-in command to run there.",
+    description: "Replaces the machine list after credentials are shared, with the outcome for each machine. Failures are red and give a reason. When GitHub lease delivery is unconfirmed, the hub checks whether the target installed the credential. If a machine already has a GitHub lease, copy the sign-in command to replace it or choose different targets.",
     adjustments: [
       ["Order", "As the machines were chosen; failures could come first."],
       ["Next step", "The window only reports; a failed machine could have a “Try again” button."],

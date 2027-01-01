@@ -263,8 +263,8 @@ function hubScene(machines = fleet, extra = {}) {
         if (body.provider === "gh" && body.targets.includes("home-server")) {
           results["home-server"] = {
             status: "failed",
-            error: "This machine already has a GitHub fleet lease. Close and reopen the lease dialog to choose a different target.",
-            recovery_command: "GH_HOST=github.com agent-auth provider login gh --account dana-ops",
+            error: "This machine already has a GitHub fleet lease.",
+            recovery_command: "GH_HOST=github.com agent-auth provider login gh --account=dana-ops",
           };
         }
         return { body: { mode: abilities[body.provider].sync, results } };
