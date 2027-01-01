@@ -10,9 +10,11 @@ import {
   formatCountdown,
   isFleetSyncSource,
   sanitizeWebUrl,
+  switchNoticeAfterCheck,
+  switchResultFor,
 } from "../format";
 import { getProviderLogoSvg } from "../providerIcons";
-import type { IProviderCard } from "../../types";
+import type { IProviderCard, IProviderStatusReport, ISwitchNotice } from "../../types";
 
 const SIGNED_IN_CARD: IProviderCard = {
   descriptor: {
@@ -90,6 +92,33 @@ describe("format helpers", () => {
       ["ops@example.com", "ops"],
       ["fallback", undefined],
     ]);
+  });
+
+  test("keeps switch feedback through its own check event and removes it on later checks", () => {
+    const active = (id: string): IProviderStatusReport => ({
+      status: "authenticated",
+      accounts: [{ id, active: true, account: {} }],
+    });
+    const prior = { state: "idle" as const, checked_at: "prior", report: active("alice") };
+    const switched = { ...prior, checked_at: "switched", report: active("bob") };
+    const notice: ISwitchNotice = {
+      kind: "success",
+      message: "GitHub CLI switched to bob.",
+      accountId: "bob",
+      checkedAt: prior.checked_at,
+      expectedResult: switchResultFor(switched.report),
+    };
+    expect(switchNoticeAfterCheck(notice, prior)).toBe(notice);
+    const published = switchNoticeAfterCheck(notice, switched);
+    expect(published).toEqual({ ...notice, checkedAt: switched.checked_at, expectedResult: null });
+    const newer = { ...prior, checked_at: "newer" };
+    expect(switchNoticeAfterCheck(published!, newer)).toBeNull();
+    expect(switchNoticeAfterCheck(notice, newer)).toBeNull();
+    expect(switchNoticeAfterCheck(published!, { ...switched, checked_at: "rechecked" })).toBeNull();
+
+    const failure = { ...notice, kind: "error" as const, message: "Provider busy", expectedResult: null };
+    expect(switchNoticeAfterCheck(failure, prior)).toBe(failure);
+    expect(switchNoticeAfterCheck(failure, newer)).toBeNull();
   });
 
   test("offers fleet sync only from an eligible signed-in source", () => {

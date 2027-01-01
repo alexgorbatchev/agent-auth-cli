@@ -8,6 +8,9 @@ import type {
   IMachineView,
   IProviderAccount,
   IProviderCard,
+  IProviderCheckState,
+  IProviderStatusReport,
+  ISwitchNotice,
 } from "../types";
 
 export const DEFAULT_CARD_UI_STATE: ICardUiState = {
@@ -18,6 +21,25 @@ export const DEFAULT_CARD_UI_STATE: ICardUiState = {
   inputValue: "",
   selectedMethod: null,
 };
+
+export function switchResultFor(report: IProviderStatusReport): string {
+  const activeIds = (report.accounts ?? [])
+    .filter((account) => account.active)
+    .map((account) => account.id)
+    .sort();
+  return JSON.stringify([report.status, report.error?.message, activeIds]);
+}
+
+export function switchNoticeAfterCheck(notice: ISwitchNotice, check: IProviderCheckState): ISwitchNotice | null {
+  if (check.checked_at === notice.checkedAt) {
+    return notice;
+  }
+  // The switch response and its provider event may arrive in either order.
+  if (check.report && notice.expectedResult === switchResultFor(check.report)) {
+    return { ...notice, checkedAt: check.checked_at, expectedResult: null };
+  }
+  return null;
+}
 
 export function cardKeyFor(machine: string | null, providerId: string): string {
   return machine ? `${machine}--${providerId}` : providerId;

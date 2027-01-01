@@ -41,6 +41,8 @@ import {
   extractAccessToken,
   hostLabelFor,
   isSessionActive,
+  switchNoticeAfterCheck,
+  switchResultFor,
 } from "../lib/format";
 import type {
   ActivePage,
@@ -51,6 +53,7 @@ import type {
   ISignInQueue,
   ISshInventory,
   ISshKeyEntry,
+  ISwitchNotice,
   LoginMethod,
 } from "../types";
 import { filterProviders } from "../lib/filterProviders";
@@ -245,6 +248,18 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     },
     [isHub, machineCards, machines],
   );
+
+  const updatedNotices = Object.entries(uiStates).flatMap(([key, state]) => {
+    if (!state.switchNotice) {
+      return [];
+    }
+    const check = findCard(key)?.check;
+    const switchNotice = check ? switchNoticeAfterCheck(state.switchNotice, check) : null;
+    return switchNotice === state.switchNotice ? [] : [[key, { ...state, switchNotice }]];
+  });
+  if (updatedNotices.length > 0) {
+    setUiStates({ ...uiStates, ...Object.fromEntries(updatedNotices) });
+  }
 
   const putMachineCard = useCallback((nextCard: IProviderCard): void => {
     setMachineCards((current) => {
@@ -566,19 +581,32 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
 
   async function handleSwitchAccount(key: string, account: string): Promise<void> {
     const { machine, providerId } = parseCardKey(key, isHub);
+    const checkedAt = findCard(key)?.check.checked_at ?? null;
     updateCardUi(key, (prev) => ({ ...prev, busyAction: "switch", switchNotice: null }));
-    let switchNotice: ICardUiState["switchNotice"];
+    let switchNotice: ISwitchNotice;
     try {
       // The live event carries the full card, including fields outside the switch response.
       const report = await postProviderSwitch(machine, providerId, account, handleUnauthorized);
       const selected = accountRowsFor(report.accounts ?? []).find(
         (row) => row.account.active && row.account.id === account,
       );
-      switchNotice = selected
-        ? { kind: "success", message: `${displayNameFor(providerId)} switched to ${selected.name}.` }
-        : { kind: "error", message: report.error?.message ?? "Could not confirm the selected account." };
+      switchNotice = {
+        kind: selected ? "success" : "error",
+        message: selected
+          ? `${displayNameFor(providerId)} switched to ${selected.name}.`
+          : (report.error?.message ?? "Could not confirm the selected account."),
+        accountId: account,
+        checkedAt,
+        expectedResult: switchResultFor(report),
+      };
     } catch (error) {
-      switchNotice = { kind: "error", message: error instanceof Error ? error.message : "Switch failed" };
+      switchNotice = {
+        kind: "error",
+        message: error instanceof Error ? error.message : "Switch failed",
+        accountId: account,
+        checkedAt,
+        expectedResult: null,
+      };
     }
     updateCardUi(key, (prev) => ({ ...prev, busyAction: null, switchNotice }));
   }

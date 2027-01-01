@@ -33,7 +33,7 @@ import {
   Share2Icon,
   XIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { INPUT_LABELS, METHOD_LABELS } from "../constants";
 import {
   accountFactsFor,
@@ -134,6 +134,18 @@ export function ProviderCard({
   const switchNotice = uiState.switchNotice;
   const switchReportError =
     switchNotice?.kind === "error" && report?.error?.message === switchNotice.message ? report.error : null;
+  const hasSwitchAccount =
+    card.descriptor.supports_accounts && accounts.some((account) => account.id === switchNotice?.accountId);
+  const switchFeedback = switchNotice ? (
+    <p
+      aria-hidden="true"
+      data-testid="ProviderCard--switch-result"
+      className={`m-0 wrap-anywhere text-xs ${switchNotice.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
+    >
+      {switchNotice.message}
+      {switchReportError?.hint ? <span className="block text-muted-foreground">{switchReportError.hint}</span> : null}
+    </p>
+  ) : null;
   useLayoutEffect(() => {
     const row = focusedSwitchRow.current;
     if (!row || row.isConnected || isControlsDisabled) {
@@ -269,7 +281,7 @@ export function ProviderCard({
             </Button>
           ) : null}
 
-          <div className="slot-check md:w-[92px]">
+          <div className="slot-check *:focus-visible:outline-2 *:focus-visible:outline-offset-2 *:focus-visible:outline-solid *:focus-visible:outline-ring md:w-[92px]">
             <Button
               ref={checkButton}
               type="button"
@@ -358,68 +370,76 @@ export function ProviderCard({
         </div>
       </div>
 
+      <div role="status" className="sr-only">
+        {switchNotice?.message}
+        {switchReportError?.hint ? ` ${switchReportError.hint}` : null}
+      </div>
+      {!hasSwitchAccount && switchFeedback ? <div className="md:pl-10">{switchFeedback}</div> : null}
+
       {accounts.length > 0 && card.descriptor.supports_accounts ? (
         <div className="account-list flex flex-col items-start gap-1 pl-10" data-testid="ProviderCard--accounts">
           {profileSetting && !card.descriptor.supports_account_switch ? (
             <span className="text-xs text-muted-foreground">Saved profiles</span>
           ) : null}
           {accountRowsFor(accounts).map(({ account, label, detail, name, duplicate }) => (
-            <div
-              key={account.id}
-              tabIndex={card.descriptor.supports_account_switch ? -1 : undefined}
-              role={card.descriptor.supports_account_switch ? "group" : undefined}
-              aria-label={card.descriptor.supports_account_switch ? name : undefined}
-              onBlur={(event) => {
-                if (
-                  focusedSwitchRow.current === event.currentTarget &&
-                  event.relatedTarget &&
-                  !event.currentTarget.contains(event.relatedTarget)
-                ) {
-                  focusedSwitchRow.current = null;
+            <Fragment key={account.id}>
+              <div
+                tabIndex={card.descriptor.supports_account_switch ? -1 : undefined}
+                role={card.descriptor.supports_account_switch ? "group" : undefined}
+                aria-label={card.descriptor.supports_account_switch ? name : undefined}
+                onBlur={(event) => {
+                  if (
+                    focusedSwitchRow.current === event.currentTarget &&
+                    event.relatedTarget &&
+                    !event.currentTarget.contains(event.relatedTarget)
+                  ) {
+                    focusedSwitchRow.current = null;
+                  }
+                }}
+                className={
+                  card.descriptor.supports_account_switch
+                    ? "flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    : "flex max-w-full min-w-0 items-center gap-2 text-xs"
                 }
-              }}
-              className={
-                card.descriptor.supports_account_switch
-                  ? "flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  : "flex max-w-full min-w-0 items-center gap-2 text-xs"
-              }
-            >
-              <div className={duplicate ? "flex min-w-0 flex-col" : "flex min-w-0 items-center gap-2"}>
-                <span className="max-w-[220px] truncate font-medium" title={label}>
-                  {label}
-                </span>
-                {detail ? (
-                  <span
-                    className={duplicate ? "wrap-anywhere text-muted-foreground" : "truncate text-muted-foreground"}
-                    title={detail}
-                  >
-                    {detail}
+              >
+                <div className={duplicate ? "flex min-w-0 flex-col" : "flex min-w-0 items-center gap-2"}>
+                  <span className="max-w-[220px] truncate font-medium" title={label}>
+                    {label}
                   </span>
+                  {detail ? (
+                    <span
+                      className={duplicate ? "wrap-anywhere text-muted-foreground" : "truncate text-muted-foreground"}
+                      title={detail}
+                    >
+                      {detail}
+                    </span>
+                  ) : null}
+                </div>
+                {account.active ? (
+                  <Badge variant={isSignedIn ? "success" : "outline"}>Active</Badge>
+                ) : card.descriptor.supports_account_switch ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isControlsDisabled}
+                    aria-label={`Switch ${providerName} to ${name}`}
+                    onClick={(event) => {
+                      const row = event.currentTarget.parentElement;
+                      if (row && event.currentTarget === document.activeElement) {
+                        row.focus({ preventScroll: true });
+                        focusedSwitchRow.current = row;
+                      }
+                      onSwitchAccount(key, account.id);
+                    }}
+                  >
+                    {uiState.busyAction === "switch" ? <Spinner /> : null}
+                    Switch
+                  </Button>
                 ) : null}
               </div>
-              {account.active ? (
-                <Badge variant={isSignedIn ? "success" : "outline"}>Active</Badge>
-              ) : card.descriptor.supports_account_switch ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isControlsDisabled}
-                  aria-label={`Switch ${providerName} to ${name}`}
-                  onClick={(event) => {
-                    const row = event.currentTarget.parentElement;
-                    if (row && event.currentTarget === document.activeElement) {
-                      row.focus({ preventScroll: true });
-                      focusedSwitchRow.current = row;
-                    }
-                    onSwitchAccount(key, account.id);
-                  }}
-                >
-                  {uiState.busyAction === "switch" ? <Spinner /> : null}
-                  Switch
-                </Button>
-              ) : null}
-            </div>
+              {switchNotice?.accountId === account.id ? switchFeedback : null}
+            </Fragment>
           ))}
           {profileSetting && !card.descriptor.supports_account_switch ? (
             report?.account?.credential_type === "environment_token" ? (
@@ -452,19 +472,6 @@ export function ProviderCard({
           </Collapsible>
         </div>
       ) : null}
-
-      <div role="status" className="md:pl-10 empty:sr-only">
-        {switchNotice ? (
-          <p
-            className={`m-0 wrap-anywhere text-xs ${switchNotice.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
-          >
-            {switchNotice.message}
-            {switchReportError?.hint ? (
-              <span className="block text-muted-foreground">{switchReportError.hint}</span>
-            ) : null}
-          </p>
-        ) : null}
-      </div>
 
       {report?.error && report.status !== "authenticated" && !switchReportError && uiState.busyAction !== "switch" ? (
         <div className="pl-0 md:pl-10">

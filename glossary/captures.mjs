@@ -212,14 +212,15 @@ export default {
       spotlight: true,
     },
     P09: {
-      source: [provider('<div role="status" className="md:pl-10 empty:sr-only">'), dashboard("async function handleSwitchAccount")],
+      source: [provider("const switchFeedback = switchNotice"), dashboard("async function handleSwitchAccount"), "web/src/lib/format.ts#export function switchNoticeAfterCheck"],
       path: scene("switch-unconfirmed"),
-      target: '#card-amp [role="status"]',
+      target: '#card-amp [data-testid="ProviderCard--switch-result"]',
       viewport: phone,
       spotlight: true,
       async prepare(page) {
         await button(page, "Switch Amp to dana@example.com (user-work)").press("Enter");
-        await page.locator('#card-amp [role="status"]').getByText("Could not confirm the selected account.").waitFor();
+        await page.getByTestId("ProviderCard--switch-result").getByText("Could not confirm the selected account.").waitFor();
+        await page.locator('#card-amp [aria-label="dana@example.com (user-work)"] + [data-testid="ProviderCard--switch-result"]').waitFor();
         if (await page.locator("[data-sonner-toast]").count()) throw new Error("Switch feedback overlaps the page");
       },
     },
