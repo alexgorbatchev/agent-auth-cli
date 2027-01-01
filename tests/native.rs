@@ -1784,6 +1784,31 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
     assert_eq!(report["accounts"][0]["active"], false);
     assert_eq!(report["accounts"][1]["id"], "octo");
     assert_eq!(report["accounts"][1]["active"], true);
+    let listed = gh.run(&["provider", "status"], None);
+    let github = listed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["provider"] == "gh")
+        .unwrap();
+    assert_eq!(github["accounts"], report["accounts"]);
+    let human = gh.cmd().args(["provider", "status"]).output().unwrap();
+    assert!(human.status.success(), "{human:?}");
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("Saved:"), "{human}");
+    assert!(human.contains("  * octo"), "{human}");
+    assert!(human.contains("    other"), "{human}");
+    let compact = gh.compact(&["provider", "status"]);
+    let line = compact
+        .lines()
+        .find(|line| line.starts_with("provider:gh "))
+        .unwrap();
+    let (summary, accounts) = line.split_once(" accounts:").unwrap();
+    assert!(summary.contains(" login:octo"), "{line}");
+    assert_eq!(
+        serde_json::from_str::<Value>(accounts).unwrap(),
+        serde_json::json!([{"id": "other", "active": false}, {"id": "octo", "active": true}])
+    );
     let switched = gh.run(&["provider", "switch", "gh", "other"], None);
     assert_eq!(switched["account"]["login"], "other", "{switched}");
     assert_eq!(

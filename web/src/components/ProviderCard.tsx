@@ -38,6 +38,7 @@ import { INPUT_LABELS, METHOD_LABELS } from "../constants";
 import {
   accountFactsFor,
   accountIdentityFor,
+  accountRowsFor,
   accountSummaryFor,
   cardKeyFor,
   cellSummaryFor,
@@ -346,41 +347,53 @@ export function ProviderCard({
           {profileSetting && !card.descriptor.supports_account_switch ? (
             <span className="text-xs text-muted-foreground">Saved profiles</span>
           ) : null}
-          {accounts.map((account) => {
-            const label = account.account.identity?.value ?? account.account.profile ?? account.id;
-            const detail =
-              account.account.profile && account.account.profile !== label ? account.account.profile : undefined;
-            return (
-              <div
-                key={account.id}
-                className={
-                  card.descriptor.supports_account_switch
-                    ? "flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs"
-                    : "flex max-w-full min-w-0 items-center gap-2 text-xs"
-                }
-              >
+          {accountRowsFor(accounts).map(({ account, label, detail, name, duplicate }) => (
+            <div
+              key={account.id}
+              tabIndex={card.descriptor.supports_account_switch ? -1 : undefined}
+              role={card.descriptor.supports_account_switch ? "group" : undefined}
+              aria-label={card.descriptor.supports_account_switch ? name : undefined}
+              className={
+                card.descriptor.supports_account_switch
+                  ? "flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  : "flex max-w-full min-w-0 items-center gap-2 text-xs"
+              }
+            >
+              <div className={duplicate ? "flex min-w-0 flex-col" : "flex min-w-0 items-center gap-2"}>
                 <span className="max-w-[220px] truncate font-medium" title={label}>
                   {label}
                 </span>
-                {detail ? <span className="truncate text-muted-foreground">{detail}</span> : null}
-                {account.active ? (
-                  <Badge variant={isSignedIn ? "success" : "outline"}>Active</Badge>
-                ) : card.descriptor.supports_account_switch ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isControlsDisabled}
-                    aria-label={`Switch ${providerName} to ${label}`}
-                    onClick={() => onSwitchAccount(key, account.id)}
+                {detail ? (
+                  <span
+                    className={duplicate ? "wrap-anywhere text-muted-foreground" : "truncate text-muted-foreground"}
+                    title={detail}
                   >
-                    {uiState.busyAction === "switch" ? <Spinner /> : null}
-                    Switch
-                  </Button>
+                    {detail}
+                  </span>
                 ) : null}
               </div>
-            );
-          })}
+              {account.active ? (
+                <Badge variant={isSignedIn ? "success" : "outline"}>Active</Badge>
+              ) : card.descriptor.supports_account_switch ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isControlsDisabled}
+                  aria-label={`Switch ${providerName} to ${name}`}
+                  onClick={(event) => {
+                    if (event.currentTarget === document.activeElement) {
+                      event.currentTarget.parentElement?.focus({ preventScroll: true });
+                    }
+                    onSwitchAccount(key, account.id);
+                  }}
+                >
+                  {uiState.busyAction === "switch" ? <Spinner /> : null}
+                  Switch
+                </Button>
+              ) : null}
+            </div>
+          ))}
           {profileSetting && !card.descriptor.supports_account_switch ? (
             report?.account?.credential_type === "environment_token" ? (
               <p className="text-xs text-muted-foreground">This sign-in uses an environment credential.</p>

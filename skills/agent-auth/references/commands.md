@@ -1,6 +1,6 @@
 ---
 created_on: 2026-11-21 07:00
-last_modified: 2026-12-31 17:34
+last_modified: 2026-12-31 17:59
 status: current
 ---
 
@@ -12,6 +12,7 @@ Check `provider list` for installation (`available`) and independent `supports_u
 - `agent-auth provider`: provider command group.
 - `agent-auth provider list`: list supported providers (`codex`, `claude`, `agy` with alias `antigravity`, `remarkable`, `gh`, `issue-tracker`, `twg`, `opencode`, `gws`, `gcloud`, `docker`, `npm`, `vercel`, `amp`, `fly`, `aws`, `airlift`, `android-fleet`), their default and supported methods, usage, logout, account-listing and account-switch support, and whether their required binaries are on `PATH`.
 - `agent-auth provider status [name] [--account <selector>]`: inspect authentication status for one provider or all installed providers when `[name]` is omitted. Providers with multiple native accounts return `accounts[]`; `--account` selects which listed account is reported at the top level.
+  The all-provider human table lists saved selectors in the Account column and marks the active selector with `*`. Compact output appends `accounts:` and a JSON array of `id` and `active` objects to each provider line that has saved accounts.
 - `agent-auth provider usage [name] [--account <selector>]`: fetch normalized usage and rate-limit quota buckets (`used_fraction`, `remaining_fraction`, `reset_time`) for one provider or all installed providers when `[name]` is omitted.
 - `agent-auth provider login <name> [--account <selector>]`: launch a detached per-session worker, wait for the provider auth URL (and optional user code), print the session snapshot (including `target_account` when selected), and exit immediately. Omitting `--account` adds or refreshes the account through the native flow. For `gh` and `gcloud`, a listed account re-authenticates that account. For `twg`, a new safe profile name creates a profile with `--new-profile`; an existing profile is refreshed with `--profile` and `--force`.
 - `agent-auth provider logout <name> [--account <selector>]`: sign out of `<name>` using its native logout command, targeting the listed profile for `twg`, `aws` or `airlift`.

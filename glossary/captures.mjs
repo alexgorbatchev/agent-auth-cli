@@ -205,9 +205,9 @@ export default {
       prepare: (page) => page.locator('#card-claude [data-focus="logout"]').click(),
     },
     P08: {
-      source: provider('{accounts.length > 0 && card.descriptor.supports_accounts'),
-      path: scene("machine"),
-      target: '#card-gh [data-testid="ProviderCard--accounts"]',
+      source: [provider('{accounts.length > 0 && card.descriptor.supports_accounts'), "web/src/lib/format.ts#export function accountRowsFor"],
+      path: scene("account-choices"),
+      target: ':is(#card-amp, #card-gh) [data-testid="ProviderCard--accounts"]',
       viewport: narrow,
       spotlight: true,
     },

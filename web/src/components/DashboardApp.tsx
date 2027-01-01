@@ -32,10 +32,12 @@ import {
   postSshRemove,
 } from "../lib/api";
 import {
+  accountRowsFor,
   cardKeyFor,
   cellSummaryFor,
   compareAlpha,
   DEFAULT_CARD_UI_STATE,
+  displayNameFor,
   extractAccessToken,
   hostLabelFor,
   isSessionActive,
@@ -564,7 +566,15 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     updateCardUi(key, (prev) => ({ ...prev, busyAction: "switch" }));
     try {
       // The live event carries the full card, including fields outside the switch response.
-      await postProviderSwitch(machine, providerId, account, handleUnauthorized);
+      const report = await postProviderSwitch(machine, providerId, account, handleUnauthorized);
+      const selected = accountRowsFor(report.accounts ?? []).find(
+        (row) => row.account.active && row.account.id === account,
+      );
+      if (selected) {
+        toast.success(`${displayNameFor(providerId)} switched to ${selected.name}.`);
+      } else {
+        toast.error(report.error?.message ?? "Could not confirm the selected account.");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Switch failed");
     } finally {

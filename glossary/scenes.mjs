@@ -11,6 +11,7 @@ export class NotFound extends Error {}
 
 const abilities = {
   agy: { methods: ["oauth"], logout: true },
+  amp: { methods: ["device"], accounts: true, switch: true },
   aws: { methods: ["oauth"], logout: true, sync: "lease" },
   claude: { methods: ["oauth"], logout: true, sync: "lease" },
   codex: { methods: ["device", "oauth"], logout: true },
@@ -276,9 +277,17 @@ function hubScene(machines = fleet, extra = {}) {
   };
 }
 
-const wide = Object.keys(abilities).map((id) => card(id));
+const wide = Object.keys(abilities).filter((id) => id !== "amp").map((id) => card(id));
+const ampChoices = card("amp");
+const ampIdentity = { identity: { kind: "email", value: "dana@example.com" } };
+ampChoices.check.report.account = ampIdentity;
+ampChoices.check.report.accounts = [
+  { id: "user-personal", account: ampIdentity, active: true },
+  { id: "user-work", account: ampIdentity, active: false },
+];
 
 export const scenes = {
+  "account-choices": machineScene([card("claude"), ampChoices]),
   machine: machineScene([
     card("claude"),
     card("codex"),

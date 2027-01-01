@@ -1,6 +1,14 @@
 import { formatDuration } from "@alexgorbatchev/shadcn";
 import { ACTIVE_SESSION_STATUSES, PROVIDER_DISPLAY_NAMES } from "../constants";
-import type { IAccountFact, IAccountInfo, ICardUiState, ICellSummary, IMachineView, IProviderCard } from "../types";
+import type {
+  IAccountFact,
+  IAccountInfo,
+  ICardUiState,
+  ICellSummary,
+  IMachineView,
+  IProviderAccount,
+  IProviderCard,
+} from "../types";
 
 export const DEFAULT_CARD_UI_STATE: ICardUiState = {
   isExpanded: false,
@@ -67,6 +75,28 @@ export function accountIdentityFor(account: IAccountInfo | null | undefined): st
     return "";
   }
   return account.identity?.value || account.email || account.login || "";
+}
+
+export function accountRowsFor(accounts: readonly IProviderAccount[]) {
+  const rows = accounts.map((account) => ({
+    account,
+    label: account.account.identity?.value || account.account.profile || account.id,
+  }));
+  const labelCounts = new Map<string, number>();
+  for (const { label } of rows) {
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  return rows.map(({ account, label }) => {
+    const duplicate = (labelCounts.get(label) ?? 0) > 1;
+    const detail = duplicate ? account.id : account.account.profile;
+    return {
+      account,
+      label,
+      detail: detail === label ? undefined : detail,
+      name: duplicate && account.id !== label ? `${label} (${account.id})` : label,
+      duplicate,
+    };
+  });
 }
 
 export function accountSummaryFor(card: IProviderCard): string {

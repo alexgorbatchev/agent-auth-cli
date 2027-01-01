@@ -232,6 +232,17 @@ pub fn render_provider_status_list(
                     buf.push(' ');
                     buf.push_str(&error_fields(err, " "));
                 }
+                if !item.accounts.is_empty() {
+                    let accounts: Vec<_> = item
+                        .accounts
+                        .iter()
+                        .map(|account| {
+                            serde_json::json!({ "id": account.id, "active": account.active })
+                        })
+                        .collect();
+                    buf.push_str(" accounts:");
+                    buf.push_str(&serde_json::to_string(&accounts)?);
+                }
                 buf.push('\n');
             }
             write_folded(out, &buf, home)
@@ -240,12 +251,20 @@ pub fn render_provider_status_list(
             let mut table = Table::new();
             table.set_header(vec!["Provider", "Status", "Account", "Details"]);
             for item in &report.providers {
-                let account_col = item
+                let mut account_col = item
                     .account
                     .as_ref()
                     .and_then(|a| a.identity.as_ref())
                     .map(|identity| identity.parts().1)
-                    .unwrap_or("-");
+                    .unwrap_or("-")
+                    .to_owned();
+                if !item.accounts.is_empty() {
+                    account_col.push_str("\nSaved:");
+                    for account in &item.accounts {
+                        let marker = if account.active { "*" } else { " " };
+                        account_col.push_str(&format!("\n  {marker} {}", account.id));
+                    }
+                }
                 let details = if let Some(err) = &item.error {
                     err.message.clone()
                 } else if let Some(acct) = &item.account {
@@ -256,7 +275,7 @@ pub fn render_provider_status_list(
                 table.add_row(vec![
                     item.provider.as_str(),
                     item.status.as_str(),
-                    account_col,
+                    &account_col,
                     &details,
                 ]);
             }

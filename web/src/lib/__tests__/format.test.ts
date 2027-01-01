@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  accountRowsFor,
   accountSummaryFor,
   cardKeyFor,
   cellSummaryFor,
@@ -73,6 +74,22 @@ describe("format helpers", () => {
 
   test("labels fleet management in the signed-in account summary", () => {
     expect(accountSummaryFor({ ...SIGNED_IN_CARD, fleet_managed: true })).toBe("dana@example.com ·\u00a0Fleet-managed");
+  });
+
+  test("includes native selectors in matching account labels and keeps unique profile details", () => {
+    const identity = { value: "dana@example.com" };
+    const accounts = [
+      { id: "user-personal", active: true, account: { identity } },
+      { id: "user-work", active: false, account: { identity } },
+      { id: "ops", active: false, account: { identity: { ...identity, value: "ops@example.com" }, profile: "ops" } },
+      { id: "fallback", active: false, account: {} },
+    ];
+    expect(accountRowsFor(accounts).map(({ name, detail }) => [name, detail])).toEqual([
+      ["dana@example.com (user-personal)", "user-personal"],
+      ["dana@example.com (user-work)", "user-work"],
+      ["ops@example.com", "ops"],
+      ["fallback", undefined],
+    ]);
   });
 
   test("offers fleet sync only from an eligible signed-in source", () => {

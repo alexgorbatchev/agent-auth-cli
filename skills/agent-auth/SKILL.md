@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-  last_modified: 2026-12-31 17:34
+  last_modified: 2026-12-31 17:59
   status: current
 ---
 
@@ -24,6 +24,8 @@ optional `error.reason`, `retryable` and `hint`, and recheck status before retry
 change. `provider list` shows installation (`available`), `supports_usage`, `supports_logout`,
 `supports_accounts` and `supports_account_switch`. Providers with accounts return `accounts[]`
 (`id`, `account`, `active`) in status; the top-level `account` is the active or selected account.
+Without a provider name, human status lists saved selectors with `*` on the active one. Compact
+status appends `accounts:` followed by a JSON array of `id` and `active` objects to each applicable provider line.
 Use a listed `id` with `--account` on status, login, logout or usage. Only providers with
 `supports_account_switch` (`gh`, `gcloud`, `amp`) accept `provider switch <name> <account>`.
 `twg`, `aws` and `airlift` store profiles selected by their own environment variables, so their

@@ -157,7 +157,7 @@ export const entries = [
     code: "P08",
     name: "Account list",
     description:
-      "The accounts a provider has stored, each on its own line below its row and aligned under the provider name. The active saved account has an Active badge. Providers with native switching show a Switch button. For profiles selected through the host environment, the list names the setting to change. If an environment credential overrides the profiles, the list shows that instead of an Active badge.",
+      "The accounts a provider has stored, each on its own line below its row and aligned under the provider name. Accounts with the same display name show their native selector. The active saved account has an Active badge. Providers with native switching show a Switch button. For profiles selected through the host environment, the list names the setting to change. If an environment credential overrides the profiles, the list shows that instead of an Active badge.",
     adjustments: [
       ["Placement", "The list sits below the row; it could open with the account details."],
       ["Selection", "Switching is a button on each other account; it could be a menu on the active one."],
