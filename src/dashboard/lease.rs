@@ -2,6 +2,7 @@
 use super::tokens::save;
 use crate::{
     error::{AuthError, Result},
+    process::FileLock,
     protocol::now_rfc3339,
     providers::ProviderContext,
     session::store,
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
@@ -101,17 +102,7 @@ pub fn managed(home: &Path) -> Option<String> {
     marker(home).map(|m| m.group)
 }
 
-struct LoginLock(File);
-
-impl Drop for LoginLock {
-    fn drop(&mut self) {
-        // A concurrently spawned child can inherit the open file description until exec.
-        // Closing our descriptor alone would leave the lock held during that window.
-        let _ = self.0.unlock();
-    }
-}
-
-fn lock(home: &Path) -> Result<LoginLock> {
+fn lock(home: &Path) -> Result<FileLock> {
     fs::create_dir_all(home)?;
     let file = OpenOptions::new()
         .read(true)
@@ -120,8 +111,7 @@ fn lock(home: &Path) -> Result<LoginLock> {
         .truncate(false)
         .mode(0o600)
         .open(home.join("auth.lock"))?;
-    file.try_lock().map_err(std::io::Error::from)?;
-    Ok(LoginLock(file))
+    Ok(FileLock::try_acquire(file).map_err(std::io::Error::from)?)
 }
 
 pub fn install(home: &Path, grant: &Grant, renew: bool) -> Result<bool> {
@@ -230,17 +220,6 @@ mod tests {
             group: "sample".into(),
             access: format!("e30.{payload}.fixture"),
         }
-    }
-
-    #[test]
-    fn releasing_the_guard_unlocks_even_with_an_inherited_descriptor() {
-        let dir = tempfile::tempdir().unwrap();
-        let guard = lock(dir.path()).unwrap();
-        let inherited = guard.0.try_clone().unwrap();
-        assert!(lock(dir.path()).is_err());
-        drop(guard);
-        let _next = lock(dir.path()).unwrap();
-        drop(inherited);
     }
 
     #[test]

@@ -1,10 +1,28 @@
 use crate::error::{AuthError, Result};
 use std::{
+    fs::{File, TryLockError},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
 use tokio::process::Command;
+
+pub(crate) struct FileLock(File);
+
+impl FileLock {
+    pub(crate) fn try_acquire(file: File) -> std::result::Result<Self, TryLockError> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // A child can inherit the open file description until exec. Closing our
+        // descriptor alone would leave the lock held during that window.
+        let _ = self.0.unlock();
+    }
+}
 
 /// Put the spawned child into its own process group (`pgid == pid`).
 pub fn configure_process_group(cmd: &mut Command) {
@@ -119,7 +137,19 @@ fn is_executable_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::store::try_github_operation;
     use std::fs::OpenOptions;
+
+    #[test]
+    fn github_operation_releases_even_if_a_child_inherited_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = try_github_operation(dir.path()).unwrap().unwrap();
+        let inherited = guard.0.try_clone().unwrap();
+        assert!(try_github_operation(dir.path()).unwrap().is_none());
+        drop(guard);
+        assert!(try_github_operation(dir.path()).unwrap().is_some());
+        drop(inherited);
+    }
 
     #[test]
     fn resolves_explicit_and_missing_binaries() {

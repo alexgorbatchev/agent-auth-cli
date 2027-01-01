@@ -1,6 +1,6 @@
 use crate::{
     error::{AuthError, Result},
-    process,
+    process::{self, FileLock},
     protocol::{AuthMethod, SessionSnapshot, parse_rfc3339},
     session::client,
 };
@@ -26,17 +26,16 @@ pub struct SessionMeta {
     pub target_account: Option<String>,
 }
 
-/// Hold the returned file across an operation that can change GitHub's active account.
-pub(crate) fn try_github_operation(runtime_dir: &Path) -> Result<Option<File>> {
-    let runtime = File::open(runtime_dir)?;
-    match runtime.try_lock() {
-        Ok(()) => Ok(Some(runtime)),
+/// Hold the lock across an operation that can change GitHub's active account.
+pub(crate) fn try_github_operation(runtime_dir: &Path) -> Result<Option<FileLock>> {
+    match FileLock::try_acquire(File::open(runtime_dir)?) {
+        Ok(lock) => Ok(Some(lock)),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
     }
 }
 
-pub(crate) async fn lock_github_operation(runtime_dir: &Path, limit: Duration) -> Result<File> {
+pub(crate) async fn lock_github_operation(runtime_dir: &Path, limit: Duration) -> Result<FileLock> {
     tokio::time::timeout(limit, async {
         loop {
             if let Some(lock) = try_github_operation(runtime_dir)? {
@@ -218,6 +217,7 @@ pub(crate) async fn list_active_sessions_matching(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::protocol::{now_rfc3339, rfc3339_after};
 
     #[test]
