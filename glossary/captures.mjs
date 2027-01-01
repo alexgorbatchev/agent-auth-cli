@@ -300,11 +300,12 @@ export default {
     D04: {
       source: fleetSync('{Object.entries(result.results)'),
       path: scene("hub"),
-      target: `${dialog}:has-text("failed:")`,
+      target: `${dialog}:has-text("Delivery unconfirmed")`,
       async prepare(page) {
-        await openSharing(page);
-        await page.getByRole("checkbox", { name: "Dev sandbox" }).click();
-        await button(page, "Lease to 2 machines").click();
+        await openGitHubSharing(page);
+        await page.getByRole("checkbox", { name: "Desktop" }).click();
+        await page.getByRole("checkbox", { name: "Home server" }).click();
+        await button(page, "Lease to 3 machines").click();
       },
     },
     D05: {
@@ -463,11 +464,6 @@ export default {
 async function openFleetSignIn(page) {
   await page.locator("#col-codex").click();
   await page.locator("#fleet-signin-col").click();
-}
-
-async function openSharing(page) {
-  await page.locator("#col-claude").click();
-  await page.locator("#fleet-sync-col").click();
 }
 
 async function openGitHubSharing(page) {

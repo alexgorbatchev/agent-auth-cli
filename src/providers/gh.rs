@@ -69,7 +69,7 @@ impl GitHubAccount {
     }
 }
 
-fn valid_login(login: &str) -> bool {
+pub(crate) fn valid_login(login: &str) -> bool {
     !login.is_empty()
         && login.len() <= 100
         && login

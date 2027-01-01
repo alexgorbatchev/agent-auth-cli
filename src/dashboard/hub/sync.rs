@@ -9,7 +9,10 @@ use super::{Hub, HubMessage, HubState, lock, log_action};
 use crate::{
     dashboard::{
         api::{ApiError, MachineState, MachineView},
-        sync::{CredentialBundle, SyncMode, sync_mode},
+        sync::{
+            CredentialBundle, GH_LEASE_EXISTS, LEASE_CONFIRMATION_MESSAGE,
+            LEASE_DELIVERY_UNCONFIRMED, SyncMode, sync_mode,
+        },
         tokens::save,
     },
     error::Result,
@@ -132,6 +135,10 @@ pub(super) struct TargetResult {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    confirmation_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_command: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -411,6 +418,8 @@ async fn deliver_initial(
                 TargetResult {
                     status: "failed",
                     error: Some("machine is offline".into()),
+                    confirmation_pending: false,
+                    recovery_command: None,
                 },
             );
             continue;
@@ -436,11 +445,28 @@ async fn deliver_initial(
         let Ok((target, outcome)) = joined else {
             continue;
         };
+        // A lost acknowledgement or a failed post-write check can hide a successful native write.
+        // Renewal can reconcile it by checking the target's own marker for this group.
+        let confirmation_pending = bundle.provider == "gh"
+            && (outcome.is_err()
+                || matches!(&outcome, Ok((503, body))
+                    if body["error"]["code"] == LEASE_DELIVERY_UNCONFIRMED));
         let result = match outcome {
             Ok((200, _)) => TargetResult {
                 status: "synced",
                 error: None,
+                confirmation_pending: false,
+                recovery_command: None,
             },
+            _ if confirmation_pending => {
+                delivery.waiting.insert(target.clone(), (0, 0));
+                TargetResult {
+                    status: "failed",
+                    error: Some(LEASE_CONFIRMATION_MESSAGE.into()),
+                    confirmation_pending: true,
+                    recovery_command: None,
+                }
+            }
             Ok((code, body)) => {
                 if let Some(group) = lease.as_mut() {
                     group.members.remove(&target);
@@ -448,23 +474,24 @@ async fn deliver_initial(
                 TargetResult {
                     status: "failed",
                     error: Some(error_message(&body, code)),
+                    confirmation_pending: false,
+                    recovery_command: body["error"]["hint"]
+                        .as_str()
+                        .filter(|_| {
+                            bundle.provider == "gh" && body["error"]["code"] == GH_LEASE_EXISTS
+                        })
+                        .map(ToOwned::to_owned),
                 }
             }
             Err(err) => {
-                // A disconnect or timeout can hide a successful native GitHub write.
-                // Reconcile using renewal, which can only update this group's marker.
-                let error = if bundle.provider == "gh" {
-                    delivery.waiting.insert(target.clone(), (0, 0));
-                    "Delivery could not be confirmed. The hub will check the lease when the target is online.".into()
-                } else {
-                    if let Some(group) = lease.as_mut() {
-                        group.members.remove(&target);
-                    }
-                    err.body.error.message
-                };
+                if let Some(group) = lease.as_mut() {
+                    group.members.remove(&target);
+                }
                 TargetResult {
                     status: "failed",
-                    error: Some(error),
+                    error: Some(err.body.error.message),
+                    confirmation_pending: false,
+                    recovery_command: None,
                 }
             }
         };

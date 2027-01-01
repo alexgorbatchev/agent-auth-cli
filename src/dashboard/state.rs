@@ -566,7 +566,11 @@ impl Dashboard {
         if provider == "gh" {
             // Even a failed import can have changed the native selection before returning.
             let report = self.run_status(adapter.as_ref()).await;
-            if matches!(result, Ok(false)) {
+            if matches!(result, Ok(false))
+                || result
+                    .as_ref()
+                    .is_err_and(|err| err.code() == super::sync::LEASE_DELIVERY_UNCONFIRMED)
+            {
                 self.settle_lease(adapter.as_ref(), report.as_ref()).await;
             }
             self.update(&provider, |entry| entry.finish_check(report));
@@ -580,6 +584,21 @@ impl Dashboard {
                     serde_json::json!({ "error": "lease replaced locally" }),
                 );
             }
+            Err(err) if err.code() == super::sync::LEASE_DELIVERY_UNCONFIRMED => {
+                return (
+                    503,
+                    serde_json::json!({ "error": err.to_detail(self.home()) }),
+                );
+            }
+            Err(err) if err.code() == super::sync::GH_LEASE_EXISTS => {
+                return (
+                    409,
+                    serde_json::json!({ "error": err.to_detail(self.home()) }),
+                );
+            }
+            Err(AuthError::InvalidInput(message)) => {
+                return (422, serde_json::json!({ "error": message }));
+            }
             Err(err) => return (422, serde_json::json!({ "error": err.to_string() })),
         }
         // GitHub verifies the installed account before restoring the user's selection.
@@ -587,9 +606,7 @@ impl Dashboard {
             return (200, serde_json::Value::Null);
         }
         let report = self.run_status(adapter.as_ref()).await;
-        let ok = report
-            .as_ref()
-            .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
+        let ok = super::sync::verify_imported_account(&bundle, &ctx, report.as_ref(), renew).await;
         self.update(&provider, |entry| entry.finish_check(report));
         if ok {
             (200, serde_json::Value::Null)

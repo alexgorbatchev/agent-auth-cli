@@ -215,6 +215,8 @@ export interface IFleetCodexJob {
 export interface IFleetSyncResultEntry {
   status: "synced" | "failed";
   error?: string;
+  confirmation_pending?: boolean;
+  recovery_command?: string;
 }
 
 export interface IFleetSyncResponse {

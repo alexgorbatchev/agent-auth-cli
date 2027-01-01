@@ -403,7 +403,7 @@ export const entries = [
   {
     code: "D04",
     name: "Sharing results",
-    description: "Replaces the machine list after credentials are shared, with the outcome for each machine. Failures are red and give a reason.",
+    description: "Replaces the machine list after credentials are shared, with the outcome for each machine. Failures are red and give a reason. When GitHub lease delivery is unconfirmed, the hub checks whether the target installed the credential. If a machine already has a GitHub lease, the result names the machine and provides the sign-in command to run there.",
     adjustments: [
       ["Order", "As the machines were chosen; failures could come first."],
       ["Next step", "The window only reports; a failed machine could have a “Try again” button."],

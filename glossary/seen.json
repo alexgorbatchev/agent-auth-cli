@@ -8,14 +8,14 @@
     "web/src/components/FleetCodexDialog.tsx#Waiting for approval…": "f53a75742a54"
   },
   "D03": {
-    "web/src/components/FleetSyncDialog.tsx#<DialogHeader>": "154080bae139",
+    "web/src/components/FleetSyncDialog.tsx#<DialogHeader>": "6587aac93920",
     "web/src/components/FleetSyncDialog.tsx#<span className=\"font-semibold text-foreground\">Source:": "3cbd017cd14d",
     "web/src/components/FleetSyncDialog.tsx#{sourceAccount ? (": "b2d6ce34e1f0",
     "web/src/components/FleetSyncDialog.tsx#<div className=\"targets ": "c1b91b080c53",
     "web/src/components/FleetSyncDialog.tsx#{isLease ? (": "0608a6eb6463"
   },
   "D04": {
-    "web/src/components/FleetSyncDialog.tsx#{Object.entries(result.results)": "f4dd4472e119"
+    "web/src/components/FleetSyncDialog.tsx#{Object.entries(result.results)": "705bb53b272c"
   },
   "D05": {
     "web/src/components/UpgradesDialog.tsx#<DialogContent size=\"wide\">": "23eb05121d3d"

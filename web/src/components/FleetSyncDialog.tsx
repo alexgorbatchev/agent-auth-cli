@@ -145,14 +145,28 @@ export function FleetSyncDialog({
             <div className="grid grid-cols-[fit-content(50%)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
               {Object.entries(result.results).map(([name, entry]) => (
                 <div key={name} className="contents">
-                  <span className="font-medium text-foreground">{hostByName.get(name) ?? name}</span>
-                  <span className={entry.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+                  <span className="font-medium wrap-anywhere text-foreground">{hostByName.get(name) ?? name}</span>
+                  <div
+                    className={
+                      entry.status === "failed" && !entry.confirmation_pending
+                        ? "wrap-anywhere text-destructive"
+                        : "wrap-anywhere text-muted-foreground"
+                    }
+                  >
                     {entry.status === "failed"
-                      ? `failed: ${entry.error ?? "unknown error"}`
+                      ? (entry.error ?? "Delivery failed.")
                       : result.mode === "lease"
-                        ? "leased"
-                        : "synced"}
-                  </span>
+                        ? "Leased"
+                        : "Synced"}
+                    {entry.recovery_command ? (
+                      <div className="mt-2 space-y-1 text-muted-foreground">
+                        <p>To replace the lease, run this command on {hostByName.get(name) ?? name}.</p>
+                        <code className="block rounded bg-muted px-2 py-1.5 text-foreground select-all">
+                          {entry.recovery_command}
+                        </code>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>

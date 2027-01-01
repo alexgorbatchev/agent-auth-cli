@@ -1183,6 +1183,11 @@ fn spawn_serve(fx: &Fixture, extra: &[&str]) -> (Child, Value) {
         .env_remove("VERCEL_TOKEN")
         .env_remove("DOCKER_CONFIG")
         .env_remove("AMP_API_KEY")
+        .env_remove("AIRLIFT_API_URL")
+        .env_remove("AIRLIFT_CONFIG")
+        .env_remove("AIRLIFT_ORG")
+        .env_remove("AIRLIFT_PROFILE")
+        .env_remove("AIRLIFT_TOKEN")
         .env_remove("GOOGLE_WORKSPACE_CLI_TOKEN")
         .env_remove("GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE")
         .env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN")
@@ -3701,45 +3706,35 @@ ca_cert = "/target/ca.pem"
         make_entry("two", "other-fixture-token"),
     ];
     let hub = hub_at(tempfile::tempdir().unwrap(), entries, AuthMode::None, None).await;
-    let attach = async |connect: &str, fx: &Fixture, token: &str| -> Server {
-        let link = HubLink::new(&url::Url::parse(connect).unwrap(), token.into()).unwrap();
-        let mut bins = BTreeMap::new();
-        bins.insert("airlift".into(), fx.root.join("airlift"));
-        let bound = BoundDashboard::bind(ServeOptions {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            public_url: Some("https://dash.example.test/".parse().unwrap()),
-            token: None,
-            hub: Some(link),
-            settings: DashboardSettings {
-                auth: AuthMode::Token,
-                providers: vec!["airlift".into()],
-                runtime_dir: fx.rt.clone(),
-                worker_exe: PathBuf::from(env!("CARGO_BIN_EXE_agent-auth")),
-                provider_home: Some(fx.home.clone()),
-                provider_bins: bins,
-                fold_home: Some(fx.home.clone()),
-            },
-        })
-        .await
-        .unwrap();
-        let base = format!("http://{}", bound.state().listen);
-        let token = bound.state().token.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let handle = tokio::spawn(bound.run(async move {
-            let _ = rx.await;
-        }));
-        Server {
-            base,
-            token,
-            cookie: None,
-            http: Client::new(),
-            stop: Some(tx),
-            handle,
+    struct Machine(Child);
+    impl Drop for Machine {
+        fn drop(&mut self) {
+            terminate(&mut self.0);
         }
+    }
+    let attach = |fx: &Fixture, token: &str| {
+        let token_file = fx.root.join("connect-token");
+        fs::write(&token_file, token).unwrap();
+        let config = fx.root.join("selected.toml");
+        fs::write(&config, "dashboard.providers = ['airlift']").unwrap();
+        Machine(
+            spawn_serve(
+                fx,
+                &[
+                    "--hub",
+                    &hub.connect,
+                    "--hub-token-file",
+                    token_file.to_str().unwrap(),
+                    "--config",
+                    config.to_str().unwrap(),
+                ],
+            )
+            .0,
+        )
     };
 
-    let a = attach(&hub.connect, &first, MACHINE_TOKEN).await;
-    let b = attach(&hub.connect, &second, "other-fixture-token").await;
+    let a = attach(&first, MACHINE_TOKEN);
+    let b = attach(&second, "other-fixture-token");
     wait_machine(&hub.server, "one", |m| {
         m["state"] == "online"
             && provider(m, "airlift")["check"]["report"]["status"] == "authenticated"
@@ -3773,8 +3768,123 @@ ca_cert = "/target/ca.pem"
     })
     .await;
 
-    a.stop().await;
-    b.stop().await;
+    drop((a, b));
+    hub.server.stop().await;
+}
+
+#[tokio::test]
+async fn github_fleet_sync_reconciles_a_failed_status_and_keeps_the_existing_lease() {
+    let alice = Fixture::new();
+    let bob = Fixture::new();
+    let target = Fixture::new();
+    for node in [&alice, &bob, &target] {
+        write_executable(
+            &node.root.join("gh"),
+            br#"#!/bin/sh
+case "$1 $2" in
+  'auth status')
+    if [ -f "$HOME/fail-status" ]; then rm "$HOME/fail-status"; exit 2; fi
+    if [ ! -f "$HOME/token" ]; then echo '{"hosts":{}}'; exit; fi
+    token=$(cat "$HOME/token")
+    printf '{"hosts":{"github.com":[{"active":true,"login":"%s","state":"success"}]}}\n' "${token%%:*}";;
+  'auth token')
+    if [ "$7" != --no-refresh ] && [ -f "$HOME/next-token" ]; then
+      if [ -f "$HOME/exported" ]; then mv "$HOME/next-token" "$HOME/token"
+      else touch "$HOME/exported"; fi
+    fi
+    cat "$HOME/token";;
+  'auth login')
+    read -r token
+    printf '%s\n' "$token" > "$HOME/token"
+    if [ -f "$HOME/fail-first-login-check" ]; then
+      rm "$HOME/fail-first-login-check"
+      touch "$HOME/fail-status"
+    fi;;
+  'api --hostname') printf '%s\n' "${GH_TOKEN%%:*}";;
+  *) exit 1;;
+esac
+"#,
+        );
+    }
+    fs::write(alice.home.join("token"), "alice:initial\n").unwrap();
+    fs::write(alice.home.join("next-token"), "alice:renewed\n").unwrap();
+    fs::write(bob.home.join("token"), "bob:initial\n").unwrap();
+    fs::write(target.home.join("fail-first-login-check"), "").unwrap();
+    let hub = start_hub(
+        vec![
+            enrolled("alice", MACHINE_TOKEN),
+            enrolled("bob", "fixture-bob-token"),
+            enrolled("target", "fixture-target-token"),
+        ],
+        AuthMode::None,
+        None,
+    )
+    .await;
+    let mut nodes = Vec::new();
+    for (node, name, token, state) in [
+        (&alice, "alice", MACHINE_TOKEN, "authenticated"),
+        (&bob, "bob", "fixture-bob-token", "authenticated"),
+        (&target, "target", "fixture-target-token", "unauthenticated"),
+    ] {
+        nodes.push(
+            node.start_selected(AuthMode::Token, Some(link(&hub, token)), vec!["gh".into()])
+                .await,
+        );
+        wait_machine(&hub.server, name, |m| {
+            m["state"] == "online" && provider(m, "gh")["check"]["report"]["status"] == state
+        })
+        .await;
+    }
+
+    let (status, partial) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({"provider":"gh","source":"alice","targets":["target"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{partial}");
+    let group = partial["group"].as_str().expect("retained lease group");
+    assert!(
+        partial["results"]["target"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Delivery unconfirmed")
+    );
+    assert_eq!(partial["results"]["target"]["confirmation_pending"], true);
+    wait_machine(&hub.server, "target", |m| {
+        provider(m, "gh")["fleet_managed"] == true
+            && fs::read_to_string(target.home.join("token"))
+                .is_ok_and(|token| token == "alice:renewed\n")
+    })
+    .await;
+
+    let (status, denied) = hub
+        .server
+        .post(
+            "/api/fleet/sync",
+            json!({"provider":"gh","source":"bob","targets":["target"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{denied}");
+    assert!(denied["group"].is_null());
+    let reason = denied["results"]["target"]["error"].as_str().unwrap();
+    assert!(reason.contains("already has a GitHub fleet lease"));
+    assert_eq!(
+        denied["results"]["target"]["recovery_command"],
+        "GH_HOST=github.com agent-auth provider login gh --account alice"
+    );
+    assert_eq!(
+        fs::read_to_string(target.home.join("token")).unwrap(),
+        "alice:renewed\n"
+    );
+    let original =
+        fs::read_to_string(hub._tmp.path().join(format!("hub/leases/{group}.json"))).unwrap();
+    assert!(original.contains("\"target\""));
+
+    for node in nodes {
+        node.stop().await;
+    }
     hub.server.stop().await;
 }
 
@@ -3917,8 +4027,9 @@ async fn github_fleet_sync_checks_source_identity_and_recovers_unacknowledged_de
         response["results"]["target"]["error"]
             .as_str()
             .unwrap()
-            .contains("could not be confirmed")
+            .contains("Delivery unconfirmed")
     );
+    assert_eq!(response["results"]["target"]["confirmation_pending"], true);
 
     let mut target = connect("fixture-target-token", Some("alice")).await;
     let accept_renewal = async {

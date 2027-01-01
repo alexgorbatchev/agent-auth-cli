@@ -5,8 +5,14 @@
 //! access credentials; the source machine retains its refresh token and renews targets centrally.
 use crate::{
     error::{AuthError, Result},
-    protocol::{CredentialType, ProviderAccount, ProviderAuthState, ProviderStatusReport},
-    providers::{ProviderContext, ProviderRegistry, gh::GhProvider},
+    protocol::{
+        CredentialType, ErrorDetail, ProviderAccount, ProviderAuthState, ProviderStatusReport,
+    },
+    providers::{
+        ProviderContext, ProviderRegistry,
+        gh::GhProvider,
+        tools::{Tool, aws},
+    },
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
@@ -256,6 +262,10 @@ pub(super) fn is_active_gh_lease(
 }
 
 const GH_LEASE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const GH_LEASE_EXISTS: &str = "github_lease_exists";
+pub(super) const LEASE_DELIVERY_UNCONFIRMED: &str = "lease_delivery_unconfirmed";
+pub(super) const LEASE_CONFIRMATION_MESSAGE: &str =
+    "Delivery unconfirmed. The hub will check whether the target installed the lease.";
 
 /// Old markers can be matched to a native account by their credential digest.
 async fn gh_lease_owner<'a>(
@@ -804,20 +814,23 @@ pub(crate) fn airlift_profiles(ctx: &ProviderContext) -> Result<Vec<String>> {
     Ok(cfg.profiles.into_keys().collect())
 }
 
-fn airlift_active_profile(ctx: &ProviderContext, cfg: &AirliftConfig) -> String {
+fn airlift_env(ctx: &ProviderContext, key: &str) -> Option<String> {
     ctx.extra_env
-        .get("AIRLIFT_PROFILE")
+        .get(key)
         .cloned()
-        .or_else(|| std::env::var("AIRLIFT_PROFILE").ok())
+        .or_else(|| std::env::var(key).ok())
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            if cfg.default_profile.is_empty() {
-                "default".to_owned()
-            } else {
-                cfg.default_profile.clone()
-            }
-        })
+}
+
+fn airlift_active_profile(ctx: &ProviderContext, cfg: &AirliftConfig) -> String {
+    airlift_env(ctx, "AIRLIFT_PROFILE").unwrap_or_else(|| {
+        if cfg.default_profile.is_empty() {
+            "default".to_owned()
+        } else {
+            cfg.default_profile.clone()
+        }
+    })
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -988,9 +1001,21 @@ async fn export_docker(ctx: &ProviderContext) -> Result<CredentialBundle> {
     ))
 }
 
-async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
-    use crate::providers::tools::aws;
+async fn resolved_aws_credentials(ctx: &ProviderContext) -> Result<Value> {
+    let mut cmd = cmd_for(ctx);
+    aws::command_env(ctx, &mut cmd);
+    cmd.args(["configure", "export-credentials", "--format", "process"]);
+    let current = run_capture(cmd, None).await?;
+    serde_json::from_str(&current).map_err(|_| bad("cannot verify credentials for the AWS profile"))
+}
 
+const AWS_CREDENTIAL_FIELDS: [(&str, &str, &str); 3] = [
+    ("accessKeyId", "AccessKeyId", "access_key_id"),
+    ("secretAccessKey", "SecretAccessKey", "secret_access_key"),
+    ("sessionToken", "SessionToken", "session_token"),
+];
+
+async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
     let mut cmd = cmd_for(ctx);
     aws::command_env(ctx, &mut cmd);
     cmd.args(["sts", "get-caller-identity", "--output", "json"]);
@@ -1033,18 +1058,9 @@ async fn export_aws(ctx: &ProviderContext) -> Result<CredentialBundle> {
 
     // A configured login_session can remain after the profile starts using another
     // credential source. Compare the exact credential resolved by the native CLI.
-    let mut cmd = cmd_for(ctx);
-    aws::command_env(ctx, &mut cmd);
-    cmd.args(["configure", "export-credentials", "--format", "process"]);
-    let current = run_capture(cmd, None).await?;
-    let current: Value = serde_json::from_str(&current)
-        .map_err(|_| bad("cannot verify credentials for the AWS profile"))?;
+    let current = resolved_aws_credentials(ctx).await?;
     let mut payload = json!({});
-    for (cache_key, native_key, payload_key) in [
-        ("accessKeyId", "AccessKeyId", "access_key_id"),
-        ("secretAccessKey", "SecretAccessKey", "secret_access_key"),
-        ("sessionToken", "SessionToken", "session_token"),
-    ] {
+    for (cache_key, native_key, payload_key) in AWS_CREDENTIAL_FIELDS {
         let cached = req_str(access, cache_key)?;
         if current[native_key].as_str() != Some(cached) {
             return Err(bad(
@@ -1198,18 +1214,8 @@ async fn import_gh(
             }
         };
         // Ask GitHub who owns the incoming token before native login can overwrite a stored account.
-        let mut whoami = cmd_for(ctx);
-        whoami
-            .args(["api", "--hostname", host, "--jq", ".login", "user"])
-            .env("GH_TOKEN", token)
-            .env("GH_ENTERPRISE_TOKEN", token)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env_remove("GH_DEBUG");
-        let login = timeout(GH_LEASE_TIMEOUT, run_capture(whoami, None))
-            .await
-            .map_err(|_| AuthError::Timeout("GitHub renewal identity check".into()))??;
-        if !login.trim().eq_ignore_ascii_case(&expected_login) {
+        let login = gh_bundle_login(ctx, host, token).await?;
+        if !login.eq_ignore_ascii_case(&expected_login) {
             return Err(bad("GitHub renewal belongs to a different account"));
         }
         // A native sign-in or switch can finish while GitHub is answering the identity check.
@@ -1268,31 +1274,101 @@ async fn import_gh(
         return Ok(true);
     }
 
-    install_gh_token(ctx, host, token).await?;
-    let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
-    if !gh_token(ctx, host, None, false)
-        .await
-        .is_ok_and(|current| current == token)
+    let login = gh_bundle_login(ctx, host, token).await?;
+    if bundle.payload["login"]
+        .as_str()
+        .is_some_and(|expected| !login.eq_ignore_ascii_case(expected))
     {
-        return Err(bad("GitHub no longer has the imported credential selected"));
+        return Err(bad("GitHub credential belongs to a different account"));
     }
-    let login = report
-        .account
-        .and_then(|account| account.login)
-        .ok_or_else(|| bad("imported GitHub account did not verify as authenticated"))?;
+    if let Some(marker) = read_marker(&home, "gh") {
+        let existing_host = marker.host.clone().unwrap_or_else(gh_host);
+        let report = GhProvider::status_on_host(ctx, &existing_host, GH_LEASE_TIMEOUT).await?;
+        if let Some((owner, _)) =
+            verify_gh_lease(ctx, &existing_host, &marker, &report.accounts).await?
+        {
+            return Err(AuthError::Remote(Box::new(ErrorDetail {
+                reason: None,
+                code: GH_LEASE_EXISTS.into(),
+                message: "This machine already has a GitHub fleet lease. Close and reopen the lease dialog to choose a different target.".into(),
+                retryable: false,
+                hint: Some(format!(
+                    "GH_HOST={existing_host} agent-auth provider login gh --account {}",
+                    owner.id
+                )),
+            })));
+        }
+    }
     if let Some(group) = group {
+        // The native write may complete even if the command or its status check fails.
+        // A renewal verifies this specific account and digest before updating it.
         let marker = LeaseMarker {
             group: group.into(),
             digest: digest(token.as_bytes()),
             session_expires_at: None,
             host: Some(host.into()),
-            login: Some(login),
+            login: Some(login.clone()),
             default_profile_digest: None,
             github_renewal: None,
         };
         save(&path, &serde_json::to_vec(&marker)?)?;
     }
-    Ok(true)
+    match install_and_verify_gh(ctx, host, &login, token).await {
+        Ok(()) => Ok(true),
+        Err(_) if group.is_some() => Err(AuthError::Remote(Box::new(ErrorDetail {
+            reason: None,
+            code: LEASE_DELIVERY_UNCONFIRMED.into(),
+            message: LEASE_CONFIRMATION_MESSAGE.into(),
+            retryable: true,
+            hint: None,
+        }))),
+        Err(err) => Err(err),
+    }
+}
+
+async fn gh_bundle_login(ctx: &ProviderContext, host: &str, token: &str) -> Result<String> {
+    let mut whoami = cmd_for(ctx);
+    whoami
+        .args(["api", "--hostname", host, "--jq", ".login", "user"])
+        .env("GH_TOKEN", token)
+        .env("GH_ENTERPRISE_TOKEN", token)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env_remove("GH_DEBUG");
+    let login = timeout(GH_LEASE_TIMEOUT, run_capture(whoami, None))
+        .await
+        .map_err(|_| AuthError::Timeout("GitHub credential identity check".into()))??;
+    let login = login.trim();
+    if !crate::providers::gh::valid_login(login) {
+        return Err(bad("GitHub credential identity could not be verified"));
+    }
+    Ok(login.to_owned())
+}
+
+async fn install_and_verify_gh(
+    ctx: &ProviderContext,
+    host: &str,
+    login: &str,
+    token: &str,
+) -> Result<()> {
+    install_gh_token(ctx, host, token).await?;
+    let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
+    if report.status != ProviderAuthState::Authenticated
+        || !report.account.is_some_and(|account| {
+            account.credential_type != CredentialType::EnvironmentToken
+                && account
+                    .login
+                    .is_some_and(|found| found.eq_ignore_ascii_case(login))
+        })
+    {
+        return Err(bad(
+            "imported GitHub account did not verify as authenticated",
+        ));
+    }
+    if gh_token(ctx, host, None, false).await? != token {
+        return Err(bad("GitHub no longer has the imported credential selected"));
+    }
+    Ok(())
 }
 
 async fn verify_gh_lease<'a>(
@@ -1319,6 +1395,36 @@ async fn install_gh_token(ctx: &ProviderContext, host: &str, token: &str) -> Res
     .await
     .map_err(|_| AuthError::Timeout("GitHub credential installation".into()))??;
     Ok(())
+}
+
+/// The native probe must see the delivered credentials, even if another sign-in works.
+pub(super) async fn verify_imported_account(
+    bundle: &CredentialBundle,
+    ctx: &ProviderContext,
+    report: Option<&ProviderStatusReport>,
+    renew: bool,
+) -> bool {
+    let Some(report) = report.filter(|r| r.status == ProviderAuthState::Authenticated) else {
+        return false;
+    };
+    match bundle.provider.as_str() {
+        "airlift" => report.account.as_ref().is_some_and(|account| {
+            account.credential_type != CredentialType::EnvironmentToken
+                && account.profile.as_deref() == bundle.payload["profile"].as_str()
+                && bundle.payload["api_url"]
+                    .as_str()
+                    .and_then(|url| url::Url::parse(url).ok())
+                    .is_some_and(|url| url.host_str() == account.host.as_deref())
+        }),
+        "aws" if !renew => resolved_aws_credentials(ctx).await.is_ok_and(|current| {
+            AWS_CREDENTIAL_FIELDS
+                .into_iter()
+                .all(|(_, native, payload)| {
+                    current[native].as_str() == bundle.payload[payload].as_str()
+                })
+        }),
+        _ => true,
+    }
 }
 
 /// A rejected import or an aborted hub request restores the store if it still owns the edit.
@@ -1577,6 +1683,24 @@ fn import_airlift(bundle: &CredentialBundle, ctx: &ProviderContext) -> Result<()
         None | Some(Value::Null) => None,
         Some(_) => Some(req_str(&bundle.payload, "org")?.to_owned()),
     };
+    if airlift_env(ctx, "AIRLIFT_TOKEN").is_some() {
+        return Err(bad(
+            "Unset AIRLIFT_TOKEN on the target before syncing Airlift.",
+        ));
+    }
+    if airlift_env(ctx, "AIRLIFT_PROFILE").is_some_and(|profile| profile != profile_name) {
+        return Err(bad(format!(
+            "Set AIRLIFT_PROFILE to {profile_name} on the target or unset it, then retry.",
+        )));
+    }
+    if airlift_env(ctx, "AIRLIFT_API_URL")
+        .is_some_and(|url| url.trim_end_matches('/') != api_url.trim_end_matches('/'))
+        || airlift_env(ctx, "AIRLIFT_ORG").is_some_and(|value| Some(value) != org)
+    {
+        return Err(bad(
+            "The target's Airlift environment selects a different server or organization. Unset AIRLIFT_API_URL or AIRLIFT_ORG and retry.",
+        ));
+    }
     let path = airlift_config_path(ctx)?;
     let mut cfg = fs::read_to_string(&path)
         .ok()
@@ -1719,6 +1843,21 @@ fn import_aws(
 ) -> Result<bool> {
     let home = home_dir(ctx)?;
     let creds_path = home.join(".aws/credentials");
+    if aws::credentials_path(ctx).as_deref() != Some(creds_path.as_path()) {
+        return Err(bad(
+            "The target uses a custom AWS credentials file. Unset AWS_SHARED_CREDENTIALS_FILE before leasing.",
+        ));
+    }
+    if !renew && !aws::uses_default_profile(ctx) {
+        return Err(bad(
+            "Set AWS_PROFILE and AWS_DEFAULT_PROFILE to default on the target or unset them, then retry.",
+        ));
+    }
+    if !renew && Tool::Aws.overrides(ctx) {
+        return Err(bad(
+            "Unset AWS credential environment variables on the target before leasing.",
+        ));
+    }
     if renew
         && !may_renew(
             ctx,
@@ -1819,7 +1958,15 @@ mod tests {
         ProviderContext {
             binary: bin.to_path_buf(),
             home: Some(dir.to_path_buf()),
-            extra_env: Default::default(),
+            extra_env: [
+                "AIRLIFT_PROFILE",
+                "AIRLIFT_API_URL",
+                "AIRLIFT_TOKEN",
+                "AIRLIFT_ORG",
+            ]
+            .into_iter()
+            .map(|key| (key.into(), String::new()))
+            .collect(),
             account: None,
             sandbox: Arc::new(Sandbox::new_in(dir, "sync-test").unwrap()),
             claude_console: false,
@@ -1847,6 +1994,91 @@ mod tests {
         ] {
             assert_eq!(sync_mode(p), SyncMode::None, "{p}");
         }
+    }
+
+    #[tokio::test]
+    async fn fleet_profile_import_refuses_targets_that_cannot_select_the_delivered_account() {
+        let dst = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(dst.path(), &fake_aws(dst.path()));
+        let aws_bundle = CredentialBundle {
+            provider: "aws".into(),
+            mode: SyncMode::Lease,
+            payload: json!({"access_key_id": "fixture-key", "secret_access_key": "fixture-secret", "session_token": "fixture-session"}),
+            expires_at: None,
+        };
+        let aws_path = dst.path().join(".aws/credentials");
+        let aws_original = b"[personal]\naws_access_key_id = fixture-personal\n";
+        save(&aws_path, aws_original).unwrap();
+        for (variable, value) in [
+            ("AWS_PROFILE", "personal"),
+            ("AWS_DEFAULT_PROFILE", "personal"),
+            ("AWS_ACCESS_KEY_ID", "fixture-environment"),
+            ("AWS_SHARED_CREDENTIALS_FILE", "/unused"),
+        ] {
+            ctx.extra_env.insert(variable.into(), value.into());
+            assert!(
+                import_credential(&aws_bundle, &ctx, Some("group"), false)
+                    .await
+                    .is_err(),
+                "{variable}"
+            );
+            assert_eq!(fs::read(&aws_path).unwrap(), aws_original);
+            assert!(!is_lease_managed("aws", Some(dst.path())));
+            ctx.extra_env.remove(variable);
+        }
+
+        let airlift_bundle = CredentialBundle {
+            provider: "airlift".into(),
+            mode: SyncMode::Portable,
+            payload: json!({"profile": "work", "api_url": "https://work.example.test/", "org": "work", "token": "fixture-airlift"}),
+            expires_at: None,
+        };
+        let airlift_path = airlift_config_path(&ctx).unwrap();
+        let airlift_original = br#"default_profile = "personal"
+[profiles.personal]
+api_url = "https://personal.example.test/"
+token = "fixture-personal"
+"#;
+        save(&airlift_path, airlift_original).unwrap();
+        for (variable, value) in [
+            ("AIRLIFT_PROFILE", "personal"),
+            ("AIRLIFT_TOKEN", "fixture-environment"),
+            ("AIRLIFT_API_URL", "https://personal.example.test/"),
+            ("AIRLIFT_ORG", "personal"),
+        ] {
+            ctx.extra_env.insert(variable.into(), value.into());
+            assert!(
+                import_credential(&airlift_bundle, &ctx, None, false)
+                    .await
+                    .is_err(),
+                "{variable}"
+            );
+            assert_eq!(fs::read(&airlift_path).unwrap(), airlift_original);
+            ctx.extra_env.insert(variable.into(), String::new());
+        }
+
+        let mut report = ProviderStatusReport {
+            schema_version: crate::protocol::SCHEMA_VERSION,
+            provider: "airlift".into(),
+            status: ProviderAuthState::Authenticated,
+            account: Some(crate::protocol::AccountInfo {
+                profile: Some("personal".into()),
+                host: Some("work.example.test".into()),
+                ..Default::default()
+            }),
+            accounts: Vec::new(),
+            error: None,
+        };
+        assert!(!verify_imported_account(&airlift_bundle, &ctx, Some(&report), false).await);
+        report.account.as_mut().unwrap().profile = Some("work".into());
+        assert!(verify_imported_account(&airlift_bundle, &ctx, Some(&report), false).await);
+
+        report.provider = "aws".into();
+        let native = dst.path().join("current-aws.json");
+        save(&native, br#"{"AccessKeyId":"fixture-personal","SecretAccessKey":"fixture-secret","SessionToken":"fixture-session"}"#).unwrap();
+        assert!(!verify_imported_account(&aws_bundle, &ctx, Some(&report), false).await);
+        save(&native, br#"{"AccessKeyId":"fixture-key","SecretAccessKey":"fixture-secret","SessionToken":"fixture-session"}"#).unwrap();
+        assert!(verify_imported_account(&aws_bundle, &ctx, Some(&report), false).await);
     }
 
     #[tokio::test]

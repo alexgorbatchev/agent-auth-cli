@@ -1,6 +1,6 @@
 ---
 created_on: 2026-12-20 18:50
-last_modified: 2026-12-25 07:35
+last_modified: 2026-12-31 17:04
 status: current
 ---
 
@@ -170,7 +170,7 @@ Requires hub administrator access (`url` + `dashboard_token_file`).
 | `fleet_codex_start` | write | `machines` | `url`, `dashboard_token_file` | Starts a Codex fleet device-code approval on the hub for eligible signed-out machines. |
 | `fleet_codex_status` | read-only | `id` | `url`, `dashboard_token_file` | Polls a Codex fleet approval job's status, challenge, and per-machine delivery results. |
 | `fleet_codex_cancel` | destructive | `id` | `url`, `dashboard_token_file` | Cancels a pending Codex fleet approval job. |
-| `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`airlift`, `amp`, `android-fleet`, `docker`, `fly`, `npm`) or leases credentials that their source renews (`aws`, `claude`, `gh`, `vercel`) from `source` to `targets` in memory over the hub WebSocket. Providers with account lists require a single verified active source account. GitHub delivery verifies that the exported login and host match the source report. If an older source cannot report the identity of the exported credential, update agent-auth on that source before retrying. If GitHub delivery goes unconfirmed, the hub verifies the lease when the target is online. AWS exports only cache credentials matching the native CLI selection. Amp sync requires a file-backed API key whose fingerprint matches the native account ID and the same server on both machines. OAuth sign-ins stay local. |
+| `fleet_sync` | write | `provider`, `source`, `targets` | `url`, `dashboard_token_file` | Syncs portable credentials (`airlift`, `amp`, `android-fleet`, `docker`, `fly`, `npm`) or leases credentials that their source renews (`aws`, `claude`, `gh`, `vercel`) from `source` to `targets` in memory over the hub WebSocket. Providers with account lists require a single verified active source account. GitHub delivery verifies that the exported login and host match the source report. If an older source cannot report the identity of the exported credential, update agent-auth on that source before retrying. Each target can hold one GitHub fleet lease. A target that already has a GitHub lease returns `recovery_command` with the command to sign in again for its leased account. Unconfirmed GitHub delivery sets `confirmation_pending: true` in the target result. The hub verifies the lease when both machines are online. AWS leases require a target using the default AWS profile and standard credentials file, without environment credentials. AWS and Airlift targets must verify the credential or profile they received. Amp sync requires a file-backed API key whose fingerprint matches the native account ID and the same server on both machines. OAuth sign-ins stay local. |
 
 ### Embedded Skill Documentation
 

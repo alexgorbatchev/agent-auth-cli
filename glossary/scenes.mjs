@@ -251,7 +251,22 @@ function hubScene(machines = fleet, extra = {}) {
       if (path === "/api/fleet/codex" || path === "/api/fleet/demo-fleet") return { body: approval };
       if (path === "/api/fleet/sync") {
         const results = Object.fromEntries(body.targets.map((name) => [name, { status: "synced" }]));
-        results["dev-sandbox"] = { status: "failed", error: "imported credentials did not verify as authenticated" };
+        if (body.targets.includes("dev-sandbox")) {
+          results["dev-sandbox"] = {
+            status: "failed",
+            confirmation_pending: body.provider === "gh",
+            error: body.provider === "gh"
+              ? "Delivery unconfirmed. The hub will check whether the target installed the lease."
+              : "imported credentials did not verify as authenticated",
+          };
+        }
+        if (body.provider === "gh" && body.targets.includes("home-server")) {
+          results["home-server"] = {
+            status: "failed",
+            error: "This machine already has a GitHub fleet lease. Close and reopen the lease dialog to choose a different target.",
+            recovery_command: "GH_HOST=github.com agent-auth provider login gh --account dana-ops",
+          };
+        }
         return { body: { mode: abilities[body.provider].sync, results } };
       }
       if (path === "/api/check") return { body: { machines: machines.map(({ name }) => name) } };

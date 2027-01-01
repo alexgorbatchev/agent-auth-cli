@@ -22,7 +22,7 @@ use tokio::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Tool {
+pub(crate) enum Tool {
     Gws,
     Gcloud,
     Docker,
@@ -82,7 +82,7 @@ impl Tool {
         }
         cmd
     }
-    fn overrides(self, ctx: &ProviderContext) -> bool {
+    pub(crate) fn overrides(self, ctx: &ProviderContext) -> bool {
         let keys: &[&str] = match self {
             Self::Gws => &[
                 "GOOGLE_WORKSPACE_CLI_TOKEN",
