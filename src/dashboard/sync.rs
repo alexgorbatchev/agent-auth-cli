@@ -70,6 +70,14 @@ struct LeaseMarker {
     login: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     default_profile_digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    github_renewal: Option<GitHubRenewal>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct GitHubRenewal {
+    digest: [u8; 32],
+    restore_login: Option<String>,
 }
 
 impl LeaseMarker {
@@ -181,6 +189,7 @@ fn write_marker(
         } else {
             None
         },
+        github_renewal: None,
     })?;
     save(&path, &body)
 }
@@ -254,7 +263,7 @@ async fn gh_lease_owner<'a>(
     host: &str,
     marker: &LeaseMarker,
     accounts: &'a [ProviderAccount],
-) -> Result<Option<&'a ProviderAccount>> {
+) -> Result<Option<(&'a ProviderAccount, [u8; 32])>> {
     let mut token_error = None;
     for account in accounts {
         if marker
@@ -266,8 +275,17 @@ async fn gh_lease_owner<'a>(
             continue;
         }
         match gh_token(ctx, host, Some(&account.id), false).await {
-            Ok(token) if marker.matches(token.as_bytes()) => return Ok(Some(account)),
-            Ok(_) => {}
+            Ok(token) => {
+                let current = digest(token.as_bytes());
+                if current == marker.digest
+                    || marker
+                        .github_renewal
+                        .as_ref()
+                        .is_some_and(|renewal| current == renewal.digest)
+                {
+                    return Ok(Some((account, current)));
+                }
+            }
             Err(error) => token_error = Some(error),
         }
     }
@@ -303,7 +321,7 @@ pub(crate) async fn settle_gh_lease(ctx: &ProviderContext, status: ProviderAuthS
     let _ = timeout(GH_LEASE_TIMEOUT, async {
         let report = GhProvider::status_on_host(ctx, &host, GH_LEASE_TIMEOUT).await?;
         match gh_lease_owner(ctx, &host, &marker, &report.accounts).await? {
-            Some(owner) if marker.login.is_none() => {
+            Some((owner, _)) if marker.login.is_none() => {
                 marker.login = Some(owner.id.clone());
                 marker.host = Some(host);
                 save(&path, &serde_json::to_vec(&marker)?)?;
@@ -1133,7 +1151,7 @@ async fn import_gh(
     let home = home_dir(ctx)?;
     let path = lease_marker_path(&home, "gh");
     if renew {
-        let Some(marker) = read_marker(&home, "gh") else {
+        let Some(mut marker) = read_marker(&home, "gh") else {
             return Ok(false);
         };
         if Some(marker.group.as_str()) != group {
@@ -1147,15 +1165,18 @@ async fn import_gh(
         {
             return Err(bad("GitHub renewal came from a different host"));
         }
-        let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
-        let owner = timeout(
-            GH_LEASE_TIMEOUT,
-            gh_lease_owner(ctx, host, &marker, &report.accounts),
-        )
-        .await
-        .map_err(|_| AuthError::Timeout("GitHub lease verification".into()))??;
-        let Some(owner) = owner else {
-            return Ok(false);
+        // Only old markers need a native lookup to identify the intended account.
+        let expected_login = match &marker.login {
+            Some(login) => login.clone(),
+            None => {
+                let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
+                let Some((owner, _)) =
+                    verify_gh_lease(ctx, host, &marker, &report.accounts).await?
+                else {
+                    return Ok(false);
+                };
+                owner.id.clone()
+            }
         };
         // Ask GitHub who owns the incoming token before native login can overwrite a stored account.
         let mut whoami = cmd_for(ctx);
@@ -1169,31 +1190,63 @@ async fn import_gh(
         let login = timeout(GH_LEASE_TIMEOUT, run_capture(whoami, None))
             .await
             .map_err(|_| AuthError::Timeout("GitHub renewal identity check".into()))??;
-        if !login.trim().eq_ignore_ascii_case(&owner.id) {
+        if !login.trim().eq_ignore_ascii_case(&expected_login) {
             return Err(bad("GitHub renewal belongs to a different account"));
         }
-        let previous = report.accounts.iter().find(|account| account.active);
-        install_gh_token(ctx, host, token).await?;
-
-        // A successful native write has already installed the verified credential. Update the
-        // marker even if a later probe or selection restore fails so the next renewal can retry.
-        let marker = LeaseMarker {
-            digest: digest(token.as_bytes()),
-            host: Some(host.into()),
-            login: Some(owner.id.clone()),
-            ..marker
+        // A native sign-in or switch can finish while GitHub is answering the identity check.
+        let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
+        marker.login = Some(expected_login);
+        let Some((owner, current)) = verify_gh_lease(ctx, host, &marker, &report.accounts).await?
+        else {
+            return Ok(false);
         };
-        let persisted = save(&path, &serde_json::to_vec(&marker)?);
-        // A completed login selects its account. A different active token can signal an
-        // intervening native switch, but a failed probe alone should not prevent restoration.
-        if let Some(previous) = previous.filter(|active| !active.id.eq_ignore_ascii_case(&owner.id))
-            && gh_token(ctx, host, None, false)
-                .await
-                .map_or(true, |current| current == token)
-        {
-            GhProvider::switch_on_host(ctx, host, &previous.id, GH_LEASE_TIMEOUT).await?;
+        let incoming = digest(token.as_bytes());
+        let previous = report.accounts.iter().find(|account| account.active);
+        let restore_login = match previous {
+            Some(active) if !active.id.eq_ignore_ascii_case(&owner.id) => Some(active.id.clone()),
+            Some(_) => marker
+                .github_renewal
+                .as_ref()
+                .filter(|renewal| renewal.digest == current)
+                .and_then(|renewal| renewal.restore_login.clone())
+                .filter(|login| {
+                    report
+                        .accounts
+                        .iter()
+                        .any(|row| row.id.eq_ignore_ascii_case(login))
+                }),
+            None => None,
+        };
+        marker.host = Some(host.into());
+        marker.login = Some(owner.id.clone());
+        if current != incoming {
+            // Keep both digests until the native write and selection restore have settled.
+            marker.digest = current;
+            marker.github_renewal = Some(GitHubRenewal {
+                digest: incoming,
+                restore_login: restore_login.clone(),
+            });
+            save(&path, &serde_json::to_vec(&marker)?)?;
+            install_gh_token(ctx, host, token).await?;
         }
-        persisted?;
+        if let Some(previous) = restore_login
+            && (current != incoming || owner.active)
+        {
+            let still_selected = match gh_token(ctx, host, None, false).await {
+                Ok(current) => current == token,
+                Err(_) => GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT)
+                    .await?
+                    .accounts
+                    .iter()
+                    .any(|row| row.active && row.id.eq_ignore_ascii_case(&owner.id)),
+            };
+            if still_selected {
+                GhProvider::switch_on_host(ctx, host, &previous, GH_LEASE_TIMEOUT).await?;
+            }
+        }
+        marker.digest = incoming;
+        marker.github_renewal = None;
+        save(&path, &serde_json::to_vec(&marker)?)?;
         return Ok(true);
     }
 
@@ -1217,16 +1270,36 @@ async fn import_gh(
             host: Some(host.into()),
             login: Some(login),
             default_profile_digest: None,
+            github_renewal: None,
         };
         save(&path, &serde_json::to_vec(&marker)?)?;
     }
     Ok(true)
 }
 
+async fn verify_gh_lease<'a>(
+    ctx: &ProviderContext,
+    host: &str,
+    marker: &LeaseMarker,
+    accounts: &'a [ProviderAccount],
+) -> Result<Option<(&'a ProviderAccount, [u8; 32])>> {
+    timeout(
+        GH_LEASE_TIMEOUT,
+        gh_lease_owner(ctx, host, marker, accounts),
+    )
+    .await
+    .map_err(|_| AuthError::Timeout("GitHub lease verification".into()))?
+}
+
 async fn install_gh_token(ctx: &ProviderContext, host: &str, token: &str) -> Result<()> {
     let mut cmd = cmd_for(ctx);
     cmd.args(["auth", "login", "--hostname", host, "--with-token"]);
-    run_capture(cmd, Some(&format!("{token}\n"))).await?;
+    timeout(
+        GH_LEASE_TIMEOUT,
+        run_capture(cmd, Some(&format!("{token}\n"))),
+    )
+    .await
+    .map_err(|_| AuthError::Timeout("GitHub credential installation".into()))??;
     Ok(())
 }
 
@@ -2299,6 +2372,11 @@ printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
     fi ;;
   "api --hostname")
     [ "$GH_TOKEN" = "$GH_ENTERPRISE_TOKEN" ] || exit 3
+    if [ -f "$HOME/sign-in-during-owner-check" ]; then
+      /bin/rm "$HOME/sign-in-during-owner-check"
+      printf 'gho_local\n' > "$HOME/token"
+      printf octo > "$HOME/active"
+    fi
     case "$GH_ENTERPRISE_TOKEN" in
       fixture-other) echo bob ;;
       gho_*) echo octo ;;
@@ -2313,7 +2391,12 @@ printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
       printf '%s\n' "$token" > "$HOME/token"
       printf octo > "$HOME/active"
     fi ;;
-  "auth switch") printf '%s' "$6" > "$HOME/active" ;;
+  "auth switch")
+    if [ -f "$HOME/fail-restore" ]; then
+      /bin/rm "$HOME/fail-restore"
+      exit 3
+    fi
+    printf '%s' "$6" > "$HOME/active" ;;
 esac
 "#,
         );
@@ -2411,14 +2494,48 @@ esac
                 .unwrap()
         );
 
-        // A local sign-in is kept, whether or not a check has noticed it yet.
-        fs::write(dst.path().join("token"), "gho_local\n").unwrap();
+        source("gho_3", Some(now + time::Duration::hours(20)));
+        let renewed = export_verified_credential("gh", &src_ctx, Some(&verified))
+            .await
+            .unwrap();
+        fs::write(dst.path().join("fail-restore"), "").unwrap();
+        assert!(
+            import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(held(), "gho_3\n");
+        assert_eq!(
+            fs::read_to_string(dst.path().join("active")).unwrap(),
+            "octo"
+        );
+        settle_gh_lease(&dst_ctx, Authenticated).await;
+        assert!(
+            managed(),
+            "the pending update still owns the installed token"
+        );
+        assert!(
+            import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(dst.path().join("active")).unwrap(),
+            "bob"
+        );
+
+        // A native sign-in can finish after GitHub begins verifying the incoming token.
+        fs::write(dst.path().join("sign-in-during-owner-check"), "").unwrap();
         assert!(
             !import_credential(&renewed, &dst_ctx, Some("grp"), true)
                 .await
                 .unwrap()
         );
         assert_eq!(held(), "gho_local\n");
+        assert_eq!(
+            fs::read_to_string(dst.path().join("active")).unwrap(),
+            "octo"
+        );
         settle_gh_lease(&dst_ctx, Authenticated).await;
         assert!(!managed());
 

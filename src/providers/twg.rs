@@ -177,7 +177,7 @@ async fn account_list(ctx: &ProviderContext, limit: Duration) -> Result<Vec<Prov
             auth_method: Some("Atlassian TWG".into()),
             ..Default::default()
         };
-        if let Some(identity) = ["email", "account", "user"]
+        if let Some(identity) = ["email", "accountId", "account", "user"]
             .iter()
             .find_map(|key| row[*key].as_str())
             .and_then(|value| {
@@ -337,10 +337,13 @@ impl ProviderAdapter for TwgProvider {
         };
         let ctx = &selected;
         let result = report(ctx, "whoami", limit).await?;
-        let profile = selected_profile(ctx);
+        let mut profile = selected_profile(ctx);
+        let site = setting("TWG_SITE");
+        let environment = environment_token();
+        let site_selected = site.is_some() && profile.is_none();
         let mut accounts = accounts;
         for account in &mut accounts {
-            if environment_token() {
+            if environment || site_selected {
                 account.active = false;
             } else if let Some(profile) = profile.as_deref()
                 && !profile.eq_ignore_ascii_case("default")
@@ -379,12 +382,33 @@ impl ProviderAdapter for TwgProvider {
                         "Atlassian did not return an account identity.",
                     )
                 })?;
+            if let Some(site) = site.as_deref().filter(|_| site_selected && !environment) {
+                let mut matches = status.accounts.iter_mut().filter(|row| {
+                    row.account
+                        .host
+                        .as_deref()
+                        .is_some_and(|host| host.eq_ignore_ascii_case(site))
+                        && match row.account.identity.as_ref() {
+                            Some(AccountIdentity::Email(saved)) => {
+                                email.is_some_and(|email| email.eq_ignore_ascii_case(saved))
+                            }
+                            Some(AccountIdentity::AccountId(saved)) => id == Some(saved.as_str()),
+                            _ => false,
+                        }
+                });
+                if let Some(row) = matches.next()
+                    && matches.next().is_none()
+                {
+                    row.active = true;
+                    profile = Some(row.id.clone());
+                }
+            }
             status.status = ProviderAuthState::Authenticated;
             status.account = Some(
                 AccountInfo {
-                    host: setting("TWG_SITE"),
+                    host: site,
                     profile,
-                    credential_type: if environment_token() {
+                    credential_type: if environment {
                         CredentialType::EnvironmentToken
                     } else {
                         CredentialType::StoredToken

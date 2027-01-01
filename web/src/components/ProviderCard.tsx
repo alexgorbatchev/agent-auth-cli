@@ -57,6 +57,12 @@ import type {
 } from "../types";
 import { ProviderMark } from "./ProviderMark";
 
+const PROFILE_SETTINGS: Record<string, string | undefined> = {
+  twg: "TWG_PROFILE",
+  aws: "AWS_PROFILE",
+  airlift: "AIRLIFT_PROFILE",
+};
+
 export type CardLoginHandler = (key: string, method: LoginMethod) => void;
 export type FleetSyncOpenHandler = (providerId: string, preferredSource: string | null) => void;
 
@@ -117,6 +123,7 @@ export function ProviderCard({
   const facts = accountFactsFor(card);
   const accountSummary = accountSummaryFor(card);
   const accounts = report?.accounts ?? [];
+  const profileSetting = PROFILE_SETTINGS[pid];
   const session = card.session;
   const isActive = isSessionActive(session?.status);
   const isBusy = uiState.busyAction !== null || card.check.state === "checking" || card.logout.state === "running";
@@ -174,40 +181,46 @@ export function ProviderCard({
       className={`card flex flex-col gap-3 border-b border-border bg-card last:border-b-0 ${isHub ? "px-0 py-1" : "px-4 py-3"} ${isStale ? "stale border-dashed" : ""}`}
     >
       <div className="grid grid-cols-1 items-center gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:gap-3">
-        <div className="flex items-center gap-3">
-          <ProviderMark providerId={pid} size="md" />
-          <div className="mr-auto min-w-0">
-            {facts.length > 0 ? (
-              <Collapsible open={uiState.isExpanded} onOpenChange={() => onToggleExpand(key)}>
-                <CollapsibleTrigger
-                  render={
-                    <button
-                      type="button"
-                      id={`title-${key}`}
-                      data-focus="details"
-                      className="disclosure inline-flex items-center gap-1 text-left text-sm leading-5 font-semibold text-foreground hover:text-primary"
-                    />
-                  }
-                >
-                  <span>{providerName}</span>
-                  <span
-                    className={`inline-flex text-muted-foreground transition-transform ${uiState.isExpanded ? "rotate-90" : ""}`}
+        <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-x-3 sm:flex sm:items-center">
+          <div className="col-start-1 row-start-1 inline-flex shrink-0">
+            <ProviderMark providerId={pid} size="md" />
+          </div>
+          <div className="contents sm:mr-auto sm:block sm:min-w-0">
+            <div className="col-start-2 row-start-1">
+              {facts.length > 0 ? (
+                <Collapsible open={uiState.isExpanded} onOpenChange={() => onToggleExpand(key)}>
+                  <CollapsibleTrigger
+                    render={
+                      <button
+                        type="button"
+                        id={`title-${key}`}
+                        data-focus="details"
+                        className="disclosure inline-flex items-center gap-1 text-left text-sm leading-5 font-semibold text-foreground hover:text-primary"
+                      />
+                    }
                   >
-                    <ChevronRightIcon size={14} />
-                  </span>
-                </CollapsibleTrigger>
-              </Collapsible>
-            ) : (
-              <h2 id={`title-${key}`} className="m-0 text-sm leading-5 font-semibold text-foreground">
-                {providerName}
-              </h2>
-            )}
+                    <span>{providerName}</span>
+                    <span
+                      className={`inline-flex text-muted-foreground transition-transform ${uiState.isExpanded ? "rotate-90" : ""}`}
+                    >
+                      <ChevronRightIcon size={14} />
+                    </span>
+                  </CollapsibleTrigger>
+                </Collapsible>
+              ) : (
+                <h2 id={`title-${key}`} className="m-0 text-sm leading-5 font-semibold text-foreground">
+                  {providerName}
+                </h2>
+              )}
+            </div>
             {accountSummary && !uiState.isExpanded ? (
-              <div className="break-words text-xs text-muted-foreground sm:truncate">{accountSummary}</div>
+              <div className="col-start-2 col-end-4 row-start-2 break-words text-xs text-muted-foreground sm:truncate">
+                {accountSummary}
+              </div>
             ) : null}
           </div>
 
-          <div className="flex shrink-0 flex-col items-end gap-0.5 md:w-[132px] md:items-start">
+          <div className="col-start-3 row-start-1 flex shrink-0 flex-col items-end gap-0.5 md:w-[132px] md:items-start">
             <span className={`badge ${summary.kind === "busy" ? "busy" : ""}`}>
               <Badge variant={badgeVariant}>
                 {summary.kind === "busy" ? <Spinner /> : null}
@@ -361,6 +374,11 @@ export function ProviderCard({
               </div>
             );
           })}
+          {accounts.length > 1 && profileSetting && !card.descriptor.supports_account_switch ? (
+            <p className="text-xs text-muted-foreground">
+              Set {profileSetting} in the dashboard environment on the host.
+            </p>
+          ) : null}
         </div>
       ) : null}
 

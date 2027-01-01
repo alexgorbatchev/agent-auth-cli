@@ -15,7 +15,9 @@ if [ -n "${TWG_PROFILE:-}" ]; then
 fi
 case "$verb $*" in
   "auth profile list --output json --output-summary none")
-    if [ -f "$HOME/newprof" ]; then
+    if [ -f "$HOME/profiles" ]; then
+      /bin/cat "$HOME/profiles"
+    elif [ -f "$HOME/newprof" ]; then
       echo '{"ok":true,"profiles":[{"name":"work","site":"example.atlassian.net","email":"dana@example.com","default":true},{"name":"personal","site":"home.atlassian.net","email":"sam@example.com","default":false},{"name":"newprof","site":"example.atlassian.net","email":"new@example.com","default":false}]}'
     elif [ -f "$HOME/identity" ]; then
       echo '{"ok":true,"profiles":[{"name":"work","site":"example.atlassian.net","email":"dana@example.com","default":true},{"name":"personal","site":"home.atlassian.net","email":"sam@example.com","default":false}]}'

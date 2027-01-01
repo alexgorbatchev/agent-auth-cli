@@ -11,7 +11,10 @@ use crate::{
         AuthMethodChoice, ProviderAuthState, ProviderStatusReport, SCHEMA_VERSION, SessionSnapshot,
         SessionState, WorkerRequest, WorkerResponse, now_rfc3339,
     },
-    providers::{ProviderAdapter, ProviderContext, ProviderRegistry, gh::GhProvider},
+    providers::{
+        ProviderAdapter, ProviderContext, ProviderRegistry,
+        gh::{GhProvider, IssueTrackerProvider},
+    },
     sandbox::Sandbox,
     session::{
         client, store,
@@ -291,7 +294,7 @@ impl Dashboard {
         (card, result)
     }
 
-    fn spawn_job<F>(&self, fut: F)
+    pub(super) fn spawn_job<F>(&self, fut: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
@@ -576,6 +579,9 @@ impl Dashboard {
                 .as_ref()
                 .is_some_and(|r| r.status == ProviderAuthState::Authenticated);
         self.update(&provider, |entry| entry.finish_check(report));
+        if provider == "gh" && !renew {
+            self.refresh_issue_tracker();
+        }
         if ok {
             (200, serde_json::Value::Null)
         } else {
@@ -621,6 +627,9 @@ impl Dashboard {
             .switch_account(&ctx, account, LOGOUT_TIMEOUT)
             .await
             .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        if id == "gh" {
+            self.refresh_issue_tracker();
+        }
         let report = self.run_status(adapter.as_ref()).await.ok_or_else(|| {
             ApiError::new(
                 StatusCode::BAD_GATEWAY,
@@ -633,6 +642,16 @@ impl Dashboard {
         }
         self.update(&id, |entry| entry.finish_check(Some(report.clone())));
         Ok(report)
+    }
+
+    fn refresh_issue_tracker(self: &Arc<Self>) {
+        if let Ok(adapter) = self.adapter("issue-tracker")
+            && let Ok(ctx) = self.context(adapter.as_ref())
+            && IssueTrackerProvider::follows_active_account(&ctx)
+        {
+            self.update("issue-tracker", |entry| entry.finish_check(None));
+            let _ = self.check("issue-tracker");
+        }
     }
 
     /// Start a provider logout; 409 `unsupported_operation` when the provider has none.
@@ -919,6 +938,9 @@ impl Dashboard {
         });
         if refresh {
             let _ = self.check(adapter.id());
+            if adapter.id() == "gh" {
+                self.refresh_issue_tracker();
+            }
         }
     }
 
@@ -1005,33 +1027,58 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         let status = |active: &str| {
             serde_json::json!({"hosts":{"github.com":[
-                {"active": active == "dana", "state":"success","login":"dana"},
-                {"active": active == "dana-ops", "state":"success","login":"dana-ops"}
+                {"active": active == "dana", "state":"success","login":"dana","scopes":"repo, project"},
+                {"active": active == "dana-ops", "state":"success","login":"dana-ops","scopes":"repo, project"}
             ]}})
             .to_string()
         };
         fs::write(home.join("status"), status("dana")).unwrap();
+        fs::write(home.join("switched"), status("dana-ops")).unwrap();
         let gh = tmp.path().join("gh");
         fs::write(
             &gh,
-            "#!/bin/sh\ncase \"$1 $2\" in\n  'auth status') cat \"$HOME/status\" ;;\n  'auth switch') case \"$*\" in *'--user dana-ops'*) echo '{\"hosts\":{\"github.com\":[{\"active\":false,\"state\":\"success\",\"login\":\"dana\"},{\"active\":true,\"state\":\"success\",\"login\":\"dana-ops\"}]}}' > \"$HOME/status\" ;; *) exit 1 ;; esac ;;\n  *) exit 1 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'auth status') cat \"$HOME/status\" ;;\n  'auth switch') case \"$*\" in *'--user dana-ops'*) cp \"$HOME/switched\" \"$HOME/status\" ;; *) exit 1 ;; esac ;;\n  *) exit 1 ;;\nesac\n",
         )
         .unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
         let dashboard = Dashboard::new(DashboardSettings {
             auth: AuthMode::None,
-            providers: vec!["gh".into()],
+            providers: vec!["gh".into(), "issue-tracker".into()],
             runtime_dir: tmp.path().join("rt"),
             worker_exe: PathBuf::from("/bin/true"),
             provider_home: Some(home),
-            provider_bins: BTreeMap::from([("gh".into(), gh)]),
+            provider_bins: BTreeMap::from([
+                ("gh".into(), gh.clone()),
+                ("issue-tracker".into(), gh),
+            ]),
             fold_home: None,
         })
         .unwrap();
+        let mut events = dashboard.subscribe();
+        let issue_tracker_login = |card: ProviderCard| card.check.report?.account?.login;
+        let wait_for_tracker =
+            |login: &'static str, mut events: broadcast::Receiver<ProviderCard>| async move {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    loop {
+                        let card = events.recv().await.unwrap();
+                        if card.descriptor.id == "issue-tracker"
+                            && issue_tracker_login(card).as_deref() == Some(login)
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                events
+            };
+        dashboard.check("issue-tracker").unwrap();
+        events = wait_for_tracker("dana", events).await;
         let report = dashboard.switch_account("gh", "dana-ops").await.unwrap();
         assert_eq!(report.account.unwrap().login.as_deref(), Some("dana-ops"));
         assert_eq!(report.accounts.len(), 2);
         assert!(report.accounts[1].active);
+        wait_for_tracker("dana-ops", events).await;
         let error = dashboard.switch_account("gh", "missing").await.unwrap_err();
         assert_eq!(error.body.error.code, "invalid_input");
         dashboard.stop().await;

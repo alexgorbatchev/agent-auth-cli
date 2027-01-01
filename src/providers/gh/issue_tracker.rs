@@ -61,6 +61,12 @@ fn target(ctx: &ProviderContext) -> Result<Target> {
     })
 }
 
+impl IssueTrackerProvider {
+    pub(crate) fn follows_active_account(ctx: &ProviderContext) -> bool {
+        matches!(target(ctx), Ok(Target::IssueTracker { account: None }))
+    }
+}
+
 #[async_trait]
 impl ProviderAdapter for IssueTrackerProvider {
     fn id(&self) -> &'static str {

@@ -139,7 +139,7 @@
     "web/src/components/HubMatrix.tsx#return <Spinner />": "a5d33e1a25db"
   },
   "M02": {
-    "web/src/components/ProviderCard.tsx#uiState.isExpanded ? \"rotate-90\"": "d6d1386f2149"
+    "web/src/components/ProviderCard.tsx#uiState.isExpanded ? \"rotate-90\"": "aac507776912"
   },
   "M03": {
     "web/src/components/SshPage.tsx#<DialogContent>": "c63766f21ace"
@@ -149,10 +149,10 @@
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
-    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "1fdbf305f300"
+    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "f6368af90c31"
   },
   "P02": {
-    "web/src/components/ProviderCard.tsx#<div className=\"flex shrink-0 flex-col items-end": "ec15518ef295"
+    "web/src/components/ProviderCard.tsx#<div className=\"col-start-3 row-start-1 flex shrink-0 flex-col items-end": "c60354eb7568"
   },
   "P03": {
     "web/src/components/ProviderCard.tsx#<div id={`facts-": "5ae2b191a67a"
@@ -174,7 +174,7 @@
     "web/src/lib/providerIcons.ts#\"issue-tracker\":": "c588797618ef"
   },
   "P08": {
-    "web/src/components/ProviderCard.tsx#{accounts.length > 0 && card.descriptor.supports_accounts": "735a74e52cb5"
+    "web/src/components/ProviderCard.tsx#{accounts.length > 0 && card.descriptor.supports_accounts": "fe135f726f7c"
   },
   "S01": {
     "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "55f5532d7f85"

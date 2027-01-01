@@ -230,12 +230,20 @@ async fn session(
                             None
                         }
                         Ok(HubMessage::ImportCredential { id, bundle, group, renew }) => {
-                            let dashboard = dashboard.clone();
+                            let github = bundle.provider == "gh";
+                            let target = dashboard.clone();
                             let tx = replies_tx.clone();
-                            requests.spawn(async move {
-                                let (status, body) = dashboard.import_credential(bundle, group, renew).await;
+                            let import = async move {
+                                let (status, body) = target.import_credential(bundle, group, renew).await;
                                 let _ = tx.send(MachineMessage::Reply { id, status, body }).await;
-                            });
+                            };
+                            if github {
+                                // The native write can outlive this socket. Finish recording
+                                // ownership and restoring the selection after a disconnect.
+                                dashboard.spawn_job(import);
+                            } else {
+                                requests.spawn(import);
+                            }
                             None
                         }
                         Ok(HubMessage::Request { id, method, path, body }) => {
@@ -261,13 +269,17 @@ async fn session(
             event = events.recv() => match event {
                 Ok(card) => Some(MachineMessage::Card { card: Box::new(card) }),
                 // Missed events: send every card again so the hub catches up.
-                Err(RecvError::Lagged(_)) => Some(MachineMessage::Hello {
-                    ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
-                    protocol: LINK_PROTOCOL,
-                    version: env!("CARGO_PKG_VERSION").to_owned(),
-                    display_name: link.display_name.clone(),
-                    providers: dashboard.cards(),
-                }),
+                Err(RecvError::Lagged(_)) => {
+                    let (providers, receiver) = dashboard.subscribe_with_snapshot();
+                    events = receiver;
+                    Some(MachineMessage::Hello {
+                        ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
+                        protocol: LINK_PROTOCOL,
+                        version: env!("CARGO_PKG_VERSION").to_owned(),
+                        display_name: link.display_name.clone(),
+                        providers,
+                    })
+                }
                 Err(RecvError::Closed) => return Ok(()),
             },
             Some(reply) = replies.recv() => Some(reply),
@@ -371,6 +383,114 @@ fn queue_upgrade(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn github_renewal_restores_selection_after_the_hub_disconnects() {
+        use crate::dashboard::{
+            runtime::AuthMode,
+            state::DashboardSettings,
+            sync::{CredentialBundle, SyncMode},
+        };
+        use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+        use tokio::net::TcpListener;
+
+        let temp = tempfile::Builder::new()
+            .prefix("aa-link-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let home = temp.path();
+        let gh = home.join("gh");
+        fs::write(&gh, r#"#!/bin/sh
+case "$1 $2" in
+  "auth status")
+    if [ ! -f "$HOME/token" ]; then echo '{"hosts":{}}'; exit 0; fi
+    if [ "$(cat "$HOME/active")" = octo ]; then octo=true; bob=false; else octo=false; bob=true; fi
+    printf '{"hosts":{"git.example.test":[{"login":"octo","state":"success","active":%s},{"login":"bob","state":"success","active":%s}]}}\n' "$octo" "$bob" ;;
+  "auth token")
+    if [ "$6" = bob ]; then echo fixture-bob; else cat "$HOME/token"; fi ;;
+  "api --hostname") echo octo ;;
+  "auth login")
+    read -r token
+    printf '%s' "$token" > "$HOME/token"
+    printf octo > "$HOME/active"
+    if [ "$token" = fixture-new ]; then
+      touch "$HOME/written"
+      while [ ! -f "$HOME/release" ]; do sleep 0.02; done
+    fi ;;
+  "auth switch") printf '%s' "$6" > "$HOME/active" ;;
+  *) exit 1 ;;
+esac
+"#).unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+        let dashboard = Dashboard::new(DashboardSettings {
+            auth: AuthMode::None,
+            providers: vec!["gh".into()],
+            runtime_dir: home.join("rt"),
+            worker_exe: "/bin/true".into(),
+            provider_home: Some(home.to_owned()),
+            provider_bins: BTreeMap::from([("gh".into(), gh)]),
+            fold_home: None,
+        })
+        .unwrap();
+        let bundle = |token| CredentialBundle {
+            provider: "gh".into(),
+            mode: SyncMode::Lease,
+            expires_at: None,
+            payload: serde_json::json!({"host":"git.example.test","token":token}),
+        };
+        let group = Some("fixture-group".to_owned());
+        assert_eq!(
+            dashboard
+                .import_credential(bundle("fixture-old"), group.clone(), false)
+                .await
+                .0,
+            200
+        );
+        fs::write(home.join("active"), "bob").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let link = HubLink::new(&url, "fixture-link".into()).unwrap();
+        let mut welcomed = false;
+        let api = Router::new();
+        let disconnect = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            assert!(matches!(socket.next().await, Some(Ok(Message::Text(_)))));
+            let renew = HubMessage::ImportCredential {
+                id: 1,
+                bundle: bundle("fixture-new"),
+                group: group.clone(),
+                renew: true,
+            };
+            socket
+                .send(Message::text(serde_json::to_string(&renew).unwrap()))
+                .await
+                .unwrap();
+            while !home.join("written").exists() {
+                sleep(Duration::from_millis(10)).await;
+            }
+            socket.close(None).await.unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (outcome, ()) =
+                tokio::join!(session(&link, &dashboard, &api, &mut welcomed), disconnect);
+            assert!(outcome.is_err());
+        })
+        .await
+        .unwrap();
+
+        fs::write(home.join("release"), "").unwrap();
+        dashboard.stop().await;
+        assert_eq!(fs::read_to_string(home.join("active")).unwrap(), "bob");
+        assert_eq!(
+            dashboard
+                .import_credential(bundle("fixture-new"), group, true)
+                .await
+                .0,
+            200
+        );
+    }
 
     #[test]
     fn supervisor_queue_requires_fresh_version_and_handles_failure() {

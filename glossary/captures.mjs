@@ -178,7 +178,7 @@ export default {
     },
     P01: { source: provider('<div className="grid grid-cols-1 items-center'), path: scene("machine"), target: "#card-claude", viewport: narrow, spotlight: true },
     P02: {
-      source: provider('<div className="flex shrink-0 flex-col items-end'),
+      source: provider('<div className="col-start-3 row-start-1 flex shrink-0 flex-col items-end'),
       path: scene("machine"),
       target: "#card-codex div:has(> .badge)",
       spotlight: true,

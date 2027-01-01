@@ -970,6 +970,72 @@ fn twg_device_login_verifies_selected_account_and_signs_out() {
 }
 
 #[test]
+fn twg_site_status_marks_only_a_profile_verified_by_whoami() {
+    let fx = Fixture::new("twg", TWG);
+    fs::write(
+        fx.0.path().join("identity"),
+        r#"{"command":"user.get","data":{"email":"sam@example.com","accountId":"test:2"}}"#,
+    )
+    .unwrap();
+    let status = |site: &str, token: Option<&str>| {
+        let mut cmd = fx.cmd();
+        cmd.env_remove("TWG_PROFILE")
+            .env("TWG_SITE", site)
+            .args(["--json", "provider", "status", "twg"]);
+        if let Some(token) = token {
+            cmd.env("TWG_TOKEN", token);
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let personal = status("HOME.atlassian.net", None);
+    assert_eq!(personal["account"]["profile"], "personal");
+    assert_eq!(personal["accounts"][0]["active"], false);
+    assert_eq!(personal["accounts"][1]["active"], true);
+
+    let default = status("", None);
+    assert_eq!(default["accounts"][0]["active"], true);
+    let site_mismatch = status("example.atlassian.net", None);
+    let environment = status("home.atlassian.net", Some("fixture-env"));
+    assert_eq!(
+        environment["account"]["credential_type"],
+        "environment_token"
+    );
+    for report in [site_mismatch, environment] {
+        assert!(report["account"]["profile"].is_null(), "{report}");
+        assert!(
+            report["accounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["active"] == false),
+            "{report}"
+        );
+    }
+
+    let personal =
+        serde_json::json!({"name":"personal","site":"home.atlassian.net","accountId":"test:2"});
+    let alternate =
+        serde_json::json!({"name":"alternate","site":"home.atlassian.net","accountId":"test:2"});
+    let profiles = fx.0.path().join("profiles");
+    fs::write(&profiles, serde_json::json!([personal]).to_string()).unwrap();
+    let by_id = status("home.atlassian.net", None);
+    assert_eq!(by_id["account"]["profile"], "personal");
+    assert_eq!(by_id["accounts"][0]["active"], true);
+    fs::write(
+        &profiles,
+        serde_json::json!([personal, alternate]).to_string(),
+    )
+    .unwrap();
+    let ambiguous = status("home.atlassian.net", None);
+    assert!(ambiguous["account"]["profile"].is_null());
+    assert_eq!(ambiguous["accounts"][0]["active"], false);
+    assert_eq!(ambiguous["accounts"][1]["active"], false);
+    fx.cleanup();
+}
+
+#[test]
 fn twg_rejects_wrong_links_and_sanitizes_native_failures() {
     let fx = Fixture::new("twg", TWG);
     for (outcome, detail, reason) in [
