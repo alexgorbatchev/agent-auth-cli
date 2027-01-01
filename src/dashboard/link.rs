@@ -171,14 +171,13 @@ async fn session(
         .map_err(|err| describe(&err))?;
     let (mut sink, mut stream) = socket.split();
 
-    // Subscribe before taking the snapshot so no change falls between the two.
-    let mut events = dashboard.subscribe();
+    let (providers, mut events) = dashboard.subscribe_with_snapshot();
     let hello = MachineMessage::Hello {
         ssh_enabled: crate::ssh::Agent::open(true).is_ok(),
         protocol: LINK_PROTOCOL,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         display_name: link.display_name.clone(),
-        providers: dashboard.cards(),
+        providers,
     };
     sink.send(frame(&hello))
         .await

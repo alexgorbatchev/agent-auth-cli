@@ -1131,18 +1131,21 @@ async fn import_gh(
     let host = req_str(&bundle.payload, "host")?;
     let token = req_str(&bundle.payload, "token")?;
     let home = home_dir(ctx)?;
-    let mut previous = None;
+    let path = lease_marker_path(&home, "gh");
     if renew {
         let Some(marker) = read_marker(&home, "gh") else {
             return Ok(false);
         };
-        if Some(marker.group.as_str()) != group
-            || marker
-                .host
-                .as_deref()
-                .is_some_and(|leased_host| !leased_host.eq_ignore_ascii_case(host))
-        {
+        if Some(marker.group.as_str()) != group {
             return Ok(false);
+        }
+        if !marker
+            .host
+            .clone()
+            .unwrap_or_else(gh_host)
+            .eq_ignore_ascii_case(host)
+        {
+            return Err(bad("GitHub renewal came from a different host"));
         }
         let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
         let owner = timeout(
@@ -1151,50 +1154,80 @@ async fn import_gh(
         )
         .await
         .map_err(|_| AuthError::Timeout("GitHub lease verification".into()))??;
-        if owner.is_none() {
+        let Some(owner) = owner else {
             return Ok(false);
+        };
+        // Ask GitHub who owns the incoming token before native login can overwrite a stored account.
+        let mut whoami = cmd_for(ctx);
+        whoami
+            .args(["api", "--hostname", host, "--jq", ".login", "user"])
+            .env("GH_TOKEN", token)
+            .env("GH_ENTERPRISE_TOKEN", token)
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .env_remove("GH_DEBUG");
+        let login = timeout(GH_LEASE_TIMEOUT, run_capture(whoami, None))
+            .await
+            .map_err(|_| AuthError::Timeout("GitHub renewal identity check".into()))??;
+        if !login.trim().eq_ignore_ascii_case(&owner.id) {
+            return Err(bad("GitHub renewal belongs to a different account"));
         }
-        previous = report.accounts.into_iter().find(|account| account.active);
+        let previous = report.accounts.iter().find(|account| account.active);
+        install_gh_token(ctx, host, token).await?;
+
+        // A successful native write has already installed the verified credential. Update the
+        // marker even if a later probe or selection restore fails so the next renewal can retry.
+        let marker = LeaseMarker {
+            digest: digest(token.as_bytes()),
+            host: Some(host.into()),
+            login: Some(owner.id.clone()),
+            ..marker
+        };
+        let persisted = save(&path, &serde_json::to_vec(&marker)?);
+        // A completed login selects its account. A different active token can signal an
+        // intervening native switch, but a failed probe alone should not prevent restoration.
+        if let Some(previous) = previous.filter(|active| !active.id.eq_ignore_ascii_case(&owner.id))
+            && gh_token(ctx, host, None, false)
+                .await
+                .map_or(true, |current| current == token)
+        {
+            GhProvider::switch_on_host(ctx, host, &previous.id, GH_LEASE_TIMEOUT).await?;
+        }
+        persisted?;
+        return Ok(true);
     }
-    let mut cmd = cmd_for(ctx);
-    cmd.args(["auth", "login", "--hostname", host, "--with-token"]);
-    let _ = run_capture(cmd, Some(&format!("{token}\n"))).await?;
+
+    install_gh_token(ctx, host, token).await?;
     let report = GhProvider::status_on_host(ctx, host, GH_LEASE_TIMEOUT).await?;
-    let active = report.accounts.iter().find(|account| account.active);
     if !gh_token(ctx, host, None, false)
         .await
         .is_ok_and(|current| current == token)
     {
         return Err(bad("GitHub no longer has the imported credential selected"));
     }
-    let persist = (|| {
-        let login = report
-            .account
-            .and_then(|account| account.login)
-            .ok_or_else(|| bad("imported GitHub account did not verify as authenticated"))?;
-        if let Some(group) = group {
-            let marker = LeaseMarker {
-                group: group.into(),
-                digest: digest(token.as_bytes()),
-                session_expires_at: None,
-                host: Some(host.into()),
-                login: Some(login),
-                default_profile_digest: None,
-            };
-            save(
-                &lease_marker_path(&home, "gh"),
-                &serde_json::to_vec(&marker)?,
-            )?;
-        }
-        Result::Ok(())
-    })();
-    if let Some(previous) = previous
-        && active.is_some_and(|active| !active.id.eq_ignore_ascii_case(&previous.id))
-    {
-        GhProvider::switch_on_host(ctx, host, &previous.id, GH_LEASE_TIMEOUT).await?;
+    let login = report
+        .account
+        .and_then(|account| account.login)
+        .ok_or_else(|| bad("imported GitHub account did not verify as authenticated"))?;
+    if let Some(group) = group {
+        let marker = LeaseMarker {
+            group: group.into(),
+            digest: digest(token.as_bytes()),
+            session_expires_at: None,
+            host: Some(host.into()),
+            login: Some(login),
+            default_profile_digest: None,
+        };
+        save(&path, &serde_json::to_vec(&marker)?)?;
     }
-    persist?;
     Ok(true)
+}
+
+async fn install_gh_token(ctx: &ProviderContext, host: &str, token: &str) -> Result<()> {
+    let mut cmd = cmd_for(ctx);
+    cmd.args(["auth", "login", "--hostname", host, "--with-token"]);
+    run_capture(cmd, Some(&format!("{token}\n"))).await?;
+    Ok(())
 }
 
 /// A rejected import or an aborted hub request restores the store if it still owns the edit.
@@ -2249,7 +2282,11 @@ printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
     login=octo
     if [ "$5" = '--user' ]; then login="$6"
     elif [ -f "$HOME/active" ]; then login=$(cat "$HOME/active"); fi
-    if [ "$login" = 'bob' ]; then echo local-bob; else cat "$HOME/token"; fi ;;
+    if [ "$5" != '--user' ] && [ -f "$HOME/fail-active-token" ]; then
+      /bin/rm "$HOME/fail-active-token"
+      exit 3
+    fi
+    if [ "$login" = 'bob' ]; then cat "$HOME/bob-token"; else cat "$HOME/token"; fi ;;
   "auth status")
     if [ -f "$HOME/status.json" ]; then
       cat "$HOME/status.json"
@@ -2260,7 +2297,22 @@ printf '{{"accounts":[{{"userID":"{expected}","email":null,"active":true}}]}}'
     else
       echo '{"hosts":{"git.example.test":[{"login":"octo","state":"success","active":true},{"login":"bob","state":"success","active":false}]}}'
     fi ;;
-  "auth login") cat > "$HOME/token"; printf octo > "$HOME/active" ;;
+  "api --hostname")
+    [ "$GH_TOKEN" = "$GH_ENTERPRISE_TOKEN" ] || exit 3
+    case "$GH_ENTERPRISE_TOKEN" in
+      fixture-other) echo bob ;;
+      gho_*) echo octo ;;
+      *) exit 3 ;;
+    esac ;;
+  "auth login")
+    read -r token
+    if [ "$token" = fixture-other ]; then
+      printf '%s\n' "$token" > "$HOME/bob-token"
+      printf bob > "$HOME/active"
+    else
+      printf '%s\n' "$token" > "$HOME/token"
+      printf octo > "$HOME/active"
+    fi ;;
   "auth switch") printf '%s' "$6" > "$HOME/active" ;;
 esac
 "#,
@@ -2313,6 +2365,7 @@ esac
                 .unwrap()
         );
         assert_eq!(held(), "gho_1\n");
+        fs::write(dst.path().join("bob-token"), "local-bob\n").unwrap();
         settle_gh_lease(&dst_ctx, Authenticated).await;
         settle_gh_lease(&dst_ctx, Error).await;
         assert!(managed());
@@ -2324,6 +2377,25 @@ esac
         fs::write(dst.path().join("active"), "bob").unwrap();
         settle_gh_lease(&dst_ctx, Authenticated).await;
         assert!(managed(), "switching away must keep the lease");
+        let mut different_host = renewed.clone();
+        different_host.payload["host"] = json!("other.example.test");
+        let error = import_credential(&different_host, &dst_ctx, Some("grp"), true)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("different host"));
+        let mut different_account = renewed.clone();
+        different_account.payload["token"] = json!("fixture-other");
+        let error = import_credential(&different_account, &dst_ctx, Some("grp"), true)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("different account"));
+        assert_eq!(
+            fs::read_to_string(dst.path().join("bob-token")).unwrap(),
+            "local-bob\n"
+        );
+        assert_eq!(held(), "gho_1\n");
+
+        fs::write(dst.path().join("fail-active-token"), "").unwrap();
         for (group, accepted) in [("other", false), ("grp", true)] {
             let result = import_credential(&renewed, &dst_ctx, Some(group), true).await;
             assert_eq!(result.unwrap(), accepted, "{group}");
@@ -2332,6 +2404,11 @@ esac
         assert_eq!(
             fs::read_to_string(dst.path().join("active")).unwrap(),
             "bob"
+        );
+        assert!(
+            import_credential(&renewed, &dst_ctx, Some("grp"), true)
+                .await
+                .unwrap()
         );
 
         // A local sign-in is kept, whether or not a check has noticed it yet.

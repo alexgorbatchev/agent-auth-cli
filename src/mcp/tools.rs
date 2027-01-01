@@ -900,6 +900,11 @@ async fn handle_provider_switch(config: &McpConfig, args: &Map<String, Value>) -
         &config.worker_exe,
     )?);
     let ctx = registry.build_context(adapter.as_ref(), bin.as_deref(), home_override, sandbox)?;
+    let _github = if adapter.id() == "gh" {
+        Some(store::lock_github_operation(&config.runtime_dir, timeout).await?)
+    } else {
+        None
+    };
     adapter.switch_account(&ctx, account, timeout).await?;
     let report = adapter.status(&ctx, timeout).await?;
     Ok(serde_json::to_value(report)?)

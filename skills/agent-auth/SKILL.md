@@ -4,7 +4,7 @@ description: Use when operating agent-auth for native CLI sign-in to check provi
 author: alexgorbatchev
 metadata:
   created_on: 2026-11-21 07:00
-last_modified: 2026-12-31 15:22
+last_modified: 2026-12-31 16:03
   status: current
 ---
 
@@ -27,7 +27,8 @@ change. `provider list` shows installation (`available`), `supports_usage`, `sup
 Use a listed `id` with `--account` on status, login, logout or usage. Only providers with
 `supports_account_switch` (`gh`, `gcloud`, `amp`) accept `provider switch <name> <account>`.
 `twg`, `aws` and `airlift` store profiles selected by their own environment variables, so their
-selector applies to one operation and does not change another tool's environment.
+selector applies to one operation and does not change another tool's environment. TWG status
+marks the selected stored profile active, falling back to the saved default.
 
 ## Non-blocking sign-in
 

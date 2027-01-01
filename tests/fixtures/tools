@@ -65,7 +65,11 @@ case "$tool $*" in
         port=48010
         if [ -f "$HOME/port" ]; then read -r port < "$HOME/port"; fi
         echo "https://accounts.google.com/o/oauth2/auth?response_type=code&state=TEST&redirect_uri=http%3A%2F%2Flocalhost%3A$port" >&2 ;;
-      "gcloud auth login --no-launch-browser"|"gcloud auth login --no-launch-browser dana@example.com"|"gcloud auth login --no-launch-browser sam@example.com")
+      "gcloud auth login --no-launch-browser dana@example.com"|"gcloud auth login --no-launch-browser sam@example.com")
+        # The real CLI activates a cached account and skips authorization without --force.
+        printf '%s\n' "$4" > "$HOME/gcloud-cached-selection"
+        exit 0 ;;
+      "gcloud auth login --no-launch-browser"|"gcloud auth login --no-launch-browser --force dana@example.com"|"gcloud auth login --no-launch-browser --force sam@example.com")
         [ -t 0 ] && [ -t 1 ] || exit 6
         echo 'https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test'
         printf 'Enter verification code: ' ;;

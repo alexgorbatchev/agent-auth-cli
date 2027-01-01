@@ -23,14 +23,11 @@ use axum::{
     extract::{FromRef, Path, State},
     http::StatusCode,
     middleware,
-    response::{
-        IntoResponse, Response,
-        sse::{Event, Sse},
-    },
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
-use std::{convert::Infallible, future::Future, net::SocketAddr, sync::Arc};
-use tokio::{net::TcpListener, sync::broadcast::error::RecvError};
+use std::{future::Future, net::SocketAddr, sync::Arc};
+use tokio::net::TcpListener;
 use url::Url;
 
 /// Options for `agent-auth dashboard serve`.
@@ -208,28 +205,15 @@ async fn dashboard_report(State(app): State<AppState>) -> Json<DashboardReport> 
     })
 }
 
-async fn events(
-    State(app): State<AppState>,
-) -> Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>> {
-    let receiver = app.dashboard.subscribe();
-    let shutdown = app.dashboard.shutdown_signal();
-    let stream = futures_util::stream::unfold(
-        (receiver, shutdown),
-        |(mut receiver, mut shutdown)| async move {
-            let card = tokio::select! {
-                _ = shutdown.wait_for(|stop| *stop) => return None,
-                received = receiver.recv() => match received {
-                    Ok(card) => card,
-                    // A lagging or closed subscriber ends the stream; the UI reconnects and refetches.
-                    Err(RecvError::Lagged(_) | RecvError::Closed) => return None,
-                },
-            };
-            let data = serde_json::to_string(&card).unwrap_or_default();
-            let event = Event::default().event("provider").data(data);
-            Some((Ok(event), (receiver, shutdown)))
-        },
-    );
-    http::event_stream(stream)
+async fn events(State(app): State<AppState>) -> Response {
+    let (snapshot, receiver) = app.dashboard.subscribe_with_snapshot();
+    http::snapshot_stream(
+        "provider",
+        snapshot,
+        receiver,
+        app.dashboard.shutdown_signal(),
+    )
+    .into_response()
 }
 
 async fn check_all(State(app): State<AppState>) -> Response {

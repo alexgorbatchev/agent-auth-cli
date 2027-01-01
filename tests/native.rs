@@ -518,6 +518,82 @@ fn github_cancel_waits_for_slow_restoration_and_surfaces_failure() {
 }
 
 #[test]
+fn github_switch_and_issue_tracker_observe_completed_login_cleanup() {
+    let fx = Fixture::new(
+        "gh",
+        r#"#!/bin/sh
+case "$1 $2" in
+  'auth status')
+    active=$(/bin/cat "$HOME/active")
+    printf '{"hosts":{"github.com":['
+    sep=
+    for user in alice bob carol; do
+      selected=false
+      if [ "$active" = "$user" ]; then selected=true; fi
+      printf '%s{"login":"%s","active":%s,"state":"success","scopes":"repo"}' "$sep" "$user" "$selected"
+      sep=,
+    done
+    printf ']}}' ;;
+  'auth switch')
+    if [ "$6" = 'alice' ]; then
+      : > "$HOME/restoring"
+      /bin/sleep 0.5
+    fi
+    printf '%s' "$6" > "$HOME/active" ;;
+  'auth refresh')
+    /bin/cat "$HOME/active" > "$HOME/refreshed-account"
+    echo '! First copy your one-time code: ABCD-1234' >&2
+    echo 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
+    exec /bin/sleep 30 ;;
+  'auth login')
+    echo '! First copy your one-time code: ABCD-1234' >&2
+    echo 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
+    exec /bin/sleep 30 ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    let home = fx.0.path();
+    write_executable(&home.join("issue-tracker"), "#!/bin/sh\nexit 1\n");
+    let active = home.join("active");
+    fs::write(&active, "alice").unwrap();
+    let start_gh = || {
+        let snap = fx.run(&["provider", "login", "gh", "--account", "bob"], None);
+        snap["session_id"].as_str().unwrap().to_owned()
+    };
+    let cancel = |id: &str| fx.run(&["session", "cancel", id], None);
+
+    let gh = start_gh();
+    let (cancelled, switched) = std::thread::scope(|scope| {
+        let cancellation = scope.spawn(|| cancel(&gh));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !home.join("restoring").is_file() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let switched = fx.run(&["provider", "switch", "gh", "carol"], None);
+        (cancellation.join().unwrap(), switched)
+    });
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(switched["account"]["login"], "carol", "{switched}");
+    assert_eq!(fs::read_to_string(&active).unwrap(), "carol");
+
+    let gh = start_gh();
+    let (cancelled, issue_tracker) = std::thread::scope(|scope| {
+        let sign_in = scope.spawn(|| fx.login("issue-tracker", "10"));
+        std::thread::sleep(Duration::from_millis(250));
+        let cancelled = cancel(&gh);
+        (cancelled, sign_in.join().unwrap())
+    });
+    cancel(&issue_tracker);
+    fx.cleanup();
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(
+        fs::read_to_string(home.join("refreshed-account")).unwrap(),
+        "carol"
+    );
+}
+
+#[test]
 fn github_targeted_login_rejects_the_wrong_identity_and_restores_only_its_own_selection() {
     for (previous, active_after_login, expected) in [
         ("other", "wrong", "other"),
@@ -1703,6 +1779,7 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
     );
     assert_eq!(snap["status"], "awaiting_input", "{snap}");
     assert_eq!(snap["target_account"], "dana@example.com");
+    assert!(!cloud.0.path().join("gcloud-cached-selection").exists());
     cloud.run(
         &["session", "cancel", snap["session_id"].as_str().unwrap()],
         None,
@@ -1751,6 +1828,20 @@ fn multi_account_providers_list_target_and_switch_native_accounts() {
         None,
     );
     assert_eq!(selected["account"]["profile"], "personal", "{selected}");
+    assert_eq!(selected["accounts"][0]["active"], false, "{selected}");
+    assert_eq!(selected["accounts"][1]["active"], true, "{selected}");
+    let override_status = twg
+        .cmd()
+        .env("TWG_SITE", "home.atlassian.net")
+        .env("TWG_PROFILE", "personal")
+        .args(["--json", "provider", "status", "twg"])
+        .output()
+        .unwrap();
+    assert!(override_status.status.success());
+    let overridden: Value = serde_json::from_slice(&override_status.stdout).unwrap();
+    assert_eq!(overridden["account"]["profile"], "personal");
+    assert_eq!(overridden["accounts"][0]["active"], false);
+    assert_eq!(overridden["accounts"][1]["active"], true);
     let conflict = twg
         .cmd()
         .env("TWG_TOKEN", "SECRET")

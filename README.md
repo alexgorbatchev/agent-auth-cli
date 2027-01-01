@@ -107,7 +107,7 @@ agent-auth session wait SESSION_ID
 
 Share the activation URL and code with the user. Confirm the code only on `auth.atlassian.com`. The worker declines browser launch in a private terminal and checks `twg whoami` after approval. It reports email or account ID, the requested site as `host` and the requested profile as `profile`. If TWG asks for a site, set `TWG_SITE` and retry. Quotas are unavailable. Each machine keeps its own credentials. To use hosted access, ensure `twg` is installed and listed in `dashboard.providers` and set the selectors in that machine’s service environment before restarting.
 
-`agent-auth provider status twg` lists stored profiles with the saved default marked active. Use `--account <profile>` on status, logout or usage to target that profile for one call. `provider login twg --account <existing>` refreshes it; a new safe name creates a profile with `--new-profile`. **Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` or `--account` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
+`agent-auth provider status twg` lists stored profiles and marks the selected profile active. It marks the saved default when no profile is selected. Use `--account <profile>` on status, logout or usage to target that profile for one call. `provider login twg --account <existing>` refreshes it; a new safe name creates a profile with `--new-profile`. **Signing out removes the selected TWG profile and all its local tokens.** Confirm the target with the user first. With `TWG_SITE` set, choose the profile explicitly from `twg auth profile list` using `TWG_PROFILE` or `--account` before running `agent-auth provider logout twg`. Without either selector, TWG uses its default profile. Login and logout refuse to change saved credentials while `TWG_TOKEN` or `TWG_OAUTH_ACCESS_TOKEN` is set.
 
 ## GitHub CLI
 
@@ -221,9 +221,11 @@ The HTTP API is documented in [the skill's command reference](skills/agent-auth/
 
 Upgrade the hub before its machines. Older hubs cannot decode the new `pairing` method in machine announcements.
 
-`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. The fleet status matrix lists enrolled hosts alphabetically across provider columns, with status cells for signed-in, signed-out, error, active, and offline states. Each machine enforces its own selection, including for requests forwarded by the hub. Select any cell to inspect provider details, explanations, and sign-in or sign-out controls below the matrix. An unreachable host shows offline cells; its inspector retains the last reported status.
+`agent-auth dashboard hub` shows every enrolled machine on one page and runs sign-ins and sign-outs on them. Each machine runs its own `dashboard serve` and connects out to the hub over a WebSocket, so machines need no inbound port, tunnel, or certificate. The fleet status matrix lists enrolled hosts alphabetically across provider columns and shows where providers are signed in, signed out, in error, in progress, offline, or unavailable. Each machine enforces its own selection, including for requests forwarded by the hub. Select a status cell to inspect provider details, explanations, and sign-in or sign-out controls below the matrix. An unreachable host shows offline cells for its last reported providers, and its inspector retains their last reported status.
 
 ![Fleet status matrix hub showing ten hosts and selected provider inspector](docs/screenshots/hub-dark.png)
+
+The [GitHub lease picker](docs/screenshots/lease-dark.png) shows the account and host for the selected source machine before sharing access.
 
 ```sh
 # On each machine: create its token and print its line for the hub's machines file

@@ -10,6 +10,7 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    time::Duration,
 };
 use time::OffsetDateTime;
 
@@ -23,6 +24,29 @@ pub struct SessionMeta {
     pub expires_at: String,
     #[serde(default)]
     pub target_account: Option<String>,
+}
+
+/// Hold the returned file across an operation that can change GitHub's active account.
+pub(crate) fn try_github_operation(runtime_dir: &Path) -> Result<Option<File>> {
+    let runtime = File::open(runtime_dir)?;
+    match runtime.try_lock() {
+        Ok(()) => Ok(Some(runtime)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+pub(crate) async fn lock_github_operation(runtime_dir: &Path, limit: Duration) -> Result<File> {
+    tokio::time::timeout(limit, async {
+        loop {
+            if let Some(lock) = try_github_operation(runtime_dir)? {
+                return Ok(lock);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .map_err(|_| AuthError::Timeout("waiting for another GitHub operation".into()))?
 }
 
 /// Resolve the default short per-user runtime directory for Unix domain sockets.

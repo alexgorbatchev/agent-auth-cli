@@ -68,7 +68,7 @@ export const entries = [
   {
     code: "H05",
     name: "Check all button",
-    description: "Asks every provider for its current status. It is disabled during a check and when there is nothing to check, and shows only its icon on a phone.",
+    description: "Asks every provider for its current status. It is disabled during a check and when there is nothing to check.",
     adjustments: [
       ["Weight", "It is outlined like the view buttons; it could be filled as the main action."],
     ],
@@ -167,7 +167,7 @@ export const entries = [
   {
     code: "S01",
     name: "Sign-in panel",
-    description: "The numbered steps that open inside a provider's row while it waits for approval: open the page, then enter the code.",
+    description: "The numbered steps inside a provider's row. For a device sign-in, open the page, enter the one-time code, then approve access.",
     adjustments: [
       ["Steps", "All steps show at once; the second could wait until the page was opened."],
       ["Density", "Each step has its instruction above its buttons; they could share a line."],
@@ -274,11 +274,11 @@ export const entries = [
   {
     code: "F02",
     name: "Status legend",
-    description: "The line above the matrix that names its five colors and icons.",
+    description: "The line above the matrix that names its six states. The spinner means a check, sign-in, or sign-out is in progress. A bare dash marks a provider that is unavailable on that machine.",
     adjustments: [
       ["Place", "Above the matrix; it could be below, or open from a help button."],
     ],
-    keywords: "key colors icons signed in signed out error active offline",
+    keywords: "key colors icons signed in signed out error in progress offline",
   },
   {
     code: "F03",
@@ -313,8 +313,8 @@ export const entries = [
   },
   {
     code: "F06",
-    name: "Not installed mark",
-    description: "The faint dash where a machine does not have the provider's tool. It cannot be selected.",
+    name: "Unavailable provider mark",
+    description: "A bare dash for a provider that the machine has not enabled or does not have installed. It cannot be selected.",
     adjustments: [
       ["Symbol", "A dash; the cell could be empty, or offer to install the tool."],
     ],
@@ -393,7 +393,7 @@ export const entries = [
     code: "D03",
     name: "Share credentials window",
     description:
-      "Gives one machine's sign-in to others. It says Lease for short-lived access that the owner renews, and Sync for a plain copy.",
+      "Gives one machine's sign-in to others. GitHub leases show the chosen machine's account and host. It says Lease for short-lived access that the owner renews, and Sync for a plain copy.",
     adjustments: [
       ["Source", "One menu above the list; it could be marked in the machine list itself."],
       ["Renewal note", "It starts closed; it could be plain text below the title."],
@@ -413,7 +413,7 @@ export const entries = [
   {
     code: "D05",
     name: "Fleet upgrades window",
-    description: "Compares each machine's version with the latest release. The hub has its own box with the button that upgrades the fleet.",
+    description: "Compares each machine's version with the latest release. The hub has its own box above the list of machines, which uses the same names as the matrix. A scroll cue appears when more rows are below.",
     adjustments: [
       ["Layout", "Each machine has its versions below its name; versions could have a column of their own."],
       ["Scope", "Machines that are up to date are listed too; they could be folded away."],

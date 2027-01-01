@@ -150,7 +150,7 @@ impl Tool {
             Self::Gcloud => {
                 cmd.args(["auth", "login", "--no-launch-browser"]);
                 if let Some(account) = &ctx.account {
-                    cmd.arg(account);
+                    cmd.arg("--force").arg(account);
                 }
             }
             Self::Docker | Self::Vercel => {

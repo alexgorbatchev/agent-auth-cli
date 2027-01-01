@@ -218,24 +218,10 @@ pub async fn run_worker_inner(
 
     let start_timeout = Duration::from_secs(args.start_timeout_secs);
     let started_at = tokio::time::Instant::now();
-    let mut gh_login = if provider.id() == "gh" {
+    let mut gh_login = if matches!(provider.id(), "gh" | "issue-tracker") {
         // A login can change the active user before it has finished. A second login must
         // take its restore point after the first login commits or rolls back.
-        let runtime = fs::File::open(&args.runtime_dir)?;
-        tokio::time::timeout(start_timeout, async {
-            loop {
-                match runtime.try_lock() {
-                    Ok(()) => return Ok(()),
-                    Err(fs::TryLockError::Error(err)) => return Err(err),
-                    Err(fs::TryLockError::WouldBlock) => {
-                        tokio::time::sleep(Duration::from_millis(25)).await;
-                    }
-                }
-            }
-        })
-        .await
-        .map_err(|_| AuthError::Timeout("waiting for another GitHub operation".into()))??;
-        Some(runtime)
+        Some(store::lock_github_operation(&args.runtime_dir, start_timeout).await?)
     } else {
         None
     };

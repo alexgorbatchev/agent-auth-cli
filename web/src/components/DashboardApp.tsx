@@ -264,30 +264,37 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     });
   }, []);
 
-  const loadSnapshot = useCallback(async (): Promise<void> => {
-    try {
-      if (isHub) {
-        const snapshot = await fetchHubSnapshot(handleUnauthorized);
-        setVersion(snapshot.hub.version);
-        setHasCodexFleet(snapshot.hub.codex_fleet);
-        setMachines(snapshot.machines);
-      } else {
-        const snapshot = await fetchDashboardSnapshot(handleUnauthorized);
-        setVersion(snapshot.dashboard.version);
-        setIsLocalSshEnabled(snapshot.dashboard.ssh_enabled);
-        setMachineCards(snapshot.providers);
+  const loadSnapshot = useCallback(
+    async (includeCards = true): Promise<void> => {
+      try {
+        if (isHub) {
+          const snapshot = await fetchHubSnapshot(handleUnauthorized);
+          setVersion(snapshot.hub.version);
+          setHasCodexFleet(snapshot.hub.codex_fleet);
+          if (includeCards) {
+            setMachines(snapshot.machines);
+          }
+        } else {
+          const snapshot = await fetchDashboardSnapshot(handleUnauthorized);
+          setVersion(snapshot.dashboard.version);
+          setIsLocalSshEnabled(snapshot.dashboard.ssh_enabled);
+          if (includeCards) {
+            setMachineCards(snapshot.providers);
+          }
+        }
+        setLoadError("");
+        setIsLoaded(true);
+        setIsGated(false);
+      } catch (error) {
+        if (error instanceof DashboardApiError && error.status === 401) {
+          return;
+        }
+        setLoadError(error instanceof Error ? error.message : "Failed to load dashboard.");
+        setIsLoaded(true);
       }
-      setLoadError("");
-      setIsLoaded(true);
-      setIsGated(false);
-    } catch (error) {
-      if (error instanceof DashboardApiError && error.status === 401) {
-        return;
-      }
-      setLoadError(error instanceof Error ? error.message : "Failed to load dashboard.");
-      setIsLoaded(true);
-    }
-  }, [isHub, handleUnauthorized]);
+    },
+    [isHub, handleUnauthorized],
+  );
 
   const { state: streamState, retry: retryStream } = useReconnectingStream({
     url: isBooted && !isGated ? "/api/events" : null,
@@ -297,7 +304,8 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     },
     onOpen: ({ isReconnect }) => {
       if (isReconnect) {
-        void loadSnapshot();
+        // The stream sends the current cards before its live updates.
+        void loadSnapshot(false);
       }
     },
   });
@@ -930,6 +938,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         <>
           <UpgradesDialog
             isOpen={isUpgradesOpen}
+            machines={machines}
             onClose={() => setIsUpgradesOpen(false)}
             onUnauthorized={handleUnauthorized}
           />

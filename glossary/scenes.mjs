@@ -179,11 +179,23 @@ function machine(name, label, providers, extra = {}) {
 const ids = ["agy", "claude", "codex", "gh", "remarkable", "twg"];
 const row = (states = {}) => ids.filter((id) => states[id] !== "none").map((id) => card(id, states[id] ?? "in"));
 
+function withGitHubAccount(providers, login) {
+  const account = accountLists.gh.find((entry) => entry.id === login);
+  return providers.map((provider) => {
+    if (provider.descriptor.id !== "gh") return provider;
+    const { report } = provider.check;
+    return {
+      ...provider,
+      check: { ...provider.check, report: { ...report, account: account.account, accounts: [{ ...account, active: true }] } },
+    };
+  });
+}
+
 const fleet = [
   machine(
     "build-server",
     "Build runner",
-    row({ agy: "out", claude: "out", codex: "out", remarkable: "none", twg: "out" }),
+    withGitHubAccount(row({ agy: "out", claude: "out", codex: "out", remarkable: "none", twg: "out" }), "dana"),
   ),
   machine("workstation", "Desktop", [...row(), card("issue-tracker")]),
   machine(
@@ -193,7 +205,7 @@ const fleet = [
       item.descriptor.id === "gh" ? failed("gh", "timed out: gh auth status") : item,
     ),
   ),
-  machine("home-server", "Home server", row({ claude: "checking", remarkable: "out" })),
+  machine("home-server", "Home server", withGitHubAccount(row({ claude: "checking", remarkable: "out" }), "dana-ops")),
   machine("travel-laptop", "Travel laptop", row(), { state: "offline", since: ago(95) }),
 ];
 

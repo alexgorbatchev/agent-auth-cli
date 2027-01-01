@@ -33,17 +33,13 @@ use axum::{
     },
     http::{HeaderMap, HeaderName, StatusCode, header},
     middleware,
-    response::{
-        IntoResponse, Response,
-        sse::{Event, Sse},
-    },
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    convert::Infallible,
     future::Future,
     net::SocketAddr,
     sync::{
@@ -54,7 +50,7 @@ use std::{
 };
 use tokio::{
     net::TcpListener,
-    sync::{broadcast, broadcast::error::RecvError, mpsc, oneshot, watch},
+    sync::{broadcast, mpsc, oneshot, watch},
     time::timeout,
 };
 use url::Url;
@@ -170,7 +166,15 @@ impl Hub {
     }
 
     fn views(&self) -> Vec<MachineView> {
+        self.build_views(&lock(&self.slots))
+    }
+
+    fn subscribe_with_snapshot(&self) -> (Vec<MachineView>, broadcast::Receiver<MachineView>) {
         let slots = lock(&self.slots);
+        (self.build_views(&slots), self.events.subscribe())
+    }
+
+    fn build_views(&self, slots: &BTreeMap<String, Slot>) -> Vec<MachineView> {
         self.machines
             .iter()
             .filter_map(|m| slots.get(&m.name).map(|s| Self::view_of(&m.name, s)))
@@ -183,7 +187,6 @@ impl Hub {
         let slot = slots.get_mut(name)?;
         let result = f(slot);
         let view = Self::view_of(name, slot);
-        drop(slots);
         let _ = self.events.send(view);
         Some(result)
     }
@@ -555,30 +558,15 @@ async fn hub_report(State(state): State<HubState>) -> Json<HubReport> {
     })
 }
 
-async fn events(
-    State(state): State<HubState>,
-) -> Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>> {
-    let receiver = state.hub.events.subscribe();
-    let shutdown = state.hub.shutdown.subscribe();
-    let stream = futures_util::stream::unfold(
-        (receiver, shutdown),
-        |(mut receiver, mut shutdown)| async move {
-            let view = tokio::select! {
-                _ = shutdown.wait_for(|stop| *stop) => return None,
-                received = receiver.recv() => match received {
-                    Ok(view) => view,
-                    // A lagging subscriber ends the stream; the page reconnects and refetches.
-                    Err(RecvError::Lagged(_) | RecvError::Closed) => return None,
-                },
-            };
-            let data = serde_json::to_string(&view).unwrap_or_default();
-            Some((
-                Ok(Event::default().event("machine").data(data)),
-                (receiver, shutdown),
-            ))
-        },
-    );
-    http::event_stream(stream)
+async fn events(State(state): State<HubState>) -> Response {
+    let (snapshot, receiver) = state.hub.subscribe_with_snapshot();
+    http::snapshot_stream(
+        "machine",
+        snapshot,
+        receiver,
+        state.hub.shutdown.subscribe(),
+    )
+    .into_response()
 }
 
 fn log_action(state: &HubState, headers: &HeaderMap, machine: &str, path: &str) {

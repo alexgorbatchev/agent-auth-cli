@@ -7,6 +7,7 @@ import {
   errorMessageFor,
   extractAccessToken,
   formatCountdown,
+  isFleetSyncSource,
   sanitizeWebUrl,
 } from "../format";
 import { getProviderLogoSvg } from "../providerIcons";
@@ -72,6 +73,26 @@ describe("format helpers", () => {
 
   test("labels fleet management in the signed-in account summary", () => {
     expect(accountSummaryFor({ ...SIGNED_IN_CARD, fleet_managed: true })).toBe("dana@example.com ·\u00a0Fleet-managed");
+  });
+
+  test("offers fleet sync only from an eligible signed-in source", () => {
+    const card: IProviderCard = {
+      ...SIGNED_IN_CARD,
+      descriptor: { ...SIGNED_IN_CARD.descriptor, id: "gh", supports_accounts: true },
+      sync_mode: "lease",
+    };
+    const work = { id: "work", active: true, account: { login: "work" } };
+    const personal = { id: "personal", active: false, account: { login: "personal" } };
+    const report = { status: "authenticated" as const, account: work.account, accounts: [work] };
+    card.check = { ...card.check, report };
+    expect(isFleetSyncSource(card)).toBe(true);
+    expect(isFleetSyncSource({ ...card, fleet_managed: true })).toBe(false);
+    card.check.report = { ...report, accounts: [work, personal] };
+    expect(isFleetSyncSource(card)).toBe(false);
+    card.check.report = { ...report, account: { ...work.account, credential_type: "environment_token" } };
+    expect(isFleetSyncSource(card)).toBe(false);
+    card.check.report = { status: "authenticated", account: work.account };
+    expect(isFleetSyncSource(card)).toBe(false);
   });
 
   test("namespaces Antigravity SVG IDs per instance", () => {

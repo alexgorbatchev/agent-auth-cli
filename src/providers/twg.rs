@@ -337,6 +337,17 @@ impl ProviderAdapter for TwgProvider {
         };
         let ctx = &selected;
         let result = report(ctx, "whoami", limit).await?;
+        let profile = selected_profile(ctx);
+        let mut accounts = accounts;
+        for account in &mut accounts {
+            if environment_token() {
+                account.active = false;
+            } else if let Some(profile) = profile.as_deref()
+                && !profile.eq_ignore_ascii_case("default")
+            {
+                account.active = account.id == profile;
+            }
+        }
         let mut status = ProviderStatusReport {
             schema_version: SCHEMA_VERSION,
             provider: self.id().into(),
@@ -372,7 +383,7 @@ impl ProviderAdapter for TwgProvider {
             status.account = Some(
                 AccountInfo {
                     host: setting("TWG_SITE"),
-                    profile: selected_profile(ctx),
+                    profile,
                     credential_type: if environment_token() {
                         CredentialType::EnvironmentToken
                     } else {

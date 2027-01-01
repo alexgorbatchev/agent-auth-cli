@@ -14,6 +14,7 @@ type Story = StoryObj<typeof meta>;
 const Default: Story = {
   args: {
     isOpen: false,
+    machines: [],
     onClose: fixture_noop,
     onUnauthorized: fixture_noop,
   },

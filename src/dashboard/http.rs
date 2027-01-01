@@ -16,8 +16,9 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::{Stream, StreamExt};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{convert::Infallible, sync::Arc, time::Duration};
+use tokio::sync::{broadcast, watch};
 
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
@@ -34,6 +35,36 @@ where
             .interval(KEEPALIVE_INTERVAL)
             .text("keepalive"),
     )
+}
+
+/// Send the current state before delivering the updates queued by its subscription.
+pub(super) fn snapshot_stream<T>(
+    name: &'static str,
+    snapshot: Vec<T>,
+    receiver: broadcast::Receiver<T>,
+    shutdown: watch::Receiver<bool>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>>
+where
+    T: Clone + Serialize + Send + 'static,
+{
+    let updates = futures_util::stream::unfold(
+        (receiver, shutdown),
+        |(mut receiver, mut shutdown)| async move {
+            let value = tokio::select! {
+                _ = shutdown.wait_for(|stop| *stop) => return None,
+                // A lagging or closed subscriber reconnects and gets a fresh snapshot.
+                received = receiver.recv() => received.ok()?,
+            };
+            Some((value, (receiver, shutdown)))
+        },
+    );
+    let events = futures_util::stream::iter(snapshot)
+        .chain(updates)
+        .map(move |value| {
+            let data = serde_json::to_string(&value).unwrap_or_default();
+            Ok(Event::default().event(name).data(data))
+        });
+    event_stream(events)
 }
 
 #[cfg(feature = "dashboard-page")]

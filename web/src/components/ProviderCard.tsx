@@ -43,6 +43,7 @@ import {
   cellSummaryFor,
   displayNameFor,
   formatCountdown,
+  isFleetSyncSource,
   isSessionActive,
   sanitizeWebUrl,
 } from "../lib/format";
@@ -226,12 +227,7 @@ export function ProviderCard({
         </div>
 
         <div className={`flex flex-wrap items-center justify-end gap-2 ${isHub ? "md:flex-nowrap" : "md:w-[244px]"}`}>
-          {isHub &&
-          isSignedIn &&
-          !card.fleet_managed &&
-          (card.sync_mode === "portable" || card.sync_mode === "lease") &&
-          hasSyncTargets &&
-          !isActive ? (
+          {isHub && isOnline && isFleetSyncSource(card) && hasSyncTargets && !isActive ? (
             <Button
               type="button"
               variant="outline"
@@ -532,7 +528,9 @@ export function ProviderCard({
                         ? "Get a one-time pairing code"
                         : isSecret
                           ? "Create an API key in the OpenCode console"
-                          : "Open the sign-in page and approve access"}
+                          : session.user_code
+                            ? "Open the sign-in page"
+                            : "Open the sign-in page and approve access"}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {safeAuthUrl ? (
@@ -563,7 +561,9 @@ export function ProviderCard({
                     2
                   </span>
                   <div className="flex min-w-0 flex-col gap-2">
-                    <span className="text-xs font-semibold">Enter this one-time code when asked</span>
+                    <span className="text-xs font-semibold">
+                      Enter this one-time code when asked, then approve access
+                    </span>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="code rounded-md border border-border bg-card px-3 py-1 text-lg font-semibold tracking-wider select-all">
                         {session.user_code}

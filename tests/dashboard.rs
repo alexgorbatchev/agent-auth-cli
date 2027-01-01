@@ -759,8 +759,11 @@ async fn login_submit_cancel_dismiss_and_logout_stream_over_sse() {
     let fx = Fixture::new();
     let mut server = fx.start(AuthMode::Token).await;
     server.sign_in().await;
-    server.wait_card("claude", idle_check).await;
+    let checked = server.wait_card("claude", idle_check).await;
     let (mut events, sse) = server.events().await;
+    // A check that finished before the browser connected must still reach its card.
+    let initial = next_event(&mut events, |c| c["descriptor"]["id"] == "claude").await;
+    assert_eq!(initial, checked);
 
     let (status, snap) = server
         .post("/api/providers/claude/login", json!({ "method": "auto" }))
@@ -829,6 +832,10 @@ async fn login_submit_cancel_dismiss_and_logout_stream_over_sse() {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(server.card("claude").await["session"].is_null());
+    next_event(&mut events, |card| {
+        card["descriptor"]["id"] == "claude" && card["session"].is_null()
+    })
+    .await;
 
     let (status, second) = server.post("/api/providers/claude/login", json!({})).await;
     assert_eq!(status, StatusCode::OK);
@@ -1859,6 +1866,21 @@ async fn hub_shows_machines_and_runs_sign_ins_on_them() {
         .unwrap()
         .unwrap();
     assert_eq!(&first[..], b": connected\n\n");
+    let initial = tokio::time::timeout(Duration::from_secs(2), stream.chunk())
+        .await
+        .expect("the stream sends the current machine view without waiting for an update")
+        .unwrap()
+        .unwrap();
+    let frame = std::str::from_utf8(&initial).unwrap();
+    assert!(frame.lines().any(|line| line == "event: machine"));
+    let view: Value = serde_json::from_str(
+        frame
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(view, machine_view(&hub.server, "build-box").await);
     drop(stream);
 
     let waiting = machine_view(&hub.server, "build-box").await;
@@ -2652,6 +2674,10 @@ async fn uninstalled_providers_skip_probes_and_track_install_changes() {
     assert!(unavailable_card(&card_before_check), "{card_before_check}");
 
     let (mut events, sse) = server.events().await;
+    assert_eq!(
+        next_event(&mut events, |c| c["descriptor"]["id"] == "codex").await,
+        card_before_check
+    );
     let (status, all) = server.post("/api/check", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert!(unavailable_card(&all["providers"][0]), "{all}");

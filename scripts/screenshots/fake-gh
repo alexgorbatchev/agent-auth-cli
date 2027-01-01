@@ -1,7 +1,11 @@
 #!/bin/sh
 if [ "$2" = status ]; then
   if [ -f "$HOME/.github" ]; then
-    echo '{"hosts":{"github.com":[{"active":true,"login":"dana","state":"success","tokenSource":"keyring","scopes":"repo, project"}]}}'
+    login=dana
+    if [ -f "$HOME/.github-login" ]; then
+      read -r login < "$HOME/.github-login"
+    fi
+    printf '{"hosts":{"github.com":[{"active":true,"login":"%s","state":"success","tokenSource":"keyring","scopes":"repo, project"}]}}\n' "$login"
   else
     echo '{"hosts":{}}'
   fi

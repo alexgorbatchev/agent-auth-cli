@@ -30,6 +30,28 @@ export function isSessionActive(status: string | undefined): boolean {
   return Boolean(status && ACTIVE_SESSION_STATUSES.has(status));
 }
 
+export function isFleetSyncSource(card: IProviderCard): boolean {
+  const report = card.check.report;
+  if (
+    !card.descriptor.available ||
+    card.sync_mode === "none" ||
+    card.fleet_managed ||
+    report?.status !== "authenticated"
+  ) {
+    return false;
+  }
+  if (!card.descriptor.supports_accounts) {
+    return true;
+  }
+  const accounts = report.accounts;
+  return (
+    accounts?.length === 1 &&
+    accounts[0]?.active === true &&
+    Boolean(report.account && report.account.credential_type !== "environment_token") &&
+    (card.descriptor.id !== "airlift" || report.account?.profile === accounts[0].id)
+  );
+}
+
 /** Rounds up, so a deadline reads 0:00 only once it has passed. */
 export function formatCountdown(expiresAtIso: string, nowMs: number): string {
   const remainingSeconds = Math.ceil((Date.parse(expiresAtIso) - nowMs) / 1000);

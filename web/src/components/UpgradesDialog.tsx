@@ -14,14 +14,15 @@ import {
   SelectValue,
 } from "@alexgorbatchev/shadcn";
 import { ArrowUpCircleIcon, RotateCwIcon } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { UPGRADE_STATUS_LABELS } from "../constants";
 import { fetchUpgrades, postUpgradeApply, postUpgradePolicy } from "../lib/api";
-import { errorMessageFor } from "../lib/format";
-import type { IUpgradePlan, VoidCallback } from "../types";
+import { errorMessageFor, hostLabelFor } from "../lib/format";
+import type { IMachineView, IUpgradePlan, VoidCallback } from "../types";
 
 export interface IUpgradesDialogProps {
   isOpen: boolean;
+  machines: IMachineView[];
   onClose: VoidCallback;
   onUnauthorized: VoidCallback;
 }
@@ -30,7 +31,7 @@ function statusLabelFor(status: string): string {
   return UPGRADE_STATUS_LABELS[status] ?? status;
 }
 
-export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDialogProps): ReactElement {
+export function UpgradesDialog({ isOpen, machines, onClose, onUnauthorized }: IUpgradesDialogProps): ReactElement {
   const [plan, setPlan] = useState<IUpgradePlan>();
   const [loadError, setLoadError] = useState<unknown>(null);
   const [isFetching, setIsFetching] = useState(true);
@@ -100,6 +101,24 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
   );
   const isHubUpgradeDisabled =
     !plan || !plan.ready || hubStatus === "installing" || hubStatus === "queued" || isPending || !hasEligibleMachines;
+  const machineLabels = new Map(machines.map((machine) => [machine.name, hostLabelFor(machine)]));
+  const machineListRef = useRef<HTMLDivElement | null>(null);
+  const [isMachineListScrollable, setIsMachineListScrollable] = useState(false);
+
+  useEffect(() => {
+    const list = machineListRef.current;
+    if (!isOpen || !list) {
+      return;
+    }
+    const updateOverflow = (): void => setIsMachineListScrollable(list.scrollHeight > list.clientHeight);
+    updateOverflow();
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(list);
+    if (list.firstElementChild) {
+      observer.observe(list.firstElementChild);
+    }
+    return () => observer.disconnect();
+  }, [isOpen, plan?.machines.length]);
 
   return (
     <div data-testid="UpgradesDialog">
@@ -111,7 +130,7 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
           }
         }}
       >
-        <DialogContent>
+        <DialogContent size="wide">
           <DialogHeader>
             <DialogTitle>Fleet upgrades</DialogTitle>
             <DialogDescription>
@@ -129,7 +148,7 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
             describeError={errorMessageFor}
           >
             {(plan) => (
-              <div className="scroll-fade-y flex max-h-[54vh] flex-col gap-3 overflow-y-auto overscroll-contain pr-2">
+              <div className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/50 p-3">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-foreground">Hub</div>
@@ -152,71 +171,93 @@ export function UpgradesDialog({ isOpen, onClose, onUnauthorized }: IUpgradesDia
                   </div>
                 </div>
 
-                <div className="mx-px flex flex-col divide-y divide-border">
-                  {plan.machines.map((machine) => {
-                    const isPinned = machine.policy !== "auto" && machine.policy !== "manual";
-                    const pinVersion = isPinned ? machine.policy : machine.installed;
-                    const showManualUpgrade =
-                      machine.policy === "manual" && Boolean(plan.latest) && machine.installed !== plan.latest;
-                    const canApplyMachine =
-                      plan.ready && !isPending && machine.status !== "installing" && machine.status !== "queued";
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <h3 id="upgrade-machines-title" className="text-xs font-semibold text-foreground">
+                    Machines ({plan.machines.length})
+                  </h3>
+                  {isMachineListScrollable ? (
+                    <span className="text-xs text-muted-foreground">Scroll for more machines</span>
+                  ) : null}
+                </div>
+                <div
+                  aria-labelledby="upgrade-machines-title"
+                  className="mx-px max-h-[42dvh] overflow-y-auto overscroll-contain"
+                  ref={machineListRef}
+                  role="region"
+                  tabIndex={0}
+                >
+                  <div className="divide-y divide-border">
+                    {plan.machines.map((machine) => {
+                      const label = machineLabels.get(machine.name) ?? machine.name;
+                      const hostname = label !== machine.name ? machine.name : null;
+                      const isPinned = machine.policy !== "auto" && machine.policy !== "manual";
+                      const pinVersion = isPinned ? machine.policy : machine.installed;
+                      const showManualUpgrade =
+                        machine.policy === "manual" && Boolean(plan.latest) && machine.installed !== plan.latest;
+                      const canApplyMachine =
+                        plan.ready && !isPending && machine.status !== "installing" && machine.status !== "queued";
 
-                    return (
-                      <div
-                        key={machine.name}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 first:pt-0 last:pb-0"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-foreground">{machine.name}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {machine.installed || "Unknown"}
-                            {machine.target && machine.target !== machine.installed
-                              ? ` → ${machine.target}`
-                              : ""} ·{" "}
-                            {statusLabelFor(machine.status)}
+                      return (
+                        <div
+                          key={machine.name}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 first:pt-0 last:pb-0"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-foreground">{label}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {hostname ? `${hostname} · ` : ""}
+                              {machine.installed || "Unknown"}
+                              {machine.target && machine.target !== machine.installed
+                                ? ` → ${machine.target}`
+                                : ""} ·{" "}
+                              {statusLabelFor(machine.status)}
+                            </div>
+                          </div>
+
+                          <div className="ml-auto flex items-center gap-2">
+                            {showManualUpgrade ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={!canApplyMachine}
+                                onClick={() => void handleApply(machine.name)}
+                              >
+                                <ArrowUpCircleIcon size={14} />
+                                Upgrade
+                              </Button>
+                            ) : null}
+                            <Select
+                              value={machine.policy}
+                              items={{
+                                auto: "Automatic",
+                                manual: "Manual",
+                                ...(pinVersion ? { [pinVersion]: `Pin ${pinVersion}` } : {}),
+                              }}
+                              disabled={isPending}
+                              onValueChange={(value) => {
+                                if (typeof value === "string") {
+                                  void handlePolicyChange(machine.name, value);
+                                }
+                              }}
+                            >
+                              <SelectTrigger
+                                size="sm"
+                                aria-label={`Upgrade policy for ${hostname ? `${label} (${hostname})` : label}`}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="auto">Automatic</SelectItem>
+                                <SelectItem value="manual">Manual</SelectItem>
+                                {pinVersion ? <SelectItem value={pinVersion}>Pin {pinVersion}</SelectItem> : null}
+                              </SelectContent>
+                            </Select>
                           </div>
                         </div>
-
-                        <div className="ml-auto flex items-center gap-2">
-                          {showManualUpgrade ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={!canApplyMachine}
-                              onClick={() => void handleApply(machine.name)}
-                            >
-                              <ArrowUpCircleIcon size={14} />
-                              Upgrade
-                            </Button>
-                          ) : null}
-                          <Select
-                            value={machine.policy}
-                            items={{
-                              auto: "Automatic",
-                              manual: "Manual",
-                              ...(pinVersion ? { [pinVersion]: `Pin ${pinVersion}` } : {}),
-                            }}
-                            disabled={isPending}
-                            onValueChange={(value) => {
-                              if (typeof value === "string") {
-                                void handlePolicyChange(machine.name, value);
-                              }
-                            }}
-                          >
-                            <SelectTrigger size="sm" aria-label={`Upgrade policy for ${machine.name}`}>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="auto">Automatic</SelectItem>
-                              <SelectItem value="manual">Manual</SelectItem>
-                              {pinVersion ? <SelectItem value={pinVersion}>Pin {pinVersion}</SelectItem> : null}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}

@@ -19,7 +19,7 @@ import {
 import { ChevronRightIcon, Share2Icon } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import { postFleetSync } from "../lib/api";
-import { compareAlpha, displayNameFor, hostLabelFor } from "../lib/format";
+import { accountSummaryFor, compareAlpha, displayNameFor, hostLabelFor, isFleetSyncSource } from "../lib/format";
 import type { IFleetSyncResponse, IMachineView, SyncMode, VoidCallback } from "../types";
 
 export interface IFleetSyncDialogProps {
@@ -47,9 +47,7 @@ export function FleetSyncDialog({
       machine.providers.some((card) => card.descriptor.id === pid && card.descriptor.available),
   );
   const sources = onlineWithProvider.filter((machine) =>
-    machine.providers.some(
-      (card) => card.descriptor.id === pid && card.check.report?.status === "authenticated" && !card.fleet_managed,
-    ),
+    machine.providers.some((card) => card.descriptor.id === pid && isFleetSyncSource(card)),
   );
   const syncMode: SyncMode =
     onlineWithProvider.flatMap((machine) => machine.providers).find((card) => card.descriptor.id === pid)?.sync_mode ??
@@ -60,7 +58,12 @@ export function FleetSyncDialog({
     preferredSource && sources.some((machine) => machine.name === preferredSource)
       ? preferredSource
       : (sources[0]?.name ?? "");
-  const [sourceName, setSourceName] = useState(defaultSource);
+  const [selectedSource, setSourceName] = useState(defaultSource);
+  const sourceName = sources.some((machine) => machine.name === selectedSource) ? selectedSource : defaultSource;
+  const sourceCard = sources
+    .find((machine) => machine.name === sourceName)
+    ?.providers.find((card) => card.descriptor.id === pid);
+  const sourceAccount = pid === "gh" && sourceCard ? accountSummaryFor(sourceCard) : "";
   const [selectedTargets, setSelectedTargets] = useState<string[]>(() =>
     onlineWithProvider
       .filter(
@@ -78,6 +81,9 @@ export function FleetSyncDialog({
   const [isRenewalOpen, setIsRenewalOpen] = useState(false);
 
   const targetCandidates = onlineWithProvider.filter((machine) => machine.name !== sourceName);
+  const eligibleTargets = targetCandidates
+    .map((machine) => machine.name)
+    .filter((name) => selectedTargets.includes(name));
   const hostByName = new Map(sortedMachines.map((machine) => [machine.name, hostLabelFor(machine)]));
 
   function toggleTarget(name: string, isChecked: boolean): void {
@@ -87,14 +93,14 @@ export function FleetSyncDialog({
   }
 
   async function handleRun(): Promise<void> {
-    if (!providerId || !sourceName || selectedTargets.length === 0) {
+    if (!providerId || !sourceName || eligibleTargets.length === 0) {
       return;
     }
     setIsSyncing(true);
     setErrorMessage("");
     try {
       const response = await postFleetSync(
-        { provider: providerId, source: sourceName, targets: selectedTargets },
+        { provider: providerId, source: sourceName, targets: eligibleTargets },
         onUnauthorized,
       );
       setResult(response);
@@ -178,6 +184,9 @@ export function FleetSyncDialog({
                   </strong>
                 )}
               </div>
+              {sourceAccount ? (
+                <p className="m-0 text-xs break-words text-muted-foreground">Account: {sourceAccount}</p>
+              ) : null}
 
               <div className="targets flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3">
                 {targetCandidates.map((machine) => {
@@ -228,7 +237,7 @@ export function FleetSyncDialog({
               <Button
                 type="button"
                 fullWidth
-                disabled={!sourceName || selectedTargets.length === 0}
+                disabled={!sourceName || eligibleTargets.length === 0}
                 loading={isSyncing}
                 onClick={() => void handleRun()}
               >

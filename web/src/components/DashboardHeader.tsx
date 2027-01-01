@@ -47,7 +47,7 @@ export function DashboardHeader({
         className={`mx-auto flex flex-wrap items-center gap-x-1.5 gap-y-2 px-4 py-2 sm:gap-x-2 min-[940px]:min-h-14 min-[940px]:flex-nowrap ${maxWidthClass}`}
       >
         {/* The title line is cut short before it pushes the buttons onto another row. */}
-        <div className="order-1 mr-auto min-w-0 grow basis-32 sm:basis-40">
+        <div className="order-1 mr-auto min-w-22 grow basis-0 sm:min-w-0 sm:basis-40">
           <div className="flex w-fit max-w-full items-baseline gap-1 sm:gap-2">
             <h1 className="m-0 shrink-0 text-base font-semibold tracking-tight">agent-auth</h1>
             <span id="sub" className="truncate text-xs text-muted-foreground">
@@ -117,14 +117,16 @@ export function DashboardHeader({
               loading={isCheckingAll}
               onClick={onCheckAll}
             >
-              <RefreshCwIcon size={14} />
-              <span className="hidden sm:inline">Check all</span>
+              <span className="hidden sm:inline-flex">
+                <RefreshCwIcon size={14} />
+              </span>
+              Check all
             </Button>
           ) : null}
 
           <ThemeMenu
             aria-label="Theme"
-            label={<span className="hidden sm:inline">Theme</span>}
+            label="Theme"
             trigger={<Button id="theme-toggle" type="button" variant="outline" size="sm" />}
           />
         </div>

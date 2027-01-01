@@ -132,7 +132,7 @@ export default {
     "Fleet, sign-in queue": { path: scene("hub"), parts: ["F11"], prepare: startQueue },
     "Fleet on a phone": { path: scene("hub-wide"), viewport: phone, parts: [...top, "P07", "F02", "F03", "F04", "F08", "F09"] },
     "Fleet sign-in": { path: scene("hub"), parts: ["D01"], prepare: openFleetSignIn },
-    "Share credentials": { path: scene("hub"), parts: ["D03"], prepare: openSharing },
+    "Share credentials": { path: scene("hub"), parts: ["D03"], prepare: openGitHubSharing },
     "Fleet upgrades": {
       path: scene("hub"),
       parts: ["D05"],
@@ -296,7 +296,7 @@ export default {
         await page.locator("#fleet-start").click();
       },
     },
-    D03: { source: [fleetSync('<DialogHeader>'), fleetSync('<span className="font-semibold text-foreground">Source:'), fleetSync('<div className="targets '), fleetSync('{isLease ? (')], path: scene("hub"), target: dialog, prepare: openSharing },
+    D03: { source: [fleetSync('<DialogHeader>'), fleetSync('<span className="font-semibold text-foreground">Source:'), fleetSync('{sourceAccount ? ('), fleetSync('<div className="targets '), fleetSync('{isLease ? (')], path: scene("hub"), target: dialog, prepare: openGitHubSharing },
     D04: {
       source: fleetSync('{Object.entries(result.results)'),
       path: scene("hub"),
@@ -308,7 +308,7 @@ export default {
       },
     },
     D05: {
-      source: 'web/src/components/UpgradesDialog.tsx#<DialogContent>',
+      source: 'web/src/components/UpgradesDialog.tsx#<DialogContent size="wide">',
       path: scene("hub"),
       target: `${dialog}:has-text("workstation")`,
       prepare: (page) => page.locator("#upgrades").click(),
@@ -319,7 +319,7 @@ export default {
       target: '[role="listbox"]', spotlight: true,
       async prepare(page) {
         await page.locator("#upgrades").click();
-        await page.getByLabel("Upgrade policy for dev-sandbox").click();
+        await page.getByLabel("Upgrade policy for Dev sandbox (dev-sandbox)").click();
       },
     },
     K01: { source: ssh('<article'), path: scene("hub", "#ssh"), target: '.ssh-card:has-text("Engineering")', spotlight: true, viewport: narrow },
@@ -467,6 +467,11 @@ async function openFleetSignIn(page) {
 
 async function openSharing(page) {
   await page.locator("#col-claude").click();
+  await page.locator("#fleet-sync-col").click();
+}
+
+async function openGitHubSharing(page) {
+  await page.locator("#col-gh").click();
   await page.locator("#fleet-sync-col").click();
 }
 

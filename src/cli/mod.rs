@@ -541,6 +541,11 @@ async fn execute_inner(
                     home_override,
                     sandbox,
                 )?;
+                let _github = if adapter.id() == "gh" {
+                    Some(store::lock_github_operation(&runtime_dir, timeout).await?)
+                } else {
+                    None
+                };
                 adapter.switch_account(&ctx, account, timeout).await?;
                 let report = adapter.status(&ctx, timeout).await?;
                 render::render_provider_status(output, &report, format, home_ref)?;

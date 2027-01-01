@@ -42,6 +42,7 @@ export interface IAccountInfo {
   email?: string | null;
   plan?: string | null;
   auth_method?: string | null;
+  credential_type?: string;
   workspace?: string | null;
 }
 

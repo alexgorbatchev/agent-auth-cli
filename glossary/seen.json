@@ -8,8 +8,9 @@
     "web/src/components/FleetCodexDialog.tsx#Waiting for approval…": "f53a75742a54"
   },
   "D03": {
-    "web/src/components/FleetSyncDialog.tsx#<DialogHeader>": "56ee7e06aa4a",
+    "web/src/components/FleetSyncDialog.tsx#<DialogHeader>": "c0b1a776633a",
     "web/src/components/FleetSyncDialog.tsx#<span className=\"font-semibold text-foreground\">Source:": "03ffd23db554",
+    "web/src/components/FleetSyncDialog.tsx#{sourceAccount ? (": "b2d6ce34e1f0",
     "web/src/components/FleetSyncDialog.tsx#<div className=\"targets ": "4c32bff31cf1",
     "web/src/components/FleetSyncDialog.tsx#{isLease ? (": "e2919b7ef48f"
   },
@@ -17,10 +18,10 @@
     "web/src/components/FleetSyncDialog.tsx#{Object.entries(result.results)": "f4dd4472e119"
   },
   "D05": {
-    "web/src/components/UpgradesDialog.tsx#<DialogContent>": "1820842d7ef2"
+    "web/src/components/UpgradesDialog.tsx#<DialogContent size=\"wide\">": "23eb05121d3d"
   },
   "D06": {
-    "web/src/components/UpgradesDialog.tsx#<SelectContent>": "93bbbc5c57e0"
+    "web/src/components/UpgradesDialog.tsx#<SelectContent>": "4c6f4b1ef24f"
   },
   "E01": {
     "web/src/components/AccessGate.tsx#<Card>": "c413370b6243"
@@ -47,18 +48,18 @@
     "web/src/components/DashboardApp.tsx#const hasNoMatches =": "2f9371b0847d"
   },
   "F01": {
-    "web/src/components/HubMatrix.tsx#<div className=\"matrix-card": "feef033b93a4"
+    "web/src/components/HubMatrix.tsx#<div className=\"matrix-card": "ece7da72bcda"
   },
   "F02": {
-    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "6406b615f996"
+    "web/src/components/HubMatrix.tsx#<div id=\"matrix-pane\"": "2fbb605e797d"
   },
   "F03": {
     "web/src/components/HubMatrix.tsx#<thead>": "bd6106bcd797",
     "web/src/components/ProviderMark.tsx": "2b59a3fa28b3"
   },
   "F04": {
-    "web/src/components/HubMatrix.tsx#const rowDotKind": "5cec8f8136c7",
-    "web/src/components/HubMatrix.tsx#const statusLine": "5fd44ca015e4",
+    "web/src/components/HubMatrix.tsx#const rowDotKind": "7d14c23a694d",
+    "web/src/components/HubMatrix.tsx#const statusLine": "857d2788bab5",
     "web/src/components/HubMatrix.tsx#<span className=\"flex items-center gap-1.5 text-xs leading-4": "fa1497f9aceb",
     "web/src/components/HubMatrix.tsx#<span className=\"pl-3.5": "ae4ee590e24d"
   },
@@ -67,11 +68,11 @@
     "web/src/components/HubMatrix.tsx#isRowSelected ? \"row-selected ": "5973a74f78f2"
   },
   "F06": {
-    "web/src/components/HubMatrix.tsx#if (!card) {": "6ca7bde526ce"
+    "web/src/components/HubMatrix.tsx#if (!card) {": "9c1bb98c64f4"
   },
   "F07": {
     "web/src/components/HubMatrix.tsx#row-offline ": "252bb38f51fd",
-    "web/src/components/HubMatrix.tsx#function cellButtonStyleClass": "584f813d4142",
+    "web/src/components/HubMatrix.tsx#function cellButtonStyleClass": "be46e8318cc3",
     "web/src/components/HubMatrix.tsx#function hostDotStyleClass": "14413cb71f42"
   },
   "F08": {
@@ -84,13 +85,13 @@
     "web/src/components/HubMatrix.tsx#<div id=\"inspector-card-slot\"": "b0fc8803d500"
   },
   "F10": {
-    "web/src/components/HubMatrix.tsx#<Card id={`provider-inspector-": "c1dcb63b04d1"
+    "web/src/components/HubMatrix.tsx#<Card id={`provider-inspector-": "528321aabdfd"
   },
   "F11": {
     "web/src/components/HubMatrix.tsx#{isQueueActiveOnCard && signInQueue ? (": "0451499bb586"
   },
   "H01": {
-    "web/src/components/DashboardHeader.tsx#<div className=\"order-1 mr-auto": "58ea49662bfa"
+    "web/src/components/DashboardHeader.tsx#<div className=\"order-1 mr-auto": "81063f93eed7"
   },
   "H02": {
     "web/src/components/DashboardHeader.tsx#<ConnectionStatus": "4d27d74842dd"
@@ -102,10 +103,10 @@
     "web/src/components/DashboardHeader.tsx#<nav": "d3fa443ba382"
   },
   "H05": {
-    "web/src/components/DashboardHeader.tsx#<div className=\"order-3 flex": "38188a5119c6"
+    "web/src/components/DashboardHeader.tsx#<div className=\"order-3 flex": "844cba35295e"
   },
   "H06": {
-    "web/src/components/DashboardHeader.tsx#<ThemeMenu": "ad51b54f83db"
+    "web/src/components/DashboardHeader.tsx#<ThemeMenu": "290d78d4a4e4"
   },
   "K01": {
     "web/src/components/SshPage.tsx#<article": "79b277575a76"
@@ -148,7 +149,7 @@
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
-    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "46ce1bd4701f"
+    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "1fdbf305f300"
   },
   "P02": {
     "web/src/components/ProviderCard.tsx#<div className=\"flex shrink-0 flex-col items-end": "ec15518ef295"
@@ -161,10 +162,10 @@
     "web/src/constants.ts#const METHOD_LABELS": "340f6b4c9a45"
   },
   "P05": {
-    "web/src/components/ProviderCard.tsx#{report?.error &&": "622ce08f51a0"
+    "web/src/components/ProviderCard.tsx#{report?.error &&": "0fd6f1bdadb2"
   },
   "P06": {
-    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "1d6502799f25"
+    "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "d389401c8994"
   },
   "P07": {
     "web/src/components/ProviderFilter.tsx": "758e56961cfa",
@@ -173,13 +174,13 @@
     "web/src/lib/providerIcons.ts#\"issue-tracker\":": "c588797618ef"
   },
   "P08": {
-    "web/src/components/ProviderCard.tsx#{accounts.length > 0 && card.descriptor.supports_accounts": "9a0b17b902b2"
+    "web/src/components/ProviderCard.tsx#{accounts.length > 0 && card.descriptor.supports_accounts": "735a74e52cb5"
   },
   "S01": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "e87a4fe0c41f"
+    "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "55f5532d7f85"
   },
   "S02": {
-    "web/src/components/ProviderCard.tsx#{session.user_code ? (": "e3aaabf6cf38"
+    "web/src/components/ProviderCard.tsx#{session.user_code ? (": "940c94599827"
   },
   "S03": {
     "web/src/components/ProviderCard.tsx#<form onSubmit": "c553aa7948b4"
@@ -191,10 +192,10 @@
     "web/src/components/ProviderCard.tsx#{!isInputRequired ? (": "70d86a9c8bea"
   },
   "S06": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "6a22d308f04a"
+    "web/src/components/ProviderCard.tsx#{session.status === \"starting\"": "f417ca967288"
   },
   "S07": {
-    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "30aec7ffcd13"
+    "web/src/components/ProviderCard.tsx#{session.status === \"exchanging\"": "a0345e45788a"
   },
   "S08": {
     "web/src/components/ProviderCard.tsx#{session.status === \"authenticated\"": "f0928a16f99c"

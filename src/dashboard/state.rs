@@ -256,11 +256,21 @@ impl Dashboard {
     }
 
     pub fn cards(&self) -> Vec<ProviderCard> {
+        self.build_cards(&lock(&self.inner))
+    }
+
+    pub(super) fn subscribe_with_snapshot(
+        &self,
+    ) -> (Vec<ProviderCard>, broadcast::Receiver<ProviderCard>) {
         let inner = lock(&self.inner);
+        (self.build_cards(&inner), self.subscribe())
+    }
+
+    fn build_cards(&self, inner: &Inner) -> Vec<ProviderCard> {
         self.registry
             .all()
             .iter()
-            .map(|a| self.build_card(&inner, a.id()))
+            .map(|a| self.build_card(inner, a.id()))
             .collect()
     }
 
@@ -355,8 +365,7 @@ impl Dashboard {
             // A GitHub worker holds the runtime lock through native startup and cleanup.
             if adapter.id() == "gh"
                 && lock(&this.inner).providers[adapter.id()].check_generation == generation
-                && let Ok(runtime) = fs::File::open(&this.settings.runtime_dir)
-                && runtime.try_lock().is_ok()
+                && let Ok(Some(_github)) = store::try_github_operation(&this.settings.runtime_dir)
             {
                 this.settle_lease(adapter.as_ref(), report.as_ref()).await;
             }
@@ -532,19 +541,21 @@ impl Dashboard {
             );
         };
         let _gh_operation = if provider == "gh" {
-            let Ok(runtime) = fs::File::open(&self.settings.runtime_dir) else {
-                return (
-                    422,
-                    serde_json::json!({"error": "cannot open the GitHub operation lock"}),
-                );
-            };
-            if runtime.try_lock().is_err() {
-                return (
-                    423,
-                    serde_json::json!({"error": "GitHub has another operation in progress"}),
-                );
+            match store::try_github_operation(&self.settings.runtime_dir) {
+                Ok(Some(lock)) => Some(lock),
+                Ok(None) => {
+                    return (
+                        423,
+                        serde_json::json!({"error": "GitHub has another operation in progress"}),
+                    );
+                }
+                Err(_) => {
+                    return (
+                        422,
+                        serde_json::json!({"error": "cannot open the GitHub operation lock"}),
+                    );
+                }
             }
-            Some(runtime)
         } else {
             None
         };
@@ -591,6 +602,21 @@ impl Dashboard {
         let ctx = self
             .context(adapter.as_ref())
             .map_err(|err| ApiError::from_auth(&err, self.home()))?;
+        let _github = if id == "gh" {
+            Some(
+                store::try_github_operation(&self.settings.runtime_dir)
+                    .map_err(|err| ApiError::from_auth(&err, self.home()))?
+                    .ok_or_else(|| {
+                        ApiError::new(
+                            StatusCode::LOCKED,
+                            "provider_busy",
+                            "GitHub has another operation in progress",
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
         adapter
             .switch_account(&ctx, account, LOGOUT_TIMEOUT)
             .await
@@ -602,10 +628,7 @@ impl Dashboard {
                 "Status check failed",
             )
         })?;
-        if id == "gh"
-            && let Ok(runtime) = fs::File::open(&self.settings.runtime_dir)
-            && runtime.try_lock().is_ok()
-        {
+        if id == "gh" {
             self.settle_lease(adapter.as_ref(), Some(&report)).await;
         }
         self.update(&id, |entry| entry.finish_check(Some(report.clone())));
@@ -805,7 +828,6 @@ impl Dashboard {
             return Err(ApiError::from_auth(&err, self.home()));
         };
         let card = self.build_card(&inner, &id);
-        drop(inner);
         self.emit(&card);
         Ok(())
     }

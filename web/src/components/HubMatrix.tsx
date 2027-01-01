@@ -32,6 +32,7 @@ import {
   DEFAULT_CARD_UI_STATE,
   displayNameFor,
   hostLabelFor,
+  isFleetSyncSource,
 } from "../lib/format";
 import type {
   CellStatusKind,
@@ -132,7 +133,7 @@ function renderCellGlyph(kind: CellStatusKind): ReactElement {
   if (kind === "bad") {
     return <XIcon size={12} />;
   }
-  return <MinusIcon size={12} />;
+  return <MinusIcon size={12} strokeWidth={3} />;
 }
 
 function cellButtonStyleClass(kind: CellStatusKind): string {
@@ -148,7 +149,7 @@ function cellButtonStyleClass(kind: CellStatusKind): string {
   if (kind === "busy") {
     return "bg-primary text-primary-foreground";
   }
-  return "border border-dashed border-border bg-muted text-muted-foreground";
+  return "border border-dashed border-border bg-muted text-foreground";
 }
 
 function hostDotStyleClass(kind: CellStatusKind): string {
@@ -315,18 +316,25 @@ export function HubMatrix({
               </span>
             }
           >
-            Active
+            In progress
           </IconText>
           <IconText
             gap="sm"
             line="text"
             startEnhancer={
-              <span className="inline-grid size-[18px] place-items-center rounded border border-dashed border-border bg-muted text-muted-foreground">
-                <MinusIcon size={10} />
+              <span className="inline-grid size-[18px] place-items-center rounded border border-dashed border-border bg-muted text-foreground">
+                <MinusIcon size={10} strokeWidth={3} />
               </span>
             }
           >
             Offline
+          </IconText>
+          <IconText
+            gap="sm"
+            line="text"
+            startEnhancer={<span className="inline-grid size-[18px] place-items-center">—</span>}
+          >
+            Not available
           </IconText>
         </div>
 
@@ -435,10 +443,10 @@ export function HubMatrix({
                       const hasTrouble =
                         !isOnline || machine.providers.length === 0 || summaries.some((item) => item.hasTrouble);
                       const okCount = summaries.filter((item) => item.kind === "ok").length;
-                      const isChecking = summaries.some((item) => item.kind === "busy");
+                      const hasOperationInProgress = summaries.some((item) => item.kind === "busy");
                       const rowDotKind: CellStatusKind = !isOnline
                         ? "offline"
-                        : isChecking
+                        : hasOperationInProgress
                           ? "busy"
                           : summaries.some((item) => item.kind === "bad")
                             ? "bad"
@@ -447,8 +455,8 @@ export function HubMatrix({
                               : "ok";
                       const statusLine = !isOnline
                         ? "Offline"
-                        : isChecking
-                          ? "Checking…"
+                        : hasOperationInProgress
+                          ? "In progress…"
                           : machine.providers.length === 0
                             ? "No providers"
                             : availableCards.length === 0
@@ -503,8 +511,8 @@ export function HubMatrix({
                                 <td
                                   key={pid}
                                   data-col={pid}
-                                  aria-label={`${hostLabelFor(machine)} · ${displayNameFor(pid)}: not installed`}
-                                  className="m-cell empty border-b border-l border-b-border border-l-border/60 nth-2:border-l-0 px-1 py-1.5 text-center text-xs text-muted-foreground/40"
+                                  aria-label={`${hostLabelFor(machine)} · ${displayNameFor(pid)}: not available`}
+                                  className="m-cell empty border-b border-l border-b-border border-l-border/60 nth-2:border-l-0 px-1 py-1.5 text-center text-xs text-muted-foreground"
                                 >
                                   —
                                 </td>
@@ -565,9 +573,7 @@ export function HubMatrix({
                 (entry) => entry.card.check.report?.status !== "authenticated",
               );
               const syncMode = providerSyncMode.get(selectedProvider) ?? "none";
-              const syncSources = onlineEntries.filter(
-                (entry) => entry.card.check.report?.status === "authenticated" && !entry.card.fleet_managed,
-              );
+              const syncSources = onlineEntries.filter((entry) => isFleetSyncSource(entry.card));
               const firstSignedOut = signedOutOnline[0];
 
               return (

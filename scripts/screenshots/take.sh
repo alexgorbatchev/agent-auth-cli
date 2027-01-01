@@ -269,6 +269,7 @@ start_machine workstation fly_and_vercel
 open_page "$dashboard_url" light 390 844 'document.querySelectorAll(".card").length === 2 && !document.querySelector(".badge.busy")'
 ab click '#card-vercel .slot-signin button'
 ab wait --fn 'document.querySelector("#card-vercel .code")?.textContent === "ABCD-EFGH"'
+ab wait --fn '(() => { const panel = document.querySelector("#card-vercel .panel")?.textContent; const open = panel?.indexOf("Open the sign-in page"); const enter = panel?.indexOf("Enter this one-time code when asked, then approve access"); return open >= 0 && enter > open; })()'
 ab click '#card-fly .slot-signin button'
 ab wait --fn 'document.querySelector("#card-fly .panel")?.textContent.includes("WireGuard")'
 ab eval "window.scrollTo(0, 0)"
@@ -315,13 +316,19 @@ fleet_workstation() {
   all_signed_in "$1"
   printf '%s\n' '[dashboard]' 'providers = ["codex", "claude", "agy", "remarkable", "gh", "issue-tracker", "twg"]' >"$1/../config.toml"
 }
+fleet_home_server() {
+  all_signed_in "$1"
+  printf '%s\n' dana-ops >"$1/.github-login"
+}
 start_machine workstation fleet_workstation --display-name "Desktop" --hub "$connect_url" --hub-token-file "$work/workstation.token"
 start_machine build-server codex_only --display-name "Build runner" --hub "$connect_url" --hub-token-file "$work/build-server.token"
 start_machine laptop signed_in_mix --display-name "Travel laptop" --hub "$connect_url" --hub-token-file "$work/laptop.token"
 laptop_pid="$last_pid"
 for entry in "dev-sandbox:Dev sandbox" "home-server:Home server" "mac-mini:Mac mini" "preview-runner:Preview runner" "qa-runner:QA runner" "work-laptop:Work laptop" "gpu-worker:GPU worker"; do
   name="${entry%%:*}"
-  start_machine "$name" all_signed_in --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
+  setup=all_signed_in
+  if [[ "$name" = home-server ]]; then setup=fleet_home_server; fi
+  start_machine "$name" "$setup" --display-name "${entry#*:}" --hub "$connect_url" --hub-token-file "$work/$name.token"
 done
 hub_cards='document.querySelectorAll("#fleet-matrix .cell-btn").length === 61 && !document.querySelector("#fleet-matrix .cell-btn.busy")'
 open_page "$hub_url" dark 1280 820 "$hub_cards"
@@ -329,6 +336,15 @@ stop_one "$laptop_pid" "$work/laptop/rt"
 ab wait --fn 'document.querySelector("#machine-laptop")?.textContent.includes("Offline")'
 ab wait 300
 shot hub-dark
+ab click '#col-gh'
+ab click '#fleet-sync-col'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.replace(/\s+/g, " ").includes("Account: dana · github.com")'
+ab click 'button[aria-label="Source machine"]'
+ab eval '[...document.querySelectorAll("[role=option]")].find(o => o.textContent.trim() === "Home server").click()'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.replace(/\s+/g, " ").includes("Account: dana-ops · github.com")'
+shot_viewport lease-dark
+ab press Escape
+ab wait --fn '!document.querySelector("[role=dialog]")'
 ab click '#cell-build-server--gh'
 ab fill '#provider-filter' 'IsTrk'
 ab wait --fn 'document.querySelectorAll(".th-id").length === 1 && !!document.querySelector("#col-issue-tracker") && !!document.querySelector("#card-workstation--issue-tracker")'
@@ -372,9 +388,17 @@ ab click '#ssh'
 ab eval 'fetch("/api/upgrades/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({latest:"9.9.0",containers:["build-server"]})}).then(r=>r.json())' >/dev/null
 ab click '#upgrades'
 ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Latest release")'
+ab wait --fn 'document.querySelector("#upgrade-machines-title")?.textContent === "Machines (10)" && !!document.querySelector("button[aria-label=\"Upgrade policy for Build runner (build-server)\"]")'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Scroll for more machines")'
+ab eval 'document.querySelector("[aria-labelledby=upgrade-machines-title]").focus()'
+ab press End
+ab wait --fn '(() => { const list = document.querySelector("[aria-labelledby=upgrade-machines-title]"); return list.scrollTop > 0 && list.scrollHeight - list.clientHeight - list.scrollTop < 2; })()'
+ab press Home
+ab wait --fn 'document.querySelector("[aria-labelledby=upgrade-machines-title]").scrollTop === 0'
+ab eval 'document.querySelector("[aria-labelledby=upgrade-machines-title]").blur()'
 ab wait 300
 shot_viewport upgrades-dark
-ab click '[role=dialog] button[aria-label$="build-server"]'
+ab click '[role=dialog] button[aria-label="Upgrade policy for Build runner (build-server)"]'
 ab wait --fn '[...document.querySelectorAll("[role=option]")].some(o=>o.textContent.trim()==="Manual")'
 ab eval '[...document.querySelectorAll("[role=option]")].find(o=>o.textContent.trim()==="Manual").click()'
 ab wait --fn '[...document.querySelectorAll("[role=dialog] button")].some(b=>b.textContent.trim()==="Upgrade")'
@@ -395,10 +419,13 @@ ab click '#cell-build-server--gh'
 ab wait --fn '!!document.querySelector("#card-build-server--gh") && !document.querySelector("#ssh-summary")'
 ab eval 'if (document.querySelectorAll("#fleet-matrix tbody tr.healthy").length !== 8 || document.querySelectorAll("#fleet-matrix tbody tr.needs-attention").length !== 2) throw new Error("incorrect host grouping"); if (document.querySelector("#machine-laptop .host-dot.ok")) throw new Error("offline host shows green state");'
 open_page "$hub_url" light 390 844 'document.querySelector("#machine-laptop")?.textContent.includes("Offline") && !document.querySelector(".badge.busy")'
+ab wait --fn 'document.querySelector("#matrix-pane > [aria-hidden=true]")?.textContent.includes("Not available")'
+ab eval 'for (const [id, label] of [["check-all", "Check all"], ["theme-toggle", "Theme"]]) { const button = document.getElementById(id); if (button?.innerText.trim() !== label || button.getBoundingClientRect().right > innerWidth) throw new Error("Missing phone toolbar label: " + label); }'
 shot hub-phone
 ab eval 'const scroll = document.querySelector(".matrix-scroll"); if (document.querySelector(".matrix-hint").hidden) throw new Error("Missing scroll cue"); scroll.scrollLeft = scroll.scrollWidth; if (!scroll.scrollLeft) throw new Error("Expected horizontal scrolling"); scroll.scrollLeft = 0;'
 ab click "#upgrades"
 ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Queued")'
+ab wait --fn 'document.querySelector("[role=dialog]")?.textContent.includes("Scroll for more machines")'
 ab wait 300
 shot_viewport upgrades-phone
 ab press Escape
