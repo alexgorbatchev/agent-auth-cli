@@ -342,15 +342,21 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
 
   const { state: streamState, retry: retryStream } = useReconnectingStream({
     url: isBooted && !isGated ? "/api/events" : null,
+    connect: (url) => {
+      const source = new EventSource(url);
+      source.addEventListener("error", () => {
+        for (const pending of pendingSwitches.current.values()) {
+          pending.isStreamInterrupted = true;
+        }
+      });
+      return source;
+    },
     events: {
       provider: (event) => putMachineCard(JSON.parse(event.data as string) as IProviderCard),
       machine: (event) => putHubMachine(JSON.parse(event.data as string) as IMachineView),
     },
     onOpen: ({ isReconnect }) => {
       if (isReconnect) {
-        for (const pending of pendingSwitches.current.values()) {
-          pending.isStreamInterrupted = true;
-        }
         // The stream sends the current cards before its live updates.
         void loadSnapshot(false);
       }
