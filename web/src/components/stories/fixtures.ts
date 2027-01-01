@@ -40,6 +40,7 @@ export const fixture_cardUiStateIdle: ICardUiState = {
   isExpanded: false,
   isConfirmingLogout: false,
   busyAction: null,
+  switchNotice: null,
   inputValue: "",
   selectedMethod: null,
 };

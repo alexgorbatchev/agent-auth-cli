@@ -33,7 +33,7 @@ import {
   Share2Icon,
   XIcon,
 } from "lucide-react";
-import { useState, type FormEvent, type ReactElement } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { INPUT_LABELS, METHOD_LABELS } from "../constants";
 import {
   accountFactsFor,
@@ -115,6 +115,8 @@ export function ProviderCard({
   onSwitchAccount,
 }: IProviderCardProps): ReactElement {
   const [uncopiedUrl, setUncopiedUrl] = useState<string | null>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const focusedSwitchRow = useRef<HTMLElement | null>(null);
   const pid = card.descriptor.id;
   const key = cardKeyFor(machine, pid);
   const providerName = displayNameFor(pid);
@@ -129,6 +131,19 @@ export function ProviderCard({
   const isActive = isSessionActive(session?.status);
   const isBusy = uiState.busyAction !== null || card.check.state === "checking" || card.logout.state === "running";
   const isControlsDisabled = (isHub && !isOnline) || isBusy;
+  const switchNotice = uiState.switchNotice;
+  const switchReportError =
+    switchNotice?.kind === "error" && report?.error?.message === switchNotice.message ? report.error : null;
+  useLayoutEffect(() => {
+    const row = focusedSwitchRow.current;
+    if (!row || row.isConnected || isControlsDisabled) {
+      return;
+    }
+    focusedSwitchRow.current = null;
+    if (document.activeElement === document.body) {
+      checkButton.current?.focus();
+    }
+  }, [report, isControlsDisabled]);
   const isFleetCodexButton = isHub && hasCodexFleet && card.fleet_capable && report?.status === "unauthenticated";
   const badgeVariant =
     summary.kind === "ok"
@@ -256,6 +271,7 @@ export function ProviderCard({
 
           <div className="slot-check md:w-[92px]">
             <Button
+              ref={checkButton}
               type="button"
               variant="outline"
               size="sm"
@@ -353,6 +369,15 @@ export function ProviderCard({
               tabIndex={card.descriptor.supports_account_switch ? -1 : undefined}
               role={card.descriptor.supports_account_switch ? "group" : undefined}
               aria-label={card.descriptor.supports_account_switch ? name : undefined}
+              onBlur={(event) => {
+                if (
+                  focusedSwitchRow.current === event.currentTarget &&
+                  event.relatedTarget &&
+                  !event.currentTarget.contains(event.relatedTarget)
+                ) {
+                  focusedSwitchRow.current = null;
+                }
+              }}
               className={
                 card.descriptor.supports_account_switch
                   ? "flex max-w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -382,8 +407,10 @@ export function ProviderCard({
                   disabled={isControlsDisabled}
                   aria-label={`Switch ${providerName} to ${name}`}
                   onClick={(event) => {
-                    if (event.currentTarget === document.activeElement) {
-                      event.currentTarget.parentElement?.focus({ preventScroll: true });
+                    const row = event.currentTarget.parentElement;
+                    if (row && event.currentTarget === document.activeElement) {
+                      row.focus({ preventScroll: true });
+                      focusedSwitchRow.current = row;
                     }
                     onSwitchAccount(key, account.id);
                   }}
@@ -426,7 +453,20 @@ export function ProviderCard({
         </div>
       ) : null}
 
-      {report?.error && report.status !== "authenticated" ? (
+      <div role="status" className="md:pl-10 empty:sr-only">
+        {switchNotice ? (
+          <p
+            className={`m-0 wrap-anywhere text-xs ${switchNotice.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
+          >
+            {switchNotice.message}
+            {switchReportError?.hint ? (
+              <span className="block text-muted-foreground">{switchReportError.hint}</span>
+            ) : null}
+          </p>
+        ) : null}
+      </div>
+
+      {report?.error && report.status !== "authenticated" && !switchReportError && uiState.busyAction !== "switch" ? (
         <div className="pl-0 md:pl-10">
           {report.status === "error" ? (
             <ErrorAlert title={report.error.message}>{report.error.hint}</ErrorAlert>

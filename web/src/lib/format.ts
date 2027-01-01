@@ -14,6 +14,7 @@ export const DEFAULT_CARD_UI_STATE: ICardUiState = {
   isExpanded: false,
   isConfirmingLogout: false,
   busyAction: null,
+  switchNotice: null,
   inputValue: "",
   selectedMethod: null,
 };

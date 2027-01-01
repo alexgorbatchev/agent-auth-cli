@@ -9,7 +9,8 @@ use crate::{
     },
 };
 use cli_command_kit::Mode;
-use comfy_table::Table;
+use comfy_table::{ContentArrangement, Table};
+use console::Term;
 use std::{io::Write, path::Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -248,39 +249,90 @@ pub fn render_provider_status_list(
             write_folded(out, &buf, home)
         }
         OutputFormat::Human => {
-            let mut table = Table::new();
-            table.set_header(vec!["Provider", "Status", "Account", "Details"]);
-            for item in &report.providers {
-                let mut account_col = item
-                    .account
-                    .as_ref()
-                    .and_then(|a| a.identity.as_ref())
-                    .map(|identity| identity.parts().1)
-                    .unwrap_or("-")
-                    .to_owned();
-                if !item.accounts.is_empty() {
-                    account_col.push_str("\nSaved:");
-                    for account in &item.accounts {
-                        let marker = if account.active { "*" } else { " " };
-                        account_col.push_str(&format!("\n  {marker} {}", account.id));
-                    }
-                }
-                let details = if let Some(err) = &item.error {
-                    err.message.clone()
-                } else if let Some(acct) = &item.account {
-                    summarize_account_details(acct)
-                } else {
-                    "-".into()
-                };
-                table.add_row(vec![
-                    item.provider.as_str(),
-                    item.status.as_str(),
-                    &account_col,
-                    &details,
-                ]);
-            }
+            let terminal = Term::stdout();
+            let width = terminal.is_term().then(|| terminal.size().1);
+            let table = provider_status_table(report, width);
             write_folded(out, &format!("{table}\n"), home)
         }
+    }
+}
+
+fn provider_status_table(report: &ProviderStatusListReport, width: Option<u16>) -> Table {
+    let mut table = Table::new();
+    if let Some(width) = width {
+        table
+            .set_width(width)
+            .set_content_arrangement(ContentArrangement::Dynamic);
+    }
+    table.set_header(vec!["Provider", "Status", "Account", "Details"]);
+    for item in &report.providers {
+        let mut account_col = item
+            .account
+            .as_ref()
+            .and_then(|a| a.identity.as_ref())
+            .map(|identity| identity.parts().1)
+            .unwrap_or("-")
+            .to_owned();
+        if !item.accounts.is_empty() {
+            account_col.push_str("\nSaved:");
+            for account in &item.accounts {
+                let marker = if account.active { "*" } else { " " };
+                account_col.push_str(&format!("\n  {marker} {}", account.id));
+            }
+        }
+        let details = if let Some(err) = &item.error {
+            err.message.clone()
+        } else if let Some(acct) = &item.account {
+            summarize_account_details(acct)
+        } else {
+            "-".into()
+        };
+        table.add_row(vec![
+            item.provider.as_str(),
+            item.status.as_str(),
+            &account_col,
+            &details,
+        ]);
+    }
+    table
+}
+
+#[cfg(test)]
+#[test]
+fn provider_status_table_wraps_long_saved_selectors_without_truncating() {
+    let id = "selector-abcdefghijklmnopqrstuvwxyz-0123456789";
+    let report = ProviderStatusListReport {
+        schema_version: SCHEMA_VERSION,
+        providers: vec![ProviderStatusReport {
+            schema_version: SCHEMA_VERSION,
+            provider: "amp".into(),
+            status: ProviderAuthState::Authenticated,
+            account: None,
+            accounts: vec![crate::protocol::ProviderAccount {
+                id: id.into(),
+                account: AccountInfo::default(),
+                active: true,
+            }],
+            error: None,
+        }],
+    };
+    let unrestricted = provider_status_table(&report, None).to_string();
+    assert!(unrestricted.lines().any(|line| line.len() > 80));
+    for width in [48, 80] {
+        let wrapped = provider_status_table(&report, Some(width)).to_string();
+        assert!(
+            wrapped.lines().all(|line| line.len() <= usize::from(width)),
+            "{wrapped}"
+        );
+        let saved: String = wrapped
+            .lines()
+            .filter_map(|line| line.split('|').nth(3).map(str::trim))
+            .skip_while(|cell| *cell != "Saved:")
+            .skip(1)
+            .flat_map(str::chars)
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert_eq!(saved, format!("*{id}"), "{wrapped}");
     }
 }
 

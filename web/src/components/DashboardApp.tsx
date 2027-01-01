@@ -507,6 +507,9 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
 
   async function handleCheckAll(): Promise<void> {
     setActivePage("main");
+    setUiStates((current) =>
+      Object.fromEntries(Object.entries(current).map(([key, state]) => [key, { ...state, switchNotice: null }])),
+    );
     setIsCheckingAll(true);
     isCheckAllPendingRef.current = true;
     try {
@@ -525,7 +528,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
 
   async function handleCardCheck(key: string): Promise<void> {
     const { machine, providerId } = parseCardKey(key, isHub);
-    updateCardUi(key, (prev) => ({ ...prev, busyAction: "check" }));
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "check", switchNotice: null }));
     try {
       const updated = await postProviderCheck(machine, providerId, handleUnauthorized);
       if (!isHub) {
@@ -540,7 +543,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
 
   async function handleCardLogin(key: string, method: LoginMethod): Promise<void> {
     const { machine, providerId } = parseCardKey(key, isHub);
-    updateCardUi(key, (prev) => ({ ...prev, busyAction: "login", inputValue: "" }));
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "login", inputValue: "", switchNotice: null }));
     try {
       const session = await postProviderLogin(machine, providerId, method, handleUnauthorized);
       const current = findCard(key);
@@ -563,23 +566,21 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
 
   async function handleSwitchAccount(key: string, account: string): Promise<void> {
     const { machine, providerId } = parseCardKey(key, isHub);
-    updateCardUi(key, (prev) => ({ ...prev, busyAction: "switch" }));
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: "switch", switchNotice: null }));
+    let switchNotice: ICardUiState["switchNotice"];
     try {
       // The live event carries the full card, including fields outside the switch response.
       const report = await postProviderSwitch(machine, providerId, account, handleUnauthorized);
       const selected = accountRowsFor(report.accounts ?? []).find(
         (row) => row.account.active && row.account.id === account,
       );
-      if (selected) {
-        toast.success(`${displayNameFor(providerId)} switched to ${selected.name}.`);
-      } else {
-        toast.error(report.error?.message ?? "Could not confirm the selected account.");
-      }
+      switchNotice = selected
+        ? { kind: "success", message: `${displayNameFor(providerId)} switched to ${selected.name}.` }
+        : { kind: "error", message: report.error?.message ?? "Could not confirm the selected account." };
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Switch failed");
-    } finally {
-      updateCardUi(key, (prev) => ({ ...prev, busyAction: null }));
+      switchNotice = { kind: "error", message: error instanceof Error ? error.message : "Switch failed" };
     }
+    updateCardUi(key, (prev) => ({ ...prev, busyAction: null, switchNotice }));
   }
 
   async function handleSubmitSession(key: string): Promise<void> {
@@ -649,7 +650,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   async function handleConfirmLogout(key: string): Promise<void> {
     const card = findCard(key);
     const { machine, providerId } = parseCardKey(key, isHub);
-    updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false, busyAction: "logout" }));
+    updateCardUi(key, (prev) => ({ ...prev, isConfirmingLogout: false, busyAction: "logout", switchNotice: null }));
     try {
       if (card?.session && !isSessionActive(card.session.status)) {
         await postSessionDismiss(machine, card.session.session_id, handleUnauthorized).catch(() => undefined);

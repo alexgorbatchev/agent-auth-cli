@@ -211,6 +211,18 @@ export default {
       viewport: narrow,
       spotlight: true,
     },
+    P09: {
+      source: [provider('<div role="status" className="md:pl-10 empty:sr-only">'), dashboard("async function handleSwitchAccount")],
+      path: scene("switch-unconfirmed"),
+      target: '#card-amp [role="status"]',
+      viewport: phone,
+      spotlight: true,
+      async prepare(page) {
+        await button(page, "Switch Amp to dana@example.com (user-work)").press("Enter");
+        await page.locator('#card-amp [role="status"]').getByText("Could not confirm the selected account.").waitFor();
+        if (await page.locator("[data-sonner-toast]").count()) throw new Error("Switch feedback overlaps the page");
+      },
+    },
     P07: {
       source: ["web/src/components/ProviderFilter.tsx", "web/src/lib/filterProviders.ts", dashboard("<ProviderFilter"), 'web/src/lib/providerIcons.ts#"issue-tracker":'],
       path: scene("machine"),

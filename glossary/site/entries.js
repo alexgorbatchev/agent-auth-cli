@@ -165,6 +165,16 @@ export const entries = [
     keywords: "multiple accounts switch active profile stored selector",
   },
   {
+    code: "P09",
+    name: "Account switch result",
+    description: "The provider row confirms the selected account or explains why the switch could not be verified.",
+    adjustments: [
+      ["Placement", "The result appears within the provider row; it could follow the active account."],
+      ["Feedback", "An error explains what failed; a native error can also include a recovery hint."],
+    ],
+    keywords: "switch confirmation failed status account",
+  },
+  {
     code: "S01",
     name: "Sign-in panel",
     description: "The numbered steps inside a provider's row. For a device sign-in, open the page, enter the one-time code, then approve access.",

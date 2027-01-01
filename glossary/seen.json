@@ -149,7 +149,7 @@
     "web/src/components/DashboardApp.tsx#toast.success(isHub": "9e7a6e2afb97"
   },
   "P01": {
-    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "97a8e48951a3"
+    "web/src/components/ProviderCard.tsx#<div className=\"grid grid-cols-1 items-center": "e8d3daadaf29"
   },
   "P02": {
     "web/src/components/ProviderCard.tsx#<div className=\"col-start-3 row-start-1 flex shrink-0 flex-col items-end": "c60354eb7568"
@@ -162,7 +162,7 @@
     "web/src/constants.ts#const METHOD_LABELS": "340f6b4c9a45"
   },
   "P05": {
-    "web/src/components/ProviderCard.tsx#{report?.error &&": "0fd6f1bdadb2"
+    "web/src/components/ProviderCard.tsx#{report?.error &&": "671b7604ef45"
   },
   "P06": {
     "web/src/components/ProviderCard.tsx#{uiState.isConfirmingLogout ? (": "d389401c8994"
@@ -174,8 +174,12 @@
     "web/src/lib/providerIcons.ts#\"issue-tracker\":": "c588797618ef"
   },
   "P08": {
-    "web/src/components/ProviderCard.tsx#{accounts.length > 0 && card.descriptor.supports_accounts": "eb6864da28af",
+    "web/src/components/ProviderCard.tsx#{accounts.length > 0 && card.descriptor.supports_accounts": "e9f89a3ea498",
     "web/src/lib/format.ts#export function accountRowsFor": "0099bc821802"
+  },
+  "P09": {
+    "web/src/components/ProviderCard.tsx#<div role=\"status\" className=\"md:pl-10 empty:sr-only\">": "104b8e11e0de",
+    "web/src/components/DashboardApp.tsx#async function handleSwitchAccount": "5c9be8eddf31"
   },
   "S01": {
     "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "55f5532d7f85"

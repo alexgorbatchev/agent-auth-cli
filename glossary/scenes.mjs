@@ -116,7 +116,7 @@ const signIns = {
   }),
 };
 
-function machineScene(providers, { ssh = false, ...extra } = {}) {
+function machineScene(providers, { ssh = false, switchReport, ...extra } = {}) {
   return {
     isHub: false,
     async answer(method, path, body) {
@@ -126,6 +126,7 @@ function machineScene(providers, { ssh = false, ...extra } = {}) {
       if (path === "/api/tokens" && method === "GET") return { body: { tokens: [], groups: [] } };
       if (path === "/api/ssh" && body.action === "list") return { body: inventories.workstation };
       if (path === "/api/check") return { body: {} };
+      if (path === "/api/providers/amp/switch" && method === "POST" && switchReport) return { body: switchReport };
       throw new NotFound(`${method} ${path} has no demo answer`);
     },
     ...extra,
@@ -288,6 +289,7 @@ ampChoices.check.report.accounts = [
 
 export const scenes = {
   "account-choices": machineScene([card("claude"), ampChoices]),
+  "switch-unconfirmed": machineScene([ampChoices, card("gh")], { switchReport: ampChoices.check.report }),
   machine: machineScene([
     card("claude"),
     card("codex"),

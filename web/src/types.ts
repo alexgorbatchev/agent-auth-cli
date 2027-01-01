@@ -145,6 +145,7 @@ export interface ICardUiState {
   isExpanded: boolean;
   isConfirmingLogout: boolean;
   busyAction: "check" | "login" | "submit" | "cancel" | "dismiss" | "logout" | "switch" | null;
+  switchNotice: { kind: "success" | "error"; message: string } | null;
   inputValue: string;
   selectedMethod: AuthMethod | null;
 }
