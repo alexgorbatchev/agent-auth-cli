@@ -179,7 +179,7 @@
   },
   "P09": {
     "web/src/components/ProviderCard.tsx#const switchFeedback = switchNotice": "d7d5717de983",
-    "web/src/components/DashboardApp.tsx#async function handleSwitchAccount": "edd0646c4158",
+    "web/src/components/DashboardApp.tsx#async function handleSwitchAccount": "77dd351dd825",
     "web/src/lib/format.ts#export function switchNoticeAfterCheck": "c316185ba1c7"
   },
   "S01": {

@@ -42,7 +42,7 @@ import {
   hostLabelFor,
   isSessionActive,
   switchNoticeAfterCheck,
-  switchResultFor,
+  switchReplyExpectation,
 } from "../lib/format";
 import type {
   ActivePage,
@@ -78,6 +78,11 @@ export interface IDashboardAppProps {
 interface IParsedCardKey {
   machine: string | null;
   providerId: string;
+}
+
+interface IPendingSwitch {
+  observedChecks: Set<string | null>;
+  isStreamInterrupted: boolean;
 }
 
 interface IFleetSyncModalState {
@@ -170,6 +175,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   const [selectedMachine, setSelectedMachine] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
   const [uiStates, setUiStates] = useState<Record<string, ICardUiState>>({});
+  const pendingSwitches = useRef(new Map<string, IPendingSwitch>());
   const [signInQueue, setSignInQueue] = useState<ISignInQueue | null>(null);
 
   const [isCheckingAll, setIsCheckingAll] = useState(false);
@@ -261,25 +267,42 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     setUiStates({ ...uiStates, ...Object.fromEntries(updatedNotices) });
   }
 
-  const putMachineCard = useCallback((nextCard: IProviderCard): void => {
-    setMachineCards((current) => {
-      const exists = current.some((card) => card.descriptor.id === nextCard.descriptor.id);
-      if (!exists) {
-        return [...current, nextCard];
+  const observeSwitchChecks = useCallback((cards: IProviderCard[], machine: string | null = null): void => {
+    for (const card of cards) {
+      const pending = pendingSwitches.current.get(cardKeyFor(machine, card.descriptor.id));
+      if (pending && pending.observedChecks.size < 3) {
+        pending.observedChecks.add(card.check.checked_at);
       }
-      return current.map((card) => (card.descriptor.id === nextCard.descriptor.id ? nextCard : card));
-    });
+    }
   }, []);
 
-  const putHubMachine = useCallback((nextMachine: IMachineView): void => {
-    setMachines((current) => {
-      const exists = current.some((machine) => machine.name === nextMachine.name);
-      if (!exists) {
-        return [...current, nextMachine];
-      }
-      return current.map((machine) => (machine.name === nextMachine.name ? nextMachine : machine));
-    });
-  }, []);
+  const putMachineCard = useCallback(
+    (nextCard: IProviderCard): void => {
+      observeSwitchChecks([nextCard]);
+      setMachineCards((current) => {
+        const exists = current.some((card) => card.descriptor.id === nextCard.descriptor.id);
+        if (!exists) {
+          return [...current, nextCard];
+        }
+        return current.map((card) => (card.descriptor.id === nextCard.descriptor.id ? nextCard : card));
+      });
+    },
+    [observeSwitchChecks],
+  );
+
+  const putHubMachine = useCallback(
+    (nextMachine: IMachineView): void => {
+      observeSwitchChecks(nextMachine.providers, nextMachine.name);
+      setMachines((current) => {
+        const exists = current.some((machine) => machine.name === nextMachine.name);
+        if (!exists) {
+          return [...current, nextMachine];
+        }
+        return current.map((machine) => (machine.name === nextMachine.name ? nextMachine : machine));
+      });
+    },
+    [observeSwitchChecks],
+  );
 
   const loadSnapshot = useCallback(
     async (includeCards = true): Promise<void> => {
@@ -289,6 +312,9 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
           setVersion(snapshot.hub.version);
           setHasCodexFleet(snapshot.hub.codex_fleet);
           if (includeCards) {
+            for (const machine of snapshot.machines) {
+              observeSwitchChecks(machine.providers, machine.name);
+            }
             setMachines(snapshot.machines);
           }
         } else {
@@ -296,6 +322,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
           setVersion(snapshot.dashboard.version);
           setIsLocalSshEnabled(snapshot.dashboard.ssh_enabled);
           if (includeCards) {
+            observeSwitchChecks(snapshot.providers);
             setMachineCards(snapshot.providers);
           }
         }
@@ -310,7 +337,7 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         setIsLoaded(true);
       }
     },
-    [isHub, handleUnauthorized],
+    [isHub, handleUnauthorized, observeSwitchChecks],
   );
 
   const { state: streamState, retry: retryStream } = useReconnectingStream({
@@ -321,6 +348,9 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
     },
     onOpen: ({ isReconnect }) => {
       if (isReconnect) {
+        for (const pending of pendingSwitches.current.values()) {
+          pending.isStreamInterrupted = true;
+        }
         // The stream sends the current cards before its live updates.
         void loadSnapshot(false);
       }
@@ -582,23 +612,31 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
   async function handleSwitchAccount(key: string, account: string): Promise<void> {
     const { machine, providerId } = parseCardKey(key, isHub);
     const checkedAt = findCard(key)?.check.checked_at ?? null;
+    const pending: IPendingSwitch = {
+      observedChecks: new Set([checkedAt]),
+      isStreamInterrupted: streamState !== "open",
+    };
+    pendingSwitches.current.set(key, pending);
     updateCardUi(key, (prev) => ({ ...prev, busyAction: "switch", switchNotice: null }));
-    let switchNotice: ISwitchNotice;
+    let switchNotice: ISwitchNotice | null = null;
     try {
       // The live event carries the full card, including fields outside the switch response.
       const report = await postProviderSwitch(machine, providerId, account, handleUnauthorized);
-      const selected = accountRowsFor(report.accounts ?? []).find(
-        (row) => row.account.active && row.account.id === account,
-      );
-      switchNotice = {
-        kind: selected ? "success" : "error",
-        message: selected
-          ? `${displayNameFor(providerId)} switched to ${selected.name}.`
-          : (report.error?.message ?? "Could not confirm the selected account."),
-        accountId: account,
-        checkedAt,
-        expected: report.checked_at ? { checkedAt: report.checked_at } : { result: switchResultFor(report) },
-      };
+      const expected = switchReplyExpectation(report, pending.observedChecks.size, pending.isStreamInterrupted);
+      if (expected) {
+        const selected = accountRowsFor(report.accounts ?? []).find(
+          (row) => row.account.active && row.account.id === account,
+        );
+        switchNotice = {
+          kind: selected ? "success" : "error",
+          message: selected
+            ? `${displayNameFor(providerId)} switched to ${selected.name}.`
+            : (report.error?.message ?? "Could not confirm the selected account."),
+          accountId: account,
+          checkedAt,
+          expected,
+        };
+      }
     } catch (error) {
       switchNotice = {
         kind: "error",
@@ -607,6 +645,8 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
         checkedAt: undefined,
         expected: null,
       };
+    } finally {
+      pendingSwitches.current.delete(key);
     }
     updateCardUi(key, (prev) => ({ ...prev, busyAction: null, switchNotice }));
   }

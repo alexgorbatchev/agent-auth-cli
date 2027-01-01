@@ -149,6 +149,19 @@ export function ProviderCard({
     </p>
   ) : null;
   useLayoutEffect(() => {
+    if (!card.descriptor.supports_account_switch) {
+      return;
+    }
+    function handlePointerDown(event: PointerEvent): void {
+      const row = focusedSwitchRow.current;
+      if (row && event.target instanceof Node && !row.contains(event.target)) {
+        focusedSwitchRow.current = null;
+      }
+    }
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => document.removeEventListener("pointerdown", handlePointerDown, true);
+  }, [card.descriptor.supports_account_switch]);
+  useLayoutEffect(() => {
     const row = focusedSwitchRow.current;
     if (!row || row.isConnected || isControlsDisabled) {
       return;

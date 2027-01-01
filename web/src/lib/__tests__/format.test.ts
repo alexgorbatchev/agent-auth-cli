@@ -11,6 +11,7 @@ import {
   isFleetSyncSource,
   sanitizeWebUrl,
   switchNoticeAfterCheck,
+  switchReplyExpectation,
   switchResultFor,
 } from "../format";
 import { getProviderLogoSvg } from "../providerIcons";
@@ -153,6 +154,21 @@ describe("format helpers", () => {
       ...notice,
       checkedAt: "after",
       expected: null,
+    });
+  });
+
+  test("only matches a legacy switch reply while its check can be identified", () => {
+    const report: IProviderStatusReport = {
+      status: "authenticated",
+      accounts: [{ id: "bob", active: true, account: {} }],
+    };
+    const olderReply = { result: switchResultFor(report) };
+    expect(switchReplyExpectation(report, 1, false)).toEqual(olderReply);
+    expect(switchReplyExpectation(report, 2, false)).toEqual(olderReply);
+    expect(switchReplyExpectation(report, 3, false)).toBeNull();
+    expect(switchReplyExpectation(report, 2, true)).toBeNull();
+    expect(switchReplyExpectation({ ...report, checked_at: "switch-check" }, 3, true)).toEqual({
+      checkedAt: "switch-check",
     });
   });
 

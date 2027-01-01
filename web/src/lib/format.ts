@@ -10,6 +10,7 @@ import type {
   IProviderCard,
   IProviderCheckState,
   IProviderStatusReport,
+  IProviderSwitchReport,
   ISwitchNotice,
 } from "../types";
 
@@ -25,6 +26,18 @@ export const DEFAULT_CARD_UI_STATE: ICardUiState = {
 export function switchResultFor(report: IProviderStatusReport): string {
   const accounts = (report.accounts ?? []).map((account) => JSON.stringify([account.id, account.active])).sort();
   return JSON.stringify([report.status, report.error?.message, accounts]);
+}
+
+export function switchReplyExpectation(
+  report: IProviderSwitchReport,
+  observedChecks: number,
+  isStreamInterrupted: boolean,
+): ISwitchNotice["expected"] {
+  if (report.checked_at) {
+    return { checkedAt: report.checked_at };
+  }
+  // Older connectors omit the stamp. The prior check and one new report are unambiguous.
+  return observedChecks > 2 || isStreamInterrupted ? null : { result: switchResultFor(report) };
 }
 
 export function switchNoticeAfterCheck(notice: ISwitchNotice, check: IProviderCheckState): ISwitchNotice | null {
