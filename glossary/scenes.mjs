@@ -289,7 +289,9 @@ ampChoices.check.report.accounts = [
 
 export const scenes = {
   "account-choices": machineScene([card("claude"), ampChoices]),
-  "switch-unconfirmed": machineScene([ampChoices, card("gh")], { switchReport: ampChoices.check.report }),
+  "switch-unconfirmed": machineScene([ampChoices, card("gh")], {
+    switchReport: { ...ampChoices.check.report, checked_at: ampChoices.check.checked_at },
+  }),
   machine: machineScene([
     card("claude"),
     card("codex"),

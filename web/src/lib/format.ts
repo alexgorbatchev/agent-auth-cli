@@ -23,20 +23,29 @@ export const DEFAULT_CARD_UI_STATE: ICardUiState = {
 };
 
 export function switchResultFor(report: IProviderStatusReport): string {
-  const activeIds = (report.accounts ?? [])
-    .filter((account) => account.active)
-    .map((account) => account.id)
-    .sort();
-  return JSON.stringify([report.status, report.error?.message, activeIds]);
+  const accounts = (report.accounts ?? []).map((account) => JSON.stringify([account.id, account.active])).sort();
+  return JSON.stringify([report.status, report.error?.message, accounts]);
 }
 
 export function switchNoticeAfterCheck(notice: ISwitchNotice, check: IProviderCheckState): ISwitchNotice | null {
+  if (notice.expected && "checkedAt" in notice.expected) {
+    const expectedAt = notice.expected.checkedAt;
+    if (check.checked_at === expectedAt) {
+      return { ...notice, checkedAt: expectedAt, expected: null };
+    }
+    if (check.checked_at === null) {
+      return notice.checkedAt === null ? notice : null;
+    }
+    // These timestamps are UTC. Drop the trailing Z to compare fractional seconds without rounding.
+    return check.checked_at.slice(0, -1) > expectedAt.slice(0, -1) ? null : notice;
+  }
   if (check.checked_at === notice.checkedAt) {
     return notice;
   }
-  // The switch response and its provider event may arrive in either order.
-  if (check.report && notice.expectedResult === switchResultFor(check.report)) {
-    return { ...notice, checkedAt: check.checked_at, expectedResult: null };
+  // An HTTP rejection emits no report. Bind it to the card current when it arrives.
+  // Older hub agents omit the switch timestamp, so match their report by its account state.
+  if (notice.checkedAt === undefined || (check.report && notice.expected?.result === switchResultFor(check.report))) {
+    return { ...notice, checkedAt: check.checked_at, expected: null };
   }
   return null;
 }

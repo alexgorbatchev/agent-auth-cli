@@ -227,6 +227,15 @@ fn default_method() -> String {
 #[derive(Debug, Deserialize)]
 pub struct SwitchRequest {
     pub account: String,
+    #[serde(default)]
+    pub include_checked_at: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct CheckedSwitchReport {
+    #[serde(flatten)]
+    pub report: ProviderStatusReport,
+    pub checked_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

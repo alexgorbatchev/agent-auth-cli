@@ -274,8 +274,13 @@ async fn switch_account(
         Ok(r) => r,
         Err(err) => return err.into_response(),
     };
-    match app.dashboard.switch_account(&id, &request.account).await {
-        Ok(report) => Json(report).into_response(),
+    match app
+        .dashboard
+        .switch_account_with_check(&id, &request.account)
+        .await
+    {
+        Ok(reply) if request.include_checked_at => Json(reply).into_response(),
+        Ok(reply) => Json(reply.report).into_response(),
         Err(err) => err.into_response(),
     }
 }

@@ -178,9 +178,9 @@
     "web/src/lib/format.ts#export function accountRowsFor": "0099bc821802"
   },
   "P09": {
-    "web/src/components/ProviderCard.tsx#const switchFeedback = switchNotice": "352618cc7513",
-    "web/src/components/DashboardApp.tsx#async function handleSwitchAccount": "7024c4b954ce",
-    "web/src/lib/format.ts#export function switchNoticeAfterCheck": "a4a2abcb1b82"
+    "web/src/components/ProviderCard.tsx#const switchFeedback = switchNotice": "d7d5717de983",
+    "web/src/components/DashboardApp.tsx#async function handleSwitchAccount": "edd0646c4158",
+    "web/src/lib/format.ts#export function switchNoticeAfterCheck": "c316185ba1c7"
   },
   "S01": {
     "web/src/components/ProviderCard.tsx#{session.status === \"awaiting_input\"": "55f5532d7f85"

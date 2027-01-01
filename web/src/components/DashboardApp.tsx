@@ -597,15 +597,15 @@ function DashboardAppContent({ initialIsHub }: IDashboardAppProps): ReactElement
           : (report.error?.message ?? "Could not confirm the selected account."),
         accountId: account,
         checkedAt,
-        expectedResult: switchResultFor(report),
+        expected: report.checked_at ? { checkedAt: report.checked_at } : { result: switchResultFor(report) },
       };
     } catch (error) {
       switchNotice = {
         kind: "error",
         message: error instanceof Error ? error.message : "Switch failed",
         accountId: account,
-        checkedAt,
-        expectedResult: null,
+        checkedAt: undefined,
+        expected: null,
       };
     }
     updateCardUi(key, (prev) => ({ ...prev, busyAction: null, switchNotice }));

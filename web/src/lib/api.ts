@@ -9,7 +9,7 @@ import type {
   IFleetSyncResponse,
   IHubSnapshot,
   IProviderCard,
-  IProviderStatusReport,
+  IProviderSwitchReport,
   ISessionSnapshot,
   ISshAddRequest,
   ISshChallengeRequest,
@@ -139,10 +139,10 @@ export function postProviderSwitch(
   providerId: string,
   account: string,
   onUnauthorized: VoidCallback,
-): Promise<IProviderStatusReport> {
-  return apiRequest<IProviderStatusReport>(
+): Promise<IProviderSwitchReport> {
+  return apiRequest<IProviderSwitchReport>(
     `${apiBaseFor(machine)}/providers/${encodeURIComponent(providerId)}/switch`,
-    { method: "POST", body: { account } },
+    { method: "POST", body: { account, include_checked_at: true } },
     onUnauthorized,
   );
 }

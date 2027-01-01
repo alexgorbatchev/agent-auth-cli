@@ -167,7 +167,7 @@ export const entries = [
   {
     code: "P09",
     name: "Account switch result",
-    description: "Confirms the switch or explains why it could not be verified. The message appears beside the selected account when it remains in the list, or below the provider controls if the account disappears. A newer check clears the result.",
+    description: "Confirms the switch or explains why it could not be verified. The message appears below the selected account when it remains in the list, or below the provider controls if the account disappears. The page scrolls to reveal feedback beneath the focused control when needed. A newer check clears the result.",
     adjustments: [
       ["Placement", "The result follows the account you selected; it could appear on the same line."],
       ["Feedback", "An error explains what failed; a native error can also include a recovery hint."],

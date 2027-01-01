@@ -94,31 +94,66 @@ describe("format helpers", () => {
     ]);
   });
 
-  test("keeps switch feedback through its own check event and removes it on later checks", () => {
+  test("orders switch feedback by the published check even when reports agree", () => {
     const active = (id: string): IProviderStatusReport => ({
       status: "authenticated",
       accounts: [{ id, active: true, account: {} }],
     });
-    const prior = { state: "idle" as const, checked_at: "prior", report: active("alice") };
-    const switched = { ...prior, checked_at: "switched", report: active("bob") };
+    const prior = { state: "idle" as const, checked_at: "2026-01-01T00:00:00.0001Z", report: active("alice") };
+    const switched = { ...prior, checked_at: "2026-01-01T00:00:00.0002Z", report: active("bob") };
+    const later = { ...switched, checked_at: "2026-01-01T00:00:00.00021Z" };
     const notice: ISwitchNotice = {
       kind: "success",
       message: "GitHub CLI switched to bob.",
       accountId: "bob",
       checkedAt: prior.checked_at,
-      expectedResult: switchResultFor(switched.report),
+      expected: { checkedAt: switched.checked_at },
     };
     expect(switchNoticeAfterCheck(notice, prior)).toBe(notice);
+    expect(switchNoticeAfterCheck(notice, { ...prior, checked_at: "2026-01-01T00:00:00Z" })).toBe(notice);
+    expect(switchNoticeAfterCheck(notice, later)).toBeNull();
     const published = switchNoticeAfterCheck(notice, switched);
-    expect(published).toEqual({ ...notice, checkedAt: switched.checked_at, expectedResult: null });
-    const newer = { ...prior, checked_at: "newer" };
-    expect(switchNoticeAfterCheck(published!, newer)).toBeNull();
-    expect(switchNoticeAfterCheck(notice, newer)).toBeNull();
-    expect(switchNoticeAfterCheck(published!, { ...switched, checked_at: "rechecked" })).toBeNull();
+    expect(published).toEqual({ ...notice, checkedAt: switched.checked_at, expected: null });
+    expect(switchNoticeAfterCheck(published!, later)).toBeNull();
+    expect(switchNoticeAfterCheck(notice, { ...later, checked_at: null, report: null })).toBeNull();
+  });
 
-    const failure = { ...notice, kind: "error" as const, message: "Provider busy", expectedResult: null };
-    expect(switchNoticeAfterCheck(failure, prior)).toBe(failure);
-    expect(switchNoticeAfterCheck(failure, newer)).toBeNull();
+  test("announces a rejected switch after an intervening check and clears it on the next check", () => {
+    const failure: ISwitchNotice = {
+      kind: "error",
+      message: "Provider busy",
+      accountId: "bob",
+      checkedAt: undefined,
+      expected: null,
+    };
+    const current = { state: "idle" as const, checked_at: "current", report: null };
+    const visible = switchNoticeAfterCheck(failure, current);
+    expect(visible).toEqual({ ...failure, checkedAt: "current" });
+    expect(switchNoticeAfterCheck(visible!, current)).toBe(visible);
+    expect(switchNoticeAfterCheck(visible!, { ...current, checked_at: "next" })).toBeNull();
+  });
+
+  test("does not match an older agent's unconfirmed result to a list with the target removed", () => {
+    const active = { id: "alice", active: true, account: {} };
+    const report: IProviderStatusReport = { status: "authenticated", accounts: [active] };
+    const unconfirmed = {
+      ...report,
+      accounts: [...(report.accounts ?? []), { id: "bob", active: false, account: {} }],
+    };
+    const notice: ISwitchNotice = {
+      kind: "error",
+      message: "Could not confirm the selected account.",
+      accountId: "bob",
+      checkedAt: "before",
+      expected: { result: switchResultFor(unconfirmed) },
+    };
+    const next = { state: "idle" as const, checked_at: "after", report };
+    expect(switchNoticeAfterCheck(notice, next)).toBeNull();
+    expect(switchNoticeAfterCheck(notice, { ...next, report: unconfirmed })).toEqual({
+      ...notice,
+      checkedAt: "after",
+      expected: null,
+    });
   });
 
   test("offers fleet sync only from an eligible signed-in source", () => {

@@ -1003,20 +1003,26 @@ esac
     );
     assert_eq!(rejected["check"]["report"]["accounts"][1]["id"], "new");
     let (status, switched) = server
-        .post("/api/providers/gh/switch", json!({"account":"new"}))
+        .post(
+            "/api/providers/gh/switch",
+            json!({"account":"new", "include_checked_at":true}),
+        )
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(switched["account"]["login"], "new");
+    let checked_at = switched["checked_at"].as_str().unwrap();
     let switched = server
         .wait_card("gh", |card| active_login(card, "new"))
         .await;
+    assert_eq!(switched["check"]["checked_at"], checked_at);
     assert_eq!(switched["fleet_managed"], false);
     assert!(lease.exists());
     fs::remove_file(fx.home.join("expired")).unwrap();
-    let (status, _) = server
+    let (status, switched) = server
         .post("/api/providers/gh/switch", json!({"account":"old"}))
         .await;
     assert_eq!(status, StatusCode::OK);
+    assert!(switched.get("checked_at").is_none());
     let restored = server
         .wait_card("gh", |card| active_login(card, "old"))
         .await;

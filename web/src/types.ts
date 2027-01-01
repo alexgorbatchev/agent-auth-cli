@@ -60,6 +60,10 @@ export interface IProviderStatusReport {
   error?: IErrorDetail | null;
 }
 
+export interface IProviderSwitchReport extends IProviderStatusReport {
+  checked_at?: string | null;
+}
+
 export interface IProviderCheckState {
   state: CheckState;
   checked_at: string | null;
@@ -154,8 +158,8 @@ export interface ISwitchNotice {
   kind: "success" | "error";
   message: string;
   accountId: string;
-  checkedAt: string | null;
-  expectedResult: string | null;
+  checkedAt: string | null | undefined;
+  expected: { checkedAt: string } | { result: string } | null;
 }
 
 export interface ISignInQueue {

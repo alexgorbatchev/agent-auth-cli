@@ -117,6 +117,7 @@ export function ProviderCard({
   const [uncopiedUrl, setUncopiedUrl] = useState<string | null>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
   const focusedSwitchRow = useRef<HTMLElement | null>(null);
+  const switchFeedbackRef = useRef<HTMLParagraphElement>(null);
   const pid = card.descriptor.id;
   const key = cardKeyFor(machine, pid);
   const providerName = displayNameFor(pid);
@@ -138,6 +139,7 @@ export function ProviderCard({
     card.descriptor.supports_accounts && accounts.some((account) => account.id === switchNotice?.accountId);
   const switchFeedback = switchNotice ? (
     <p
+      ref={switchFeedbackRef}
       aria-hidden="true"
       data-testid="ProviderCard--switch-result"
       className={`m-0 wrap-anywhere text-xs ${switchNotice.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
@@ -156,6 +158,21 @@ export function ProviderCard({
       checkButton.current?.focus();
     }
   }, [report, isControlsDisabled]);
+  useLayoutEffect(() => {
+    const anchor = hasSwitchAccount ? focusedSwitchRow.current : checkButton.current;
+    const feedback = switchFeedbackRef.current;
+    if (!anchor || document.activeElement !== anchor || !feedback || isControlsDisabled) {
+      return;
+    }
+    const { top, bottom } = anchor.getBoundingClientRect();
+    const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+    const overflow = feedback.getBoundingClientRect().bottom + 4 - window.innerHeight;
+    const distance = Math.min(overflow, top - headerBottom - 4);
+    // Keep the control below the sticky header, even when a long message cannot fit in full.
+    if (bottom <= window.innerHeight && distance > 0) {
+      window.scrollBy({ top: Math.ceil(distance), behavior: "instant" });
+    }
+  }, [hasSwitchAccount, isControlsDisabled, switchNotice?.accountId, switchNotice?.message]);
   const isFleetCodexButton = isHub && hasCodexFleet && card.fleet_capable && report?.status === "unauthenticated";
   const badgeVariant =
     summary.kind === "ok"

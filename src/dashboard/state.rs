@@ -640,6 +640,16 @@ impl Dashboard {
         id: &str,
         account: &str,
     ) -> std::result::Result<ProviderStatusReport, ApiError> {
+        self.switch_account_with_check(id, account)
+            .await
+            .map(|result| result.report)
+    }
+
+    pub(super) async fn switch_account_with_check(
+        self: &Arc<Self>,
+        id: &str,
+        account: &str,
+    ) -> std::result::Result<super::api::CheckedSwitchReport, ApiError> {
         let adapter = self.adapter(id)?;
         if !adapter.supports_account_switch() {
             let err = adapter.unsupported("switch");
@@ -682,8 +692,11 @@ impl Dashboard {
         if id == "gh" {
             self.settle_lease(adapter.as_ref(), Some(&report)).await;
         }
-        self.update(&id, |entry| entry.finish_check(Some(report.clone())));
-        Ok(report)
+        let (card, ()) = self.update(&id, |entry| entry.finish_check(Some(report.clone())));
+        Ok(super::api::CheckedSwitchReport {
+            report,
+            checked_at: card.check.checked_at,
+        })
     }
 
     fn refresh_issue_tracker(self: &Arc<Self>) {
